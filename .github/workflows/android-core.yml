@@ -1,0 +1,52 @@
+name: Android core compile
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "cmd/app-core/**"
+      - "cmd/android-probe/**"
+      - "internal/**"
+      - "third_party/zju-connect"
+      - "scripts/buildtool/**"
+      - "packaging/build-inputs.json"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/android-core.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: "off"
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - id: inputs
+        run: |
+          python - <<'PY'
+          import json, os
+          with open('packaging/build-inputs.json', encoding='utf-8') as f:
+              version = json.load(f)['go']
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+              print(f'go={version}', file=f)
+          PY
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.inputs.outputs.go }}
+          cache-dependency-path: |
+            go.sum
+            third_party/zju-connect/go.sum
+      - name: Compile real Android entry and audit selected dependencies
+        run: go run ./scripts/buildtool -os android -arch arm64 -profile android-core -out build/android/core
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-core-compile-evidence
+          path: |
+            build/android/core/build-manifest.json
+            build/android/core/android-dependencies.json

@@ -16,12 +16,13 @@ type PointStatus struct {
 }
 
 type Snapshot struct {
-	State            string        `json:"state"`
-	Config           ConfigStatus  `json:"config"`
-	Points           []PointStatus `json:"points"`
-	FirstFailure     string        `json:"firstFailure,omitempty"`
-	AggregateRunning bool          `json:"aggregateRunning"`
-	AggregateFailed  bool          `json:"aggregateFailed"`
+	State                 string        `json:"state"`
+	Config                ConfigStatus  `json:"config"`
+	Points                []PointStatus `json:"points"`
+	FirstFailure          string        `json:"firstFailure,omitempty"`
+	AggregateRunning      bool          `json:"aggregateRunning"`
+	AggregateFailed       bool          `json:"aggregateFailed"`
+	PendingAuthentication []PendingAuth `json:"pendingAuthentication"`
 }
 
 func (s *Service) Snapshot() Snapshot {
@@ -30,6 +31,12 @@ func (s *Service) Snapshot() Snapshot {
 	manager := s.manager
 	s.mu.Unlock()
 	_, out.Config = s.config.Snapshot()
+	if s.options.PendingAuthentication != nil {
+		out.PendingAuthentication = s.options.PendingAuthentication()
+	}
+	if out.PendingAuthentication == nil {
+		out.PendingAuthentication = []PendingAuth{}
+	}
 	if manager != nil {
 		aggregate := manager.Aggregate()
 		out.AggregateRunning, out.AggregateFailed = aggregate.Running, aggregate.Error != ""

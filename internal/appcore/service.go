@@ -17,12 +17,13 @@ var (
 )
 
 type Options struct {
-	Store          *store.Store
-	Connector      vpn.Connector
-	Credentials    CredentialStore
-	Authentication func(model.AccessPoint) AuthenticationHost
-	Manager        vpn.ManagerOptions
-	Notify         func()
+	Store                 *store.Store
+	Connector             vpn.Connector
+	Credentials           CredentialStore
+	Authentication        func(model.AccessPoint, LoginScope) AuthenticationHost
+	PendingAuthentication func() []PendingAuth
+	Manager               vpn.ManagerOptions
+	Notify                func()
 }
 
 // Service is a passive application facade. Start creates the sole Manager;
@@ -102,7 +103,14 @@ func (s *Service) credentials(ctx context.Context, id string) (vpn.Credentials, 
 	}
 	var host AuthenticationHost
 	if s.options.Authentication != nil {
-		host = s.options.Authentication(*point)
+		s.mu.Lock()
+		manager := s.manager
+		s.mu.Unlock()
+		view, ok := manager.View(id)
+		if !ok {
+			return vpn.Credentials{}, ErrPointNotFound
+		}
+		host = s.options.Authentication(*point, LoginScope{PointID: id, AttemptID: model.NewID(), Generation: view.Generation})
 	}
 	return Credentials(ctx, *point, s.options.Credentials, host)
 }
@@ -131,8 +139,25 @@ func (s *Service) runningManager() (*vpn.Manager, error) {
 }
 
 func (s *Service) PointCommand(operation, id string) error {
+	return s.pointCommand(operation, id, -1, 0)
+}
+
+func (s *Service) PointCommandAt(operation, id string, generation int, revision uint64) error {
+	if generation < 0 || revision == 0 {
+		return store.ErrConfigConflict
+	}
+	return s.pointCommand(operation, id, generation, revision)
+}
+
+func (s *Service) pointCommand(operation, id string, generation int, revision uint64) error {
 	s.commands.Lock()
 	defer s.commands.Unlock()
+	if revision != 0 {
+		_, current := s.options.Store.ConfigSnapshot()
+		if revision != current {
+			return store.ErrConfigConflict
+		}
+	}
 	manager, err := s.runningManager()
 	if err != nil {
 		return err
@@ -142,15 +167,14 @@ func (s *Service) PointCommand(operation, id string) error {
 	}
 	switch operation {
 	case "connect":
-		manager.Connect(id)
+		return manager.ConnectAt(id, generation)
 	case "disconnect":
-		manager.Disconnect(id)
+		return manager.DisconnectAt(id, generation)
 	case "logout":
-		manager.Logout(id)
+		return manager.LogoutAt(id, generation)
 	default:
 		return errors.New("unsupported point operation")
 	}
-	return nil
 }
 
 // Close is terminal for an instance. A timeout leaves "stopping" visible;

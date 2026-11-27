@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Android toolchain and dependency versions share the existing source lock.
@@ -32,8 +36,8 @@ func validateProfile(o options) error {
 		profile = "desktop"
 	}
 	if o.targetOS == "android" {
-		if profile != "android-probe" || o.arch != "arm64" {
-			return errors.New("Android currently requires -profile android-probe -arch arm64")
+		if (profile != "android-probe" && profile != "android-core") || o.arch != "arm64" {
+			return errors.New("Android requires -profile android-probe or android-core -arch arm64")
 		}
 		return nil
 	}
@@ -63,10 +67,19 @@ func buildAndroidProbe(o options, goTool string, m *manifest) error {
 		{o.root, "./cmd/android-probe", "jniLibs/arm64-v8a/libandroid_probe.so"},
 		{o.worker, "./cmd/connect-hub-worker", "jniLibs/arm64-v8a/libconnect_hub_worker.so"},
 	}
+	if o.profile == "android-core" {
+		targets = append(targets, struct{ dir, pkg, name string }{o.root, "./cmd/app-core", "jniLibs/arm64-v8a/libapp_core.so"})
+	}
+	graphs := make(map[string][]androidDependency)
 	flags := []string{"-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w"}
 	m.BuildFlags = append(append([]string(nil), flags...), "CGO_ENABLED=0")
 	m.ComponentFlags = make(map[string][]string)
 	for _, target := range targets {
+		graph, err := androidDependencies(o, goTool, target.dir, target.pkg)
+		if err != nil {
+			return err
+		}
+		graphs[target.pkg] = graph
 		path := filepath.Join(o.out, filepath.FromSlash(target.name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
@@ -84,5 +97,64 @@ func buildAndroidProbe(o options, goTool string, m *manifest) error {
 		m.ComponentFlags[target.name] = append(append([]string(nil), flags...), "CGO_ENABLED=0")
 		m.SHA256[target.name] = digest(binary)
 	}
+	dependencies, err := json.MarshalIndent(graphs, "", "  ")
+	if err != nil {
+		return err
+	}
+	dependencies = append(dependencies, '\n')
+	if err := os.WriteFile(filepath.Join(o.out, "android-dependencies.json"), dependencies, 0o644); err != nil {
+		return err
+	}
+	m.SHA256["android-dependencies.json"] = digest(dependencies)
 	return nil
+}
+
+type androidDependency struct {
+	ImportPath string   `json:"importPath"`
+	GoFiles    []string `json:"goFiles,omitempty"`
+	CgoFiles   []string `json:"cgoFiles,omitempty"`
+}
+
+func androidDependencies(o options, goTool, dir, pkg string) ([]androidDependency, error) {
+	data, err := output(dir, buildEnv(map[string]string{"GOOS": "android", "GOARCH": o.arch}), goTool, "list", "-mod=readonly", "-deps", "-json", pkg)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var result []androidDependency
+	for {
+		var item struct {
+			ImportPath        string
+			GoFiles, CgoFiles []string
+			Standard          bool
+		}
+		if err := decoder.Decode(&item); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return nil, err
+		}
+		if forbiddenAndroidDependency(item.ImportPath) {
+			return nil, fmt.Errorf("Android %s imports desktop runtime %s", pkg, item.ImportPath)
+		}
+		if !item.Standard {
+			result = append(result, androidDependency{ImportPath: item.ImportPath, GoFiles: item.GoFiles, CgoFiles: item.CgoFiles})
+		}
+	}
+	return result, nil
+}
+
+func forbiddenAndroidDependency(path string) bool {
+	const hub = "github.com/ehzyil/connect-hub/internal/"
+	if path == hub+"relay/contract" || path == hub+"cleanup/contract" || path == hub+"localapps/contract" {
+		return false
+	}
+	for _, prefix := range []string{
+		hub + "desktop", hub + "capture", hub + "wincapture", hub + "resolved", hub + "localapps", hub + "cleanup", hub + "relay",
+		"github.com/egoist/mygo", "github.com/ebitengine/purego", "github.com/mythologyli/zju-connect/stack/tun",
+	} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }

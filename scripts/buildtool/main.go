@@ -67,7 +67,7 @@ func main() {
 	flag.StringVar(&o.targetOS, "os", runtime.GOOS, "target OS")
 	flag.StringVar(&o.arch, "arch", runtime.GOARCH, "target architecture")
 	flag.StringVar(&o.action, "action", "build", "build or check (validate inputs and record module lists)")
-	flag.StringVar(&o.profile, "profile", "desktop", "component set: desktop or android-probe")
+	flag.StringVar(&o.profile, "profile", "desktop", "component set: desktop, android-probe or android-core")
 	flag.BoolVar(&o.development, "development", false, "allow and record dirty Hub sources; kernel submodule must still match the lock")
 	flag.Parse()
 	if flag.NArg() != 0 {

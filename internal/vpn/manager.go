@@ -181,6 +181,7 @@ type endpoint struct {
 	sess            Session
 	proxy           *proxy.Server
 	gen             int
+	forgetting      bool
 	cancel          context.CancelFunc
 	// sessStop ends the monitor loop of the installed session. It is cancelled
 	// whenever the session is detached, so no monitor outlives its session even
@@ -682,15 +683,21 @@ func (m *Manager) Counts() (online, connecting, total int) {
 // Connect starts the login of one access point in the background. It does
 // nothing when the point is already online or logging in.
 func (m *Manager) Connect(id string) {
+	_ = m.ConnectAt(id, -1)
+}
+
+// ConnectAt rejects an old UI's command under the same lock that advances the
+// session generation. A negative generation is the legacy in-process wrapper.
+func (m *Manager) ConnectAt(id string, expectedGeneration int) error {
 	m.mu.Lock()
 	ep := m.points[id]
-	if ep == nil || ep.state == StateOnline || ep.state == StateConnecting {
+	if ep == nil || m.closed || ep.forgetting || (expectedGeneration >= 0 && ep.gen != expectedGeneration) {
 		m.mu.Unlock()
-		return
+		return session.ErrSessionStale
 	}
-	if m.closed {
+	if ep.state == StateOnline || ep.state == StateConnecting {
 		m.mu.Unlock()
-		return
+		return nil
 	}
 	ep.gen++
 	gen := ep.gen
@@ -703,6 +710,7 @@ func (m *Manager) Connect(id string) {
 	m.changed()
 
 	go func() { defer m.connectWG.Done(); defer cancel(); m.connect(ctx, id, gen) }()
+	return nil
 }
 
 func (m *Manager) connect(ctx context.Context, id string, gen int) {
@@ -1016,11 +1024,19 @@ func (m *Manager) fail(id string, gen int, msg string) {
 
 // Disconnect logs one access point out.
 func (m *Manager) Disconnect(id string) {
+	_ = m.DisconnectAt(id, -1)
+}
+
+func (m *Manager) DisconnectAt(id string, expectedGeneration int) error {
 	// Keep the session file current: it is what lets the next login resume
 	// without a new QR code, and a stale copy would force one.
 	m.persistSession(id)
 	var closes []closeLater
 	m.mu.Lock()
+	if ep := m.points[id]; ep == nil || (expectedGeneration >= 0 && ep.gen != expectedGeneration) {
+		m.mu.Unlock()
+		return session.ErrSessionStale
+	}
 	m.stopEndpointLocked(id, &closes)
 	m.mu.Unlock()
 	for _, c := range closes {
@@ -1032,6 +1048,7 @@ func (m *Manager) Disconnect(id string) {
 		}
 	}
 	m.changed()
+	return nil
 }
 
 // SaveSessionJSON stores a session obtained outside this process, such as the
@@ -1060,28 +1077,53 @@ func (m *Manager) SaveSessionJSON(id string, data []byte) error {
 // from a fresh QR code. Disconnect alone keeps it, so the next login resumes
 // the existing session instead.
 func (m *Manager) Logout(id string) {
-	m.Disconnect(id)
-	m.mu.RLock()
+	_ = m.LogoutAt(id, -1)
+}
+
+func (m *Manager) LogoutAt(id string, expectedGeneration int) error {
+	var closes []closeLater
+	m.mu.Lock()
+	ep := m.points[id]
+	if ep == nil || ep.forgetting || (expectedGeneration >= 0 && ep.gen != expectedGeneration) {
+		m.mu.Unlock()
+		return session.ErrSessionStale
+	}
+	ep.forgetting = true
 	states := m.sessionStates
-	var name string
+	name := ep.cfg.Name
 	var key SessionKey
-	if ep := m.points[id]; ep != nil {
-		name = ep.cfg.Name
-		if nativeSessionPoint(ep.cfg) {
-			key = SessionKeyFor(ep.cfg)
+	if nativeSessionPoint(ep.cfg) {
+		key = SessionKeyFor(ep.cfg)
+	}
+	m.stopEndpointLocked(id, &closes)
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		if m.points[id] == ep {
+			ep.forgetting = false
+		}
+		m.mu.Unlock()
+		m.changed()
+	}()
+	for _, c := range closes {
+		if c.proxy != nil {
+			_ = c.proxy.Close()
+		}
+		if c.sess != nil {
+			_ = c.sess.Close()
 		}
 	}
-	m.mu.RUnlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if key.PointID != "" {
 		if err := states.Delete(ctx, key); err != nil {
 			m.logf("[%s] 已断开，但无法清除保存的认证信息：%v", name, err)
+			return err
 		} else {
 			m.logf("[%s] 已退出登录并清除保存的认证信息", name)
 		}
 	}
-	m.changed()
+	return nil
 }
 
 // Reconnect logs a point out and in again.

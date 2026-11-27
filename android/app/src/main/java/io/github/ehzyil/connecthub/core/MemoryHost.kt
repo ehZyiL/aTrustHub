@@ -1,0 +1,244 @@
+package io.github.ehzyil.connecthub.core
+
+import android.os.SystemClock
+import android.util.Base64
+import org.json.JSONObject
+import java.io.Closeable
+import java.util.Locale
+
+internal data class SessionKey(
+    val pointID: String,
+    val protocol: String,
+    val server: String,
+    val port: Int,
+    val username: String,
+    val loginDomain: String,
+) {
+    companion object {
+        fun from(json: JSONObject): SessionKey {
+            json.fields(setOf("pointId", "protocol", "server", "port", "username", "loginDomain"))
+            val port = json.integer("port")
+            val server = json.text("server")
+            requireCore(validID(json.text("pointId")) && json.text("protocol") in setOf("atrust", "easyconnect"), "scope_mismatch")
+            requireCore(port in 1..65535 && server.isNotEmpty() && server.toByteArray().size <= 253 &&
+                server.none { it in "/\\?#@\r\n\u0000 " }, "scope_mismatch")
+            requireCore(json.text("username").toByteArray().size <= 1024 && json.text("loginDomain").toByteArray().size <= 1024, "scope_mismatch")
+            return SessionKey(json.text("pointId"), json.text("protocol"), server, port.toInt(), json.text("username"), json.text("loginDomain"))
+        }
+
+        fun point(json: JSONObject): SessionKey {
+            val protocol = json.optString("protocol", "atrust").ifEmpty { "atrust" }
+            return from(JSONObject().put("pointId", json.text("id")).put("protocol", protocol)
+                .put("server", json.text("server").trim().removeSuffix(".").lowercase(Locale.ROOT))
+                .put("port", json.integer("port", 443).let { if (it == 0L) 443 else it })
+                .put("username", json.text("username", "")).put("loginDomain", json.text("loginDomain", "")))
+        }
+    }
+}
+
+// Early hosting is deliberately memory-only. This store has no file API and
+// is closed by the service, independently of Activity recreation or core EOF.
+internal class MemoryHost : Closeable {
+    private data class RecordKey(val scope: SessionKey, val kind: String)
+    private data class Transfer(
+        val descriptor: ObjectDescriptor,
+        val scope: SessionKey,
+        val kind: String,
+        val epoch: Long,
+        val data: ByteArray,
+        val expires: Long = SystemClock.elapsedRealtime() + 30000,
+        var next: Int = 0,
+        var ready: Boolean = false,
+    )
+    private var closed = false
+    private var epoch = 0L
+    private val scopes = mutableMapOf<String, SessionKey>()
+    private val epochs = mutableMapOf<String, Long>()
+    private val secrets = mutableMapOf<RecordKey, ByteArray>()
+    private val records = mutableMapOf<RecordKey, ByteArray>()
+    private val transfers = mutableMapOf<String, Transfer>()
+
+    @Synchronized
+    fun updateScopes(config: JSONObject) {
+        requireCore(!closed, "storage_locked")
+        val points = config.getJSONArray("points")
+        requireCore(points.length() <= 64, "scope_mismatch")
+        val next = (0 until points.length()).map { SessionKey.point(points.getJSONObject(it)) }.associateBy { it.pointID }
+        requireCore(next.size == points.length(), "scope_mismatch")
+        for ((id, old) in scopes) {
+            if (next[id] != old) {
+                eraseWhere(secrets) { it.scope == old }
+                eraseWhere(records) { it.scope == old }
+                dropTransfers { it.scope == old }
+            }
+        }
+        val oldScopes = scopes.toMap()
+        scopes.clear()
+        scopes.putAll(next)
+        epochs.keys.retainAll(next.keys)
+        for ((id, scope) in next) if (oldScopes[id] != scope) epochs[id] = ++epoch
+    }
+
+    @Synchronized
+    fun setSecret(pointID: String, kind: String, value: String) {
+        requireCore(!closed, "storage_locked")
+        requireCore(kind in setOf("password", "totp"), "invalid_request")
+        val scope = scopes[pointID] ?: throw CoreFailure("scope_mismatch")
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        requireCore(bytes.size <= 16384, "secret_too_large")
+        val key = RecordKey(scope, kind)
+        requireCore(secrets.values.sumOf { it.size } - (secrets[key]?.size ?: 0) + bytes.size <= 1024 * 1024, "busy")
+        secrets.remove(key)?.fill(0)
+        if (bytes.isNotEmpty()) secrets[key] = bytes
+    }
+
+    private fun checkScope(message: CoreMessage, json: JSONObject): SessionKey {
+        val key = SessionKey.from(json)
+        requireCore(key.pointID == message.scope.pointID, "scope_mismatch")
+        return key
+    }
+
+    private fun active(key: SessionKey) {
+        requireCore(scopes[key.pointID] == key, "scope_mismatch")
+    }
+
+    @Synchronized
+    fun handle(message: CoreMessage): Any {
+        requireCore(!closed, "storage_locked")
+        expire()
+        val payload = message.json.getJSONObject("payload")
+        return when (message.operation) {
+            "secret.get" -> {
+                payload.fields(setOf("key", "kind"))
+                val key = checkScope(message, payload.getJSONObject("key"))
+                active(key)
+                val kind = payload.text("kind")
+                requireCore(kind in setOf("password", "totp"), "invalid_request")
+                val value = secrets[RecordKey(key, kind)] ?: throw CoreFailure("not_found")
+                JSONObject().put("value", value.toString(Charsets.UTF_8))
+            }
+            "session.load" -> {
+                payload.fields(setOf("key", "kind"))
+                val key = checkScope(message, payload.getJSONObject("key"))
+                active(key)
+                val kind = sessionKind(payload)
+                val data = records[RecordKey(key, kind)] ?: throw CoreFailure("not_found")
+                requireCore(transfers.size < 2, "busy")
+                val descriptor = ObjectDescriptor.describe(data)
+                transfers[descriptor.id] = Transfer(descriptor, key, kind, epochs.getValue(key.pointID), data.copyOf(), ready = true)
+                JSONObject().put("object", descriptor.json())
+            }
+            "session.begin" -> {
+                payload.fields(setOf("key", "kind", "object"))
+                val key = checkScope(message, payload.getJSONObject("key"))
+                active(key)
+                val kind = sessionKind(payload)
+                val descriptor = ObjectDescriptor.from(payload.getJSONObject("object"))
+                requireCore(transfers.size < 2, "busy")
+                requireCore(!transfers.containsKey(descriptor.id), "stale")
+                transfers[descriptor.id] = Transfer(descriptor, key, kind, epochs.getValue(key.pointID), ByteArray(descriptor.bytes))
+                JSONObject().put("id", descriptor.id)
+            }
+            "object.put" -> {
+                payload.fields(setOf("id", "index", "data"))
+                val transfer = transfer(message, payload)
+                val index = payload.integer("index")
+                val bytes = Base64.decode(payload.text("data"), Base64.NO_WRAP)
+                requireCore(!transfer.ready && index == transfer.next.toLong() && transfer.next < transfer.descriptor.chunks, "invalid_request")
+                val start = transfer.next * MAX_CHUNK
+                requireCore(bytes.size == minOf(MAX_CHUNK, transfer.descriptor.bytes - start), "invalid_request")
+                bytes.copyInto(transfer.data, start)
+                bytes.fill(0)
+                transfer.next++
+                if (transfer.next == transfer.descriptor.chunks) {
+                    if (sha256(transfer.data) != transfer.descriptor.digest) {
+                        drop(transfer.descriptor.id)
+                        throw CoreFailure("storage_corrupt")
+                    }
+                    transfer.ready = true
+                }
+                JSONObject().put("id", transfer.descriptor.id).put("index", index)
+            }
+            "object.read" -> {
+                payload.fields(setOf("id", "index"))
+                val transfer = transfer(message, payload)
+                val index = payload.integer("index")
+                requireCore(transfer.ready && index >= 0 && index < transfer.descriptor.chunks, "invalid_request")
+                val start = index.toInt() * MAX_CHUNK
+                val data = transfer.data.copyOfRange(start, minOf(start + MAX_CHUNK, transfer.data.size))
+                JSONObject().put("id", transfer.descriptor.id).put("index", index)
+                    .put("data", Base64.encodeToString(data, Base64.NO_WRAP)).also { data.fill(0) }
+            }
+            "session.commit" -> {
+                payload.fields(setOf("id"))
+                val transfer = transfer(message, payload)
+                active(transfer.scope)
+                requireCore(transfer.ready && epochs[transfer.scope.pointID] == transfer.epoch, "stale")
+                try { parseJSON(transfer.data, MAX_OBJECT) } catch (_: Exception) {
+                    drop(transfer.descriptor.id)
+                    throw CoreFailure("storage_corrupt")
+                }
+                val key = RecordKey(transfer.scope, transfer.kind)
+                requireCore(records.values.sumOf { it.size } - (records[key]?.size ?: 0) + transfer.data.size <= 16 * 1024 * 1024, "not_persisted")
+                records.remove(key)?.fill(0)
+                records[key] = transfer.data.copyOf()
+                drop(transfer.descriptor.id)
+                JSONObject.NULL
+            }
+            "session.delete" -> {
+                payload.fields(setOf("key"))
+                val key = checkScope(message, payload.getJSONObject("key"))
+                eraseWhere(records) { it.scope == key }
+                dropTransfers { it.scope == key }
+                if (scopes[key.pointID] == key) epochs[key.pointID] = ++epoch
+                JSONObject.NULL
+            }
+            "object.release" -> {
+                payload.fields(setOf("id"))
+                val id = payload.text("id")
+                requireCore(validID(id), "invalid_request")
+                val transfer = transfers[id]
+                if (transfer != null) {
+                    requireCore(transfer.scope.pointID == message.scope.pointID, "scope_mismatch")
+                    drop(id)
+                }
+                JSONObject.NULL
+            }
+            else -> throw CoreFailure("unsupported")
+        }
+    }
+
+    private fun sessionKind(payload: JSONObject): String = payload.text("kind").also {
+        requireCore(it in setOf("auth", "resource"), "scope_mismatch")
+    }
+
+    private fun transfer(message: CoreMessage, payload: JSONObject): Transfer {
+        val transfer = transfers[payload.text("id")] ?: throw CoreFailure("stale")
+        requireCore(transfer.scope.pointID == message.scope.pointID, "scope_mismatch")
+        active(transfer.scope)
+        requireCore(epochs[transfer.scope.pointID] == transfer.epoch, "stale")
+        return transfer
+    }
+
+    private fun drop(id: String) { transfers.remove(id)?.data?.fill(0) }
+    private fun dropTransfers(predicate: (Transfer) -> Boolean) {
+        transfers.filterValues(predicate).keys.toList().forEach { drop(it) }
+    }
+    private fun expire() { dropTransfers { SystemClock.elapsedRealtime() >= it.expires } }
+    private fun eraseWhere(map: MutableMap<RecordKey, ByteArray>, predicate: (RecordKey) -> Boolean) {
+        map.keys.filter(predicate).forEach { map.remove(it)?.fill(0) }
+    }
+
+    @Synchronized
+    override fun close() {
+        closed = true
+        secrets.values.forEach { it.fill(0) }
+        records.values.forEach { it.fill(0) }
+        transfers.values.forEach { it.data.fill(0) }
+        secrets.clear()
+        records.clear()
+        transfers.clear()
+        scopes.clear()
+        epochs.clear()
+    }
+}

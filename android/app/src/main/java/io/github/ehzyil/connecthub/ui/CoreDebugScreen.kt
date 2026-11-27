@@ -1,0 +1,141 @@
+package io.github.ehzyil.connecthub.ui
+
+import android.content.Intent
+import android.graphics.BitmapFactory
+import androidx.core.net.toUri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import io.github.ehzyil.connecthub.core.CoreSnapshot
+import io.github.ehzyil.connecthub.core.CoreStatus
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+@Composable
+fun CoreDebugScreen(state: CoreSnapshot) {
+    Text(state.detail)
+    if (state.lastResult.isNotEmpty()) Text(state.lastResult)
+    if (!state.ready) return
+    val enabled = !state.busy
+    Text("配置版本 ${state.revision}；凭据和会话只在本次服务内存中保存")
+    var name by remember { mutableStateOf("") }
+    var server by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var protocol by remember { mutableStateOf("atrust") }
+    var loginDomain by remember { mutableStateOf("") }
+    var port by remember { mutableStateOf("443") }
+    Text("添加接入点（当前表单使用密码登录，其他配置可在调试配置中编辑）")
+    OutlinedTextField(name, { name = it.take(256) }, label = { Text("名称") }, enabled = enabled)
+    OutlinedTextField(server, { server = it.take(253) }, label = { Text("服务器（主机名或 IP）") }, enabled = enabled)
+    OutlinedTextField(port, { port = it.take(5) }, label = { Text("端口") }, enabled = enabled)
+    OutlinedTextField(username, { username = it.take(1024) }, label = { Text("账号") }, enabled = enabled)
+    OutlinedTextField(loginDomain, { loginDomain = it.take(1024) }, label = { Text("认证域（可留空）") }, enabled = enabled)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { protocol = "atrust" }, enabled = enabled) { Text(if (protocol == "atrust") "✓ aTrust" else "aTrust") }
+        TextButton(onClick = { protocol = "easyconnect" }, enabled = enabled) { Text(if (protocol == "easyconnect") "✓ EasyConnect" else "EasyConnect") }
+    }
+    Button(enabled = enabled && name.isNotBlank() && server.isNotBlank() && port.toIntOrNull() in 1..65535, onClick = {
+        val configuration = JSONObject(state.config)
+        val points = configuration.optJSONArray("points") ?: JSONArray().also { configuration.put("points", it) }
+        points.put(JSONObject().put("id", UUID.randomUUID().toString()).put("name", name.trim()).put("protocol", protocol)
+            .put("server", server.trim()).put("port", port.toInt()).put("username", username)
+            .put("authMode", "psw").put("loginDomain", loginDomain).put("socksPort", 0).put("inPool", true).put("autoConnect", false))
+        CoreStatus.updateConfig(configuration.toString())
+    }) { Text("保存接入点") }
+    state.points.forEach { point ->
+        key(point.id) {
+            var password by remember { mutableStateOf("") }
+            var totp by remember { mutableStateOf("") }
+            Text("${point.name} · ${point.protocol} · ${point.state}${if (point.hasError) " · 连接失败" else ""}")
+            OutlinedTextField(password, { password = it.take(16384) }, label = { Text("本次密码（空则复用服务内存）") },
+                visualTransformation = PasswordVisualTransformation(), enabled = enabled, singleLine = true)
+            OutlinedTextField(totp, { totp = it.take(16384) }, label = { Text("TOTP 密钥（可选，仅内存）") },
+                visualTransformation = PasswordVisualTransformation(), enabled = enabled, singleLine = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = enabled, onClick = {
+                    CoreStatus.connect(point.id, password, totp)
+                    password = ""
+                    totp = ""
+                }) { Text("连接") }
+                Button(enabled = enabled, onClick = { CoreStatus.disconnect(point.id) }) { Text("断开") }
+                Button(enabled = enabled, onClick = { CoreStatus.logout(point.id) }) { Text("登出") }
+            }
+        }
+    }
+    state.authentication.forEach { authentication ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("认证待办：${authentication.kind}")
+            Button(enabled = enabled, onClick = { CoreStatus.details(authentication) }) { Text("处理") }
+            TextButton(enabled = enabled, onClick = { CoreStatus.answer(authentication, "", true) }) { Text("取消") }
+        }
+    }
+    var showConfig by remember { mutableStateOf(false) }
+    TextButton(onClick = { showConfig = !showConfig }) { Text("调试配置") }
+    if (showConfig) {
+        var config by remember(state.config) { mutableStateOf(state.config) }
+        OutlinedTextField(config, { if (it.length <= 2 * 1024 * 1024) config = it }, label = { Text("非秘密配置 JSON") },
+            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp), enabled = enabled)
+        Button(enabled = enabled, onClick = { CoreStatus.updateConfig(config) }) { Text("提交配置") }
+    }
+    state.details?.let { details ->
+        key(details.pending.id) {
+            var answer by remember { mutableStateOf("") }
+            val context = LocalContext.current
+            val bitmap = remember(details.pending.id) {
+                details.image?.let { bytes ->
+                    runCatching {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        if (bounds.outWidth in 1..2048 && bounds.outHeight in 1..2048) {
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        } else null
+                    }.getOrNull()
+                }
+            }
+            AlertDialog(onDismissRequest = { CoreStatus.dismissDetails() }, title = { Text("认证：${details.pending.kind}") }, text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (details.tip.isNotEmpty()) Text(details.tip)
+                    bitmap?.let { Image(it, "验证码", Modifier.fillMaxWidth().heightIn(max = 180.dp)) }
+                    if (details.url.isNotEmpty()) {
+                        Text("在浏览器完成认证后，将回调地址或结果粘贴到下方。")
+                        TextButton(onClick = {
+                            val uri = details.url.toUri()
+                            if (uri.scheme in setOf("https", "http") && !uri.host.isNullOrEmpty()) {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                            }
+                        }) { Text("打开认证页面") }
+                    }
+                    OutlinedTextField(answer, { answer = it.take(16384) }, label = { Text("验证码或认证结果") },
+                        visualTransformation = PasswordVisualTransformation(), enabled = enabled)
+                }
+            }, confirmButton = {
+                TextButton(enabled = enabled, onClick = {
+                    CoreStatus.answer(details.pending, answer, false)
+                    answer = ""
+                }) { Text("提交") }
+            }, dismissButton = {
+                TextButton(enabled = enabled, onClick = { CoreStatus.answer(details.pending, "", true) }) { Text("取消认证") }
+            })
+        }
+    }
+}

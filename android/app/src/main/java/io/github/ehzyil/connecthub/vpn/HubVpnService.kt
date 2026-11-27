@@ -13,6 +13,8 @@ import io.github.ehzyil.connecthub.MainActivity
 import io.github.ehzyil.connecthub.core.ProbeProcess
 import io.github.ehzyil.connecthub.core.ProbeStatus
 import io.github.ehzyil.connecthub.core.probeWorkerEOF
+import io.github.ehzyil.connecthub.core.CoreController
+import io.github.ehzyil.connecthub.network.UnderlayMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,6 +22,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicLong
 
 class HubVpnService : VpnService() {
@@ -27,6 +31,9 @@ class HubVpnService : VpnService() {
     private var job: Job? = null
     private var tun: ParcelFileDescriptor? = null
     private var probe: ProbeProcess? = null
+    private var core: CoreController? = null
+    private var monitor: UnderlayMonitor? = null
+    private var networkJob: Job? = null
     private val resourceLock = Any()
     private val epoch = AtomicLong()
     @Volatile private var failure: String? = null
@@ -38,7 +45,7 @@ class HubVpnService : VpnService() {
             return START_NOT_STICKY
         }
         startNotification()
-        if (intent?.action != START) {
+        if (intent?.action != START && intent?.action != START_CORE) {
             ProbeStatus.publish(false, "系统 VPN 入口已到达；自动恢复将在 A3 接入")
             stopSelf()
             return START_NOT_STICKY
@@ -46,6 +53,10 @@ class HubVpnService : VpnService() {
         if (job?.isActive == true || tun != null) return START_NOT_STICKY
         val current = epoch.incrementAndGet()
         failure = null
+        if (intent.action == START_CORE) {
+            job = scope.launch { startCore(current) }
+            return START_NOT_STICKY
+        }
         job = scope.launch {
             ProbeStatus.publish(true, "正在验证已安装的 Go 进程")
             runCatching {
@@ -93,6 +104,50 @@ class HubVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
+    private suspend fun startCore(current: Long) {
+        var controller: CoreController? = null
+        try {
+            val resources = synchronized(resourceLock) {
+                if (epoch.get() != current) throw CancellationException("应用核心已停止")
+                // This remains a documentation-network interface until W08.
+                // Establish the UID exclusion before asserting it to Go.
+                tun = Builder().setSession("Connect Hub 核心调试").setMtu(1400)
+                    .setBlocking(false).addAddress("192.0.2.1", 32)
+                    .addRoute("198.51.100.0", 24).addDisallowedApplication(packageName).establish()
+                    ?: error("VPN permission revoked")
+                val owned = CoreController(this) { code ->
+                    if (epoch.get() == current) ProbeStatus.publish(true, "核心已停止：$code；测试网段接口仍保留，请停止后重新启动")
+                }
+                controller = owned
+                core = owned
+                val watcher = UnderlayMonitor(this)
+                monitor = watcher
+                owned to watcher
+            }
+            val (owned, watcher) = resources
+            val policy = withTimeout(15000) { watcher.state.first { it.policy != null }.policy!! }
+            if (epoch.get() != current) throw CancellationException("应用核心已停止")
+            networkJob = scope.launch {
+                watcher.state.collect { state ->
+                    if (state.policy != policy) {
+                        owned.fail("network_changed")
+                        owned.abort()
+                    }
+                }
+            }
+            owned.start(policy)
+            if (epoch.get() == current) ProbeStatus.publish(true, "应用核心已启动；只捕获测试网段，业务流量尚未接管")
+        } catch (failure: Throwable) {
+            if (failure is CancellationException && epoch.get() != current) return
+            if (epoch.get() != current) return
+            controller?.fail("core_start_failed")
+            controller?.abort()
+            // A core failure retains the service-owned interface. It protects
+            // only the test range at this stage, never business resources.
+            ProbeStatus.publish(true, "核心启动失败；${monitor?.state?.value?.detail ?: "系统 VPN 或进程不可用"}，请停止后重新启动")
+        }
+    }
+
     private fun startNotification() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "VPN 连接", NotificationManager.IMPORTANCE_LOW))
@@ -100,8 +155,8 @@ class HubVpnService : VpnService() {
         val stop = PendingIntent.getService(this, 1, Intent(this, HubVpnService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle("Connect Hub 平台探针")
-            .setContentText("正在验证进程与 VPN 系统接口")
+            .setContentTitle("Connect Hub 调试服务")
+            .setContentText("核心或平台探针运行中；业务流量接管待接入")
             .setContentIntent(open).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "停止", stop).build()).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -111,17 +166,25 @@ class HubVpnService : VpnService() {
     private fun requestShutdown() {
         epoch.incrementAndGet()
         job?.cancel()
+        networkJob?.cancel()
         val released = synchronized(resourceLock) {
             val previous = probe
+            val previousCore = core
             probe = null
+            core = null
+            runCatching { monitor?.close() }
+            monitor = null
             runCatching { tun?.close() }
             tun = null
-            previous
+            previous to previousCore
         }
-        released?.abort()
+        released.first?.abort()
         // Waiting for a child belongs on IO, including during onDestroy.
-        CoroutineScope(Dispatchers.IO).launch { runCatching { released?.close() } }
-        ProbeStatus.publish(false, failure ?: "平台探针已停止")
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { released.first?.close() }
+            runCatching { released.second?.close() }
+        }
+        ProbeStatus.publish(false, failure ?: "调试服务已停止")
     }
 
     override fun onRevoke() {
@@ -138,6 +201,7 @@ class HubVpnService : VpnService() {
 
     companion object {
         const val START = "io.github.ehzyil.connecthub.PROBE_START"
+        const val START_CORE = "io.github.ehzyil.connecthub.CORE_START"
         const val STOP = "io.github.ehzyil.connecthub.PROBE_STOP"
         private const val CHANNEL = "vpn"
     }

@@ -23,28 +23,39 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.ehzyil.connecthub.core.ProbeStatus
+import io.github.ehzyil.connecthub.core.CoreStatus
+import io.github.ehzyil.connecthub.ui.CoreDebugScreen
 import io.github.ehzyil.connecthub.vpn.HubVpnService
 
 class MainActivity : ComponentActivity() {
+    private var requestedAction = HubVpnService.START_CORE
     private val permission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (it.resultCode == RESULT_OK) startProbe()
+        if (it.resultCode == RESULT_OK) startDebugService()
         else ProbeStatus.publish(false, "未取得系统 VPN 授权")
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedAction = savedInstanceState?.getString("requestedAction") ?: HubVpnService.START_CORE
         setContent {
             val state by ProbeStatus.state.collectAsState()
+            val core by CoreStatus.state.collectAsState()
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Connect Hub · Android 平台探针", style = MaterialTheme.typography.headlineSmall)
-                        Text("此版本验证安装、进程和系统 VPN 接口，尚不提供真实网关连接。")
+                        Text("Connect Hub · Android 调试", style = MaterialTheme.typography.headlineSmall)
+                        Text("可配置并控制网关会话；业务应用流量接管尚未接入。服务只捕获测试网段，停止后清空内存凭据。")
                         Text(state.detail)
-                        Button(enabled = !state.running, onClick = {
+                        Button(enabled = !state.running && !core.active, onClick = {
+                            requestedAction = HubVpnService.START_CORE
                             val intent = VpnService.prepare(this@MainActivity)
-                            if (intent == null) startProbe() else permission.launch(intent)
+                            if (intent == null) startDebugService() else permission.launch(intent)
+                        }) { Text("启动应用核心") }
+                        Button(enabled = !state.running && !core.active, onClick = {
+                            requestedAction = HubVpnService.START
+                            val intent = VpnService.prepare(this@MainActivity)
+                            if (intent == null) startDebugService() else permission.launch(intent)
                         }) { Text("启动平台探针") }
                         Button(onClick = {
                             startService(Intent(this@MainActivity, HubVpnService::class.java).setAction(HubVpnService.STOP))
@@ -52,6 +63,7 @@ class MainActivity : ComponentActivity() {
                         if (Build.VERSION.SDK_INT >= 33) {
                             Button(onClick = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("允许连接通知") }
                         }
+                        CoreDebugScreen(core)
                         state.results.forEach { Text(it) }
                     }
                 }
@@ -59,7 +71,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startProbe() {
-        startForegroundService(Intent(this, HubVpnService::class.java).setAction(HubVpnService.START))
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("requestedAction", requestedAction)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun startDebugService() {
+        startForegroundService(Intent(this, HubVpnService::class.java).setAction(requestedAction))
     }
 }

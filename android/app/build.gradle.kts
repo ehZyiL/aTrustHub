@@ -10,13 +10,13 @@ plugins {
 val repositoryRoot = rootDir.parentFile
 val lock = JsonSlurper().parse(repositoryRoot.resolve("packaging/build-inputs.json")) as Map<*, *>
 val mobile = lock["android"] as Map<*, *>
-val nativeOutput = repositoryRoot.resolve("build/android/probe")
+val nativeOutput = repositoryRoot.resolve("build/android/core")
 
 val buildProbeNative by tasks.registering(Exec::class) {
     workingDir(repositoryRoot)
     val arguments = mutableListOf(
         "go", "run", "./scripts/buildtool", "-os", "android", "-arch", "arm64",
-        "-profile", "android-probe", "-out", nativeOutput.absolutePath,
+        "-profile", "android-core", "-out", nativeOutput.absolutePath,
     )
     if (providers.gradleProperty("developmentNative").orNull == "true") arguments.add("-development")
     commandLine(arguments)
@@ -42,7 +42,7 @@ android {
         minSdk = (mobile["min_sdk"] as Number).toInt()
         targetSdk = (mobile["target_sdk"] as Number).toInt()
         versionCode = 1
-        versionName = "0.1.0-probe"
+        versionName = "0.1.0-core-debug"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -57,6 +57,7 @@ android {
         jniLibs {
             useLegacyPackaging = true
             keepDebugSymbols += "**/libandroid_probe.so"
+            keepDebugSymbols += "**/libapp_core.so"
             keepDebugSymbols += "**/libconnect_hub_worker.so"
         }
     }
@@ -93,7 +94,7 @@ tasks.register("probeReceipt") {
         val nativeReceipt = nativeOutput.resolve("build-manifest.json")
         val receipt = mapOf(
             "schema" to 1,
-            "stage" to "android-platform-probe",
+            "stage" to "android-core-debug",
             "device_validation" to "not_performed",
             "gradle" to gradle.gradleVersion,
             "jdk" to System.getProperty("java.runtime.version"),

@@ -1,0 +1,66 @@
+package io.github.ehzyil.connecthub.core
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.lang.ref.WeakReference
+
+data class PointStatus(
+    val id: String, val name: String, val protocol: String, val state: String,
+    val generation: Long, val resourceVersion: String, val hasError: Boolean,
+)
+data class AuthenticationStatus(
+    val id: String, val pointID: String, val attemptID: String, val generation: Long,
+    val kind: String, val expiresAt: Long,
+)
+data class AuthenticationDetails(
+    val pending: AuthenticationStatus, val tip: String, val url: String, val image: ByteArray?,
+)
+data class CoreSnapshot(
+    val active: Boolean = false,
+    val ready: Boolean = false,
+    val busy: Boolean = false,
+    val detail: String = "尚未启动应用核心",
+    val lastResult: String = "",
+    val revision: Long = 0,
+    val config: String = "",
+    val points: List<PointStatus> = emptyList(),
+    val authentication: List<AuthenticationStatus> = emptyList(),
+    val details: AuthenticationDetails? = null,
+)
+
+// Only the service attaches a command target. Activities observe immutable
+// display data and never create, restore or automatically connect a core.
+object CoreStatus {
+    private val mutable = MutableStateFlow(CoreSnapshot())
+    val state = mutable.asStateFlow()
+    private var target: WeakReference<CoreController>? = null
+
+    @Synchronized
+    internal fun attach(controller: CoreController) {
+        target = WeakReference(controller)
+        mutable.value = CoreSnapshot(active = true, detail = "正在校验并启动应用核心")
+    }
+
+    @Synchronized
+    internal fun update(controller: CoreController, edit: (CoreSnapshot) -> CoreSnapshot) {
+        if (target?.get() === controller) mutable.value = edit(mutable.value)
+    }
+
+    @Synchronized
+    internal fun detach(controller: CoreController) {
+        if (target?.get() !== controller) return
+        target = null
+        mutable.value = CoreSnapshot(detail = "应用核心已停止")
+    }
+
+    @Synchronized
+    private fun controller() = target?.get()
+
+    fun updateConfig(config: String) { controller()?.updateConfig(config) }
+    fun connect(pointID: String, password: String, totp: String) { controller()?.point("connect", pointID, password, totp) }
+    fun disconnect(pointID: String) { controller()?.point("disconnect", pointID) }
+    fun logout(pointID: String) { controller()?.point("logout", pointID) }
+    fun details(authentication: AuthenticationStatus) { controller()?.details(authentication) }
+    fun answer(authentication: AuthenticationStatus, value: String, canceled: Boolean) { controller()?.answer(authentication, value, canceled) }
+    fun dismissDetails() { controller()?.dismissDetails() }
+}

@@ -39,8 +39,18 @@ fun CoreDebugScreen(state: CoreSnapshot) {
     val enabled = !state.busy
     Text("配置版本 ${state.revision}；凭据和会话只在本次服务内存中保存")
     Text("IPv4 接管：${state.tunState}${if (state.tunFailure.isNotEmpty()) " · ${state.tunFailure}" else ""}")
-    Button(enabled = enabled, onClick = { CoreStatus.capture() }) { Text("应用 / 更新 IPv4 资源接管") }
-    Text("本阶段只支持已知 IP 资源；域名映射和应用选择待接入。资源变化后需重新更新接管，公网 UDP 不支持。")
+    var applicationMode by remember { mutableStateOf("all") }
+    var packages by remember { mutableStateOf("") }
+    Row {
+        for ((mode, label) in listOf("all" to "全部", "include" to "仅选择", "exclude" to "排除选择")) {
+            TextButton(enabled = enabled, onClick = { applicationMode = mode }) { Text(if (applicationMode == mode) "✓ $label" else label) }
+        }
+    }
+    if (applicationMode != "all") OutlinedTextField(packages, { packages = it.take(65536) }, label = { Text("应用包名，每行一个") }, enabled = enabled)
+    Button(enabled = enabled, onClick = {
+        CoreStatus.capture(applicationMode, if (applicationMode == "all") emptyList() else packages.lines())
+    }) { Text("应用 / 更新 IPv4 与 DNS 接管") }
+    Text("资源或配置变化后需重新更新接管；公网 UDP 不支持。未选择的应用使用原网络，内部域名不会在查询失败后交给公共 DNS。")
     var name by remember { mutableStateOf("") }
     var server by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }

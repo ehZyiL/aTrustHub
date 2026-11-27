@@ -2,12 +2,18 @@ package androidcore
 
 import (
 	"context"
+	"net/netip"
+	"regexp"
 	"slices"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/ehzyil/connect-hub/internal/coreipc"
+	"github.com/ehzyil/connect-hub/internal/dnsmapping"
 	"github.com/ehzyil/connect-hub/internal/netpolicy"
+	"github.com/ehzyil/connect-hub/internal/routing"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 	"github.com/mythologyli/zju-connect/underlay"
 )
@@ -50,6 +56,8 @@ type TUNController struct {
 	epoch    uint64
 	status   TUNStatus
 	closed   bool
+	retired  []string
+	domains  []string
 }
 
 func NewTUNController(ctx context.Context, manager *vpn.Manager, network NetworkPolicy, revision func() uint64) *TUNController {
@@ -68,6 +76,19 @@ func (c *TUNController) Prepare(revision uint64, request PrepareTUN) (RoutePlan,
 	if c.pending != nil && time.Now().Before(c.pending.expires) {
 		return RoutePlan{}, coreipc.ErrBusy
 	}
+	if netpolicy.Validate(request.History) != nil || dnsmapping.ValidateReservations(request.RetiredPools) != nil || len(request.GuardDomains) > 4096 {
+		return RoutePlan{}, coreipc.ErrProtocol
+	}
+	if request.ApplicationMode != "all" && request.ApplicationMode != "include" && request.ApplicationMode != "exclude" || len(request.Packages) > 256 || request.ApplicationMode == "include" && len(request.Packages) == 0 || request.ApplicationMode == "all" && len(request.Packages) != 0 {
+		return RoutePlan{}, coreipc.ErrProtocol
+	}
+	packageName := regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+	for _, name := range request.Packages {
+		if len(name) > 255 || !packageName.MatchString(name) {
+			return RoutePlan{}, coreipc.ErrProtocol
+		}
+	}
+	history := append(slices.Clone(c.history), request.History...)
 	id, err := coreipc.NewID()
 	if err != nil {
 		return RoutePlan{}, err
@@ -75,8 +96,67 @@ func (c *TUNController) Prepare(revision uint64, request PrepareTUN) (RoutePlan,
 	c.epoch++
 	expires := time.Now().Add(30 * time.Second)
 	plan, guards, err := buildRoutePlan(RoutePlan{ID: id, ConfigRevision: revision, NetworkEpoch: c.network.Epoch,
-		TUNEpoch: c.epoch, ExpiresAt: expires.UnixMilli()}, request.PhysicalPrefixes, c.history, c.manager.ResourceGateways())
+		TUNEpoch: c.epoch, ExpiresAt: expires.UnixMilli()}, request.PhysicalPrefixes, history, c.manager.ResourceGateways())
 	if err != nil {
+		return RoutePlan{}, err
+	}
+	domains := append(append(slices.Clone(plan.GuardDomains), c.domains...), request.GuardDomains...)
+	for _, domain := range domains {
+		if _, err := routing.NormalizeHost(strings.TrimPrefix(domain, "*.")); err != nil {
+			return RoutePlan{}, coreipc.ErrProtocol
+		}
+	}
+	sort.Strings(domains)
+	plan.GuardDomains = slices.Compact(domains)
+	if len(plan.GuardDomains) > 4096 {
+		return RoutePlan{}, coreipc.ErrBusy
+	}
+	plan.Mappings = []MappingPlan{}
+	plan.ApplicationMode, plan.Packages = request.ApplicationMode, slices.Clone(request.Packages)
+	occupied := make([]netip.Prefix, 0)
+	for _, raw := range append(slices.Clone(c.retired), request.RetiredPools...) {
+		prefix, _ := netip.ParsePrefix(raw)
+		occupied = append(occupied, prefix)
+	}
+	for _, raw := range plan.PhysicalPrefixes {
+		prefix, _ := netip.ParsePrefix(raw)
+		occupied = append(occupied, prefix)
+	}
+	for _, gateway := range c.manager.ResourceGateways() {
+		if !gateway.Online || gateway.Excluded || gateway.Current == nil {
+			continue
+		}
+		connection, err := c.manager.LocalAppConnection(gateway.ID)
+		if err != nil || connection.MappedDNS == nil {
+			return RoutePlan{}, &coreipc.Fault{Code: "dns_unavailable"}
+		}
+		required, err := connection.MappingPrefix()
+		if err != nil {
+			return RoutePlan{}, err
+		}
+		used := slices.Clone(occupied)
+		// Existing live session pools retain their identity across interface
+		// updates; reservations belonging to OTHER sessions remain excluded.
+		if required != "" {
+			used = slices.DeleteFunc(used, func(p netip.Prefix) bool { return p.String() == required })
+		}
+		for _, raw := range connection.ReservedPools {
+			prefix, _ := netip.ParsePrefix(raw)
+			used = append(used, prefix)
+		}
+		var prefix netip.Prefix
+		if required != "" {
+			prefix, err = dnsmapping.ChooseRequired(used, guards, required)
+		} else {
+			prefix, err = dnsmapping.Choose(used, guards)
+		}
+		if err != nil {
+			return RoutePlan{}, err
+		}
+		occupied = append(occupied, prefix)
+		plan.Mappings = append(plan.Mappings, MappingPlan{gateway.ID, connection.Key, connection.Identity.Generation, connection.Identity.Version, prefix.String()})
+	}
+	if err := hashRoutePlan(&plan); err != nil {
 		return RoutePlan{}, err
 	}
 	c.pending = &preparedTUN{plan: plan, guards: guards, expires: expires}
@@ -100,6 +180,7 @@ func (c *TUNController) Commit(ctx context.Context, message coreipc.Message, req
 	// retaining its fd. Stop its data plane before accepting the new duplicate.
 	c.status = TUNStatus{State: "failed_protected", TUNEpoch: pending.plan.TUNEpoch, PlanHash: pending.plan.Hash, Failure: "attach_failed"}
 	c.current, c.history, c.pending = pending, slices.Clone(pending.guards), nil
+	c.remember(pending.plan)
 	if c.data != nil {
 		c.data.Close()
 		c.data = nil
@@ -126,7 +207,25 @@ func (c *TUNController) Commit(ctx context.Context, message coreipc.Message, req
 	if err != nil {
 		return c.status, err
 	}
-	data, err := startDataPlane(c.ctx, file, c.manager, original, pending.guards)
+	dnsEngine := &mobileDNS{manager: c.manager, original: original, servers: slices.Clone(c.network.DNSServers), domains: slices.Clone(pending.plan.GuardDomains),
+		bindings: make(map[string]dnsBinding), slots: make(chan struct{}, 32), current: func() bool {
+			return c.ctx.Err() == nil && c.revision() == pending.plan.ConfigRevision && slices.Equal(pending.plan.Gateways, versions(c.manager.ResourceGateways()))
+		}}
+	for _, mapping := range pending.plan.Mappings {
+		connection, err := c.manager.LocalAppConnection(mapping.PointID)
+		if err != nil || connection.Key != mapping.Key || connection.Identity.Generation != mapping.Generation || connection.Identity.Version != mapping.Version {
+			_ = original.Close()
+			return c.status, coreipc.ErrStale
+		}
+		finish, err := connection.BeginPublication(mapping.Prefix)
+		if err != nil {
+			_ = original.Close()
+			return c.status, err
+		}
+		finish()
+		dnsEngine.bindings[mapping.PointID] = dnsBinding{connection, mapping.Prefix}
+	}
+	data, err := startDataPlane(c.ctx, file, c.manager, original, pending.guards, pending.plan.DNSServer, dnsEngine)
 	if err != nil {
 		_ = original.Close()
 		return c.status, err
@@ -138,7 +237,7 @@ func (c *TUNController) Commit(ctx context.Context, message coreipc.Message, req
 		return c.status, coreipc.ErrStale
 	}
 	c.data = data
-	c.status.State, c.status.Failure = "running_ip_resources", ""
+	c.status.State, c.status.Failure = "running", ""
 	return c.status, nil
 }
 
@@ -160,6 +259,7 @@ func (c *TUNController) Abort(request AbortTUN) (TUNStatus, error) {
 	c.pending = nil
 	if request.Established {
 		c.current, c.history = pending, slices.Clone(pending.guards)
+		c.remember(pending.plan)
 		if c.data != nil {
 			c.data.Close()
 			c.data = nil
@@ -167,6 +267,15 @@ func (c *TUNController) Abort(request AbortTUN) (TUNStatus, error) {
 		c.status = TUNStatus{State: "failed_protected", TUNEpoch: pending.plan.TUNEpoch, PlanHash: pending.plan.Hash, Failure: "aborted_after_establish"}
 	}
 	return c.status, nil
+}
+
+func (c *TUNController) remember(plan RoutePlan) {
+	c.domains = slices.Clone(plan.GuardDomains)
+	for _, mapping := range plan.Mappings {
+		c.retired = append(c.retired, mapping.Prefix)
+	}
+	sort.Strings(c.retired)
+	c.retired = slices.Compact(c.retired)
 }
 
 func (c *TUNController) Snapshot() TUNStatus {

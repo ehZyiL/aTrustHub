@@ -65,5 +65,5 @@ object CoreStatus {
     fun details(authentication: AuthenticationStatus) { controller()?.details(authentication) }
     fun answer(authentication: AuthenticationStatus, value: String, canceled: Boolean) { controller()?.answer(authentication, value, canceled) }
     fun dismissDetails() { controller()?.dismissDetails() }
-    fun capture() { controller()?.capture() }
+    fun capture(mode: String, packages: List<String>) { controller()?.capture(mode, packages) }
 }

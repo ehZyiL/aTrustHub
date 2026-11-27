@@ -19,22 +19,24 @@ import (
 )
 
 type dataPlane struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	manager  *vpn.Manager
-	original contract.Underlay
-	guards   []netpolicy.Range
-	device   *PacketDevice
-	stack    *packetstack.Stack
-	slots    chan struct{}
-	failed   atomic.Bool
-	once     sync.Once
-	flows    sync.WaitGroup
-	mu       sync.Mutex
-	closing  bool
+	ctx        context.Context
+	cancel     context.CancelFunc
+	manager    *vpn.Manager
+	original   contract.Underlay
+	guards     []netpolicy.Range
+	device     *PacketDevice
+	stack      *packetstack.Stack
+	slots      chan struct{}
+	failed     atomic.Bool
+	once       sync.Once
+	flows      sync.WaitGroup
+	mu         sync.Mutex
+	closing    bool
+	dnsAddress string
+	dns        *mobileDNS
 }
 
-func startDataPlane(ctx context.Context, file *os.File, manager *vpn.Manager, original contract.Underlay, guards []netpolicy.Range) (*dataPlane, error) {
+func startDataPlane(ctx context.Context, file *os.File, manager *vpn.Manager, original contract.Underlay, guards []netpolicy.Range, dnsAddress string, dnsEngine *mobileDNS) (*dataPlane, error) {
 	device, err := NewPacketDevice(file)
 	if err != nil {
 		return nil, err
@@ -42,6 +44,7 @@ func startDataPlane(ctx context.Context, file *os.File, manager *vpn.Manager, or
 	life, cancel := context.WithCancel(ctx)
 	p := &dataPlane{ctx: life, cancel: cancel, manager: manager, original: original,
 		guards: append([]netpolicy.Range(nil), guards...), device: device, slots: make(chan struct{}, 512)}
+	p.dnsAddress, p.dns = dnsAddress, dnsEngine
 	p.stack = packetstack.New(life, device, p)
 	if err := p.stack.Start(); err != nil {
 		_ = device.Close()
@@ -78,6 +81,9 @@ func (p *dataPlane) NewConnection(_ context.Context, incoming net.Conn, metadata
 		return err
 	}
 	defer p.release()
+	if metadata.Destination.Addr.String() == p.dnsAddress && metadata.Destination.Port == 53 {
+		return serveDNSTCP(p.ctx, incoming, p.dns.exchange)
+	}
 	ctx, cancel := context.WithTimeout(p.routeContext(), 15*time.Second)
 	upstream, err := p.manager.DialCaptured(ctx, "tcp4", metadata.Destination.String())
 	cancel()
@@ -96,6 +102,9 @@ func (p *dataPlane) NewPacketConnection(_ context.Context, incoming N.PacketConn
 		return err
 	}
 	defer p.release()
+	if metadata.Destination.Addr.String() == p.dnsAddress && metadata.Destination.Port == 53 {
+		return serveDNSUDP(p.ctx, incoming, metadata.Destination, p.dns.exchange)
+	}
 	ctx, cancel := context.WithTimeout(p.routeContext(), 15*time.Second)
 	upstream, err := p.manager.DialCapturedUDP(ctx, metadata.Destination.String())
 	cancel()

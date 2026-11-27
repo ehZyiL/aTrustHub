@@ -25,22 +25,41 @@ type GatewayVersion struct {
 }
 
 type RoutePlan struct {
-	ID               string           `json:"id"`
-	Hash             string           `json:"hash"`
-	ConfigRevision   uint64           `json:"configRevision"`
-	NetworkEpoch     uint64           `json:"networkEpoch"`
-	TUNEpoch         uint64           `json:"tunEpoch"`
-	Address          string           `json:"address"`
-	AddressPrefix    int              `json:"addressPrefix"`
-	MTU              int              `json:"mtu"`
-	Routes           []string         `json:"routes"`
-	PhysicalPrefixes []string         `json:"physicalPrefixes"`
-	Gateways         []GatewayVersion `json:"gateways"`
-	ExpiresAt        int64            `json:"expiresAt"`
+	ID               string            `json:"id"`
+	Hash             string            `json:"hash"`
+	ConfigRevision   uint64            `json:"configRevision"`
+	NetworkEpoch     uint64            `json:"networkEpoch"`
+	TUNEpoch         uint64            `json:"tunEpoch"`
+	Address          string            `json:"address"`
+	AddressPrefix    int               `json:"addressPrefix"`
+	DNSServer        string            `json:"dnsServer"`
+	MTU              int               `json:"mtu"`
+	Routes           []string          `json:"routes"`
+	PhysicalPrefixes []string          `json:"physicalPrefixes"`
+	Gateways         []GatewayVersion  `json:"gateways"`
+	Mappings         []MappingPlan     `json:"mappings"`
+	GuardRanges      []netpolicy.Range `json:"guardRanges"`
+	GuardDomains     []string          `json:"guardDomains"`
+	ApplicationMode  string            `json:"applicationMode"`
+	Packages         []string          `json:"packages"`
+	ExpiresAt        int64             `json:"expiresAt"`
 }
 
 type PrepareTUN struct {
-	PhysicalPrefixes []string `json:"physicalPrefixes"`
+	PhysicalPrefixes []string          `json:"physicalPrefixes"`
+	History          []netpolicy.Range `json:"history,omitempty"`
+	RetiredPools     []string          `json:"retiredPools,omitempty"`
+	GuardDomains     []string          `json:"guardDomains,omitempty"`
+	ApplicationMode  string            `json:"applicationMode"`
+	Packages         []string          `json:"packages"`
+}
+
+type MappingPlan struct {
+	PointID    string `json:"pointId"`
+	Key        string `json:"key"`
+	Generation int    `json:"generation"`
+	Version    string `json:"resourceVersion"`
+	Prefix     string `json:"prefix"`
 }
 
 func versions(gateways []routing.Gateway) []GatewayVersion {
@@ -101,8 +120,18 @@ func buildRoutePlan(plan RoutePlan, physical []string, history []netpolicy.Range
 		return RoutePlan{}, nil, err
 	}
 	prefixes, err := netpolicy.ResourcePrefixes(guards)
-	if err != nil || len(prefixes) == 0 {
+	if err != nil {
 		return RoutePlan{}, nil, &coreipc.Fault{Code: "capture_unavailable"}
+	}
+	if len(prefixes) == 0 && !slices.ContainsFunc(gateways, func(g routing.Gateway) bool {
+		return g.Current != nil && (len(g.Current.DomainRules) > 0 || len(g.Current.InternalDomains) > 0 || len(g.Current.StaticDNS) > 0)
+	}) {
+		return RoutePlan{}, nil, &coreipc.Fault{Code: "capture_unavailable"}
+	}
+	for _, prefix := range local {
+		if prefix.Overlaps(netip.MustParsePrefix(workeripc.CaptureAliasBlock)) {
+			return RoutePlan{}, nil, &coreipc.Fault{Code: "network_conflict"}
+		}
 	}
 	for _, resource := range prefixes {
 		for _, physical := range local {
@@ -128,9 +157,31 @@ func buildRoutePlan(plan RoutePlan, physical []string, history []netpolicy.Range
 		return RoutePlan{}, nil, &coreipc.Fault{Code: "network_conflict"}
 	}
 	plan.AddressPrefix, plan.MTU = 32, packetstack.MTU
+	// Keep the whole synthetic block captured even when a pool is retired.
+	// A stale application cache must fail instead of reaching another network.
+	for _, candidate := range []string{"172.31.255.2", "192.168.255.2", "10.255.255.2", "192.0.2.2"} {
+		ip := netip.MustParseAddr(candidate)
+		conflict := false
+		for _, prefix := range append(slices.Clone(prefixes), local...) {
+			if prefix.Contains(ip) {
+				conflict = true
+			}
+		}
+		if candidate != plan.Address && !conflict {
+			plan.DNSServer = candidate
+			break
+		}
+	}
+	if plan.DNSServer == "" {
+		return RoutePlan{}, nil, &coreipc.Fault{Code: "network_conflict"}
+	}
 	plan.Routes = make([]string, 0, len(prefixes))
 	for _, prefix := range prefixes {
 		plan.Routes = append(plan.Routes, prefix.String())
+	}
+	plan.Routes = append(plan.Routes, workeripc.CaptureAliasBlock, plan.DNSServer+"/32")
+	if len(plan.Routes) > 2048 {
+		return RoutePlan{}, nil, coreipc.ErrBusy
 	}
 	plan.PhysicalPrefixes = make([]string, 0, len(local))
 	for _, prefix := range local {
@@ -140,12 +191,42 @@ func buildRoutePlan(plan RoutePlan, physical []string, history []netpolicy.Range
 	sort.Strings(plan.PhysicalPrefixes)
 	plan.PhysicalPrefixes = slices.Compact(plan.PhysicalPrefixes)
 	plan.Gateways = versions(gateways)
+	plan.GuardRanges = append([]netpolicy.Range{}, guards...)
+	domains := map[string]bool{}
+	for _, gateway := range gateways {
+		for _, snapshot := range []*workeripc.ResourceSnapshot{gateway.Current, gateway.Known} {
+			if snapshot == nil {
+				continue
+			}
+			for _, rule := range snapshot.DomainRules {
+				domains[rule.Domain] = true
+			}
+			for _, record := range snapshot.StaticDNS {
+				domains[record.Name] = true
+			}
+			for _, domain := range snapshot.InternalDomains {
+				domains[domain] = true
+			}
+		}
+	}
+	if len(domains) > 4096 {
+		return RoutePlan{}, nil, coreipc.ErrBusy
+	}
+	plan.GuardDomains = make([]string, 0, len(domains))
+	for domain := range domains {
+		plan.GuardDomains = append(plan.GuardDomains, domain)
+	}
+	sort.Strings(plan.GuardDomains)
+	return plan, guards, nil
+}
+
+func hashRoutePlan(plan *RoutePlan) error {
 	plan.Hash = ""
 	encoded, err := json.Marshal(plan)
 	if err != nil {
-		return RoutePlan{}, nil, err
+		return err
 	}
 	digest := sha256.Sum256(encoded)
 	plan.Hash = hex.EncodeToString(digest[:])
-	return plan, guards, nil
+	return nil
 }

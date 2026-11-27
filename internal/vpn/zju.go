@@ -283,6 +283,7 @@ type zjuSession struct {
 	stack    *gvisor.Stack
 	resolver *resolve.Resolver
 	dialer   *dial.Dialer
+	aliases  aTrustAliases
 
 	info  SessionInfo
 	probe bool

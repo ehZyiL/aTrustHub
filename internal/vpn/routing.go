@@ -175,6 +175,15 @@ func (m *Manager) dialRoute(ctx context.Context, request routing.Request, requir
 			// Compatibility for the existing aTrust helper which owns this
 			// session. New worker-backed system TUN must never use SetTunServed.
 			conn, err = directDial(attempt, "tcp", decision.Target)
+		} else if mapped, ok := c.sess.(interface {
+			DialMappedVPN(context.Context, string, string, string) (net.Conn, error)
+		}); request.Mapped && ok {
+			current := routing.Decide(routing.Request{Network: network, Address: request.OriginalAddress, GatewayID: c.id}, gateways, settings.SharedExits)
+			if current.Action != "vpn" {
+				err = ErrStrictVPNUnavailable
+			} else {
+				conn, err = mapped.DialMappedVPN(attempt, network, decision.Target, request.OriginalAddress)
+			}
 		} else {
 			conn, err = safeStrictDial(attempt, c.sess, network, decision.Target)
 		}

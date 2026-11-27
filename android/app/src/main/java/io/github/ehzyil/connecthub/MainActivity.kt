@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Connect Hub · Android 调试", style = MaterialTheme.typography.headlineSmall)
-                        Text("可配置和控制网关会话，并手动接管已知 IPv4 资源。当前为调试版本，DNS 映射尚未接入；停止后清空内存凭据。")
+                        Text("可配置和控制网关会话，手动应用 IPv4 与 DNS 接管并选择应用。当前为调试版本；停止后清空内存凭据。")
                         Text(state.detail)
                         Button(enabled = !state.running && !core.active, onClick = {
                             requestedAction = HubVpnService.START_CORE

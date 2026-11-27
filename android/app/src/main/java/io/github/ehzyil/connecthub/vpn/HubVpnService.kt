@@ -123,7 +123,14 @@ class HubVpnService : VpnService() {
                         requireCore(epoch.get() == current && tun != null, "core_stopped")
                         requireCore(plan.tunEpoch > lastTUNepoch && plan.expiresAt > System.currentTimeMillis(), "stale")
                         val builder = Builder().setSession("Connect Hub IPv4 资源接管").setMtu(plan.mtu)
-                            .setBlocking(false).addAddress(plan.address, plan.addressPrefix).addDisallowedApplication(packageName)
+                            .setBlocking(false).addAddress(plan.address, plan.addressPrefix).addDnsServer(plan.dnsServer)
+                        val applications = plan.applications.validate(packageName)
+                        if (applications.mode == "include") {
+                            for (name in applications.packages) builder.addAllowedApplication(name)
+                        } else {
+                            builder.addDisallowedApplication(packageName)
+                            if (applications.mode == "exclude") for (name in applications.packages) builder.addDisallowedApplication(name)
+                        }
                         for ((address, prefix) in plan.routes) builder.addRoute(address, prefix)
                         val created = builder.establish() ?: throw IllegalStateException("VPN permission revoked")
                         // Establish already deactivates the previous interface.

@@ -90,7 +90,7 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	}
 	connection.Start(ctx)
 	defer func() { connection.Close(nil); connection.Wait() }()
-	hello, _ := json.Marshal(coreipc.Hello{Capabilities: []string{"application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll", "resources_page", "vpn_ip_resources"}, WorkerVersion: workeripc.Version, WorkerSHA256: options.WorkerSHA256, MaxMessage: coreipc.MaxMessage})
+	hello, _ := json.Marshal(coreipc.Hello{Capabilities: []string{"application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll", "resources_page", "vpn_ip_resources", "vpn_mapped_dns"}, WorkerVersion: workeripc.Version, WorkerSHA256: options.WorkerSHA256, MaxMessage: coreipc.MaxMessage})
 	if err := connection.Send(coreipc.Message{Type: "hello", Operation: "hello", Payload: hello}); err != nil {
 		return err
 	}
@@ -268,7 +268,17 @@ func controlCommand(ctx context.Context, request coreipc.Message, st *store.Stor
 			return nil, coreipc.ErrStale, false
 		}
 		var prepare PrepareTUN
-		if err := coreipc.Decode(request.Payload, &prepare); err != nil {
+		var upload struct {
+			ObjectID string `json:"objectId"`
+		}
+		if err := coreipc.Decode(request.Payload, &upload); err != nil {
+			return nil, err, false
+		}
+		data, err := objects.Take(upload.ObjectID)
+		if err != nil {
+			return nil, err, false
+		}
+		if err := coreipc.DecodeObject(data, &prepare); err != nil {
 			return nil, err, false
 		}
 		plan, err := tunnel.Prepare(request.ConfigRevision, prepare)

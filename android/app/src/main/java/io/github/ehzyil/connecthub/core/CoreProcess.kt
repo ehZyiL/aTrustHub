@@ -180,7 +180,7 @@ internal class CoreProcess(
             try {
                 val result = request("vpn.commit", JSONObject().put("planId", plan.id).put("fd", descriptor),
                     CoreScope(revision = plan.revision, networkEpoch = plan.networkEpoch, tunEpoch = plan.tunEpoch), 30000, requestID)
-                requireCore(result.getJSONObject("payload").text("state") == "running_ip_resources", "attach_failed")
+                requireCore(result.getJSONObject("payload").text("state") == "running", "attach_failed")
                 sent.get(1, TimeUnit.SECONDS)
             } finally {
                 broker.close()

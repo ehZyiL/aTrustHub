@@ -7,16 +7,19 @@ import java.net.Inet4Address
 internal data class TunPlan(
     val id: String, val hash: String, val revision: Long, val networkEpoch: Long, val tunEpoch: Long,
     val address: String, val addressPrefix: Int, val mtu: Int, val routes: List<Pair<String, Int>>, val expiresAt: Long,
+    val dnsServer: String, val applications: ApplicationSelection, val raw: JSONObject,
 ) {
     companion object {
         fun from(json: JSONObject): TunPlan {
             json.fields(setOf("id", "hash", "configRevision", "networkEpoch", "tunEpoch", "address", "addressPrefix",
-                "mtu", "routes", "physicalPrefixes", "gateways", "expiresAt"))
+                "mtu", "routes", "physicalPrefixes", "gateways", "expiresAt", "dnsServer", "mappings", "guardRanges", "guardDomains", "applicationMode", "packages"))
             val id = json.text("id")
             val hash = json.text("hash")
             requireCore(validID(id) && hash.matches(Regex("[a-f0-9]{64}")))
             val address = json.text("address")
             requireCore(InetAddresses.parseNumericAddress(address) is Inet4Address)
+            val dnsServer = json.text("dnsServer")
+            requireCore(InetAddresses.parseNumericAddress(dnsServer) is Inet4Address && dnsServer != address)
             requireCore(json.integer("addressPrefix") == 32L && json.integer("mtu") == 1400L)
             val routes = json.getJSONArray("routes")
             requireCore(routes.length() in 1..2048)
@@ -32,13 +35,18 @@ internal data class TunPlan(
                 parts[0] to bits
             }
             requireCore(prefixes.distinct().size == prefixes.size)
+            requireCore(prefixes.contains("198.19.0.0" to 16) && prefixes.contains(dnsServer to 32))
             val revision = json.integer("configRevision")
             val network = json.integer("networkEpoch")
             val tun = json.integer("tunEpoch")
             requireCore(revision > 0 && network > 0 && tun > 0)
             val expires = json.integer("expiresAt")
             requireCore(expires > System.currentTimeMillis() && expires <= System.currentTimeMillis() + 31000, "stale")
-            return TunPlan(id, hash, revision, network, tun, address, 32, 1400, prefixes, expires)
+            val packages = json.getJSONArray("packages")
+            requireCore(packages.length() <= 256)
+            val selection = ApplicationSelection(json.text("applicationMode"), (0 until packages.length()).map { packages.getString(it) })
+            requireCore(json.getJSONArray("mappings").length() <= 64 && json.getJSONArray("guardRanges").length() <= 512 && json.getJSONArray("guardDomains").length() <= 4096)
+            return TunPlan(id, hash, revision, network, tun, address, 32, 1400, prefixes, expires, dnsServer, selection, json)
         }
     }
 }

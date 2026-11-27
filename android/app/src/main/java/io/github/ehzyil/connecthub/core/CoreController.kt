@@ -27,6 +27,7 @@ internal class CoreController(
 ) : Closeable {
     private val context = context.applicationContext
     private val host = MemoryHost()
+    private val guards = GuardManifest(context)
     private val lifetime = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val commands = Mutex()
     private val closed = AtomicBoolean()
@@ -61,7 +62,7 @@ internal class CoreController(
         }
         synchronized(resourceLock) {
             requireCore(accepting.get() && !closed.get(), "core_stopped")
-            CoreStatus.update(this@CoreController) { it.copy(ready = true, detail = "应用核心已就绪；可手动接管已知 IPv4 资源，DNS 映射待接入") }
+            CoreStatus.update(this@CoreController) { it.copy(ready = true, detail = "应用核心已就绪；可手动应用 IPv4 资源与映射 DNS 接管") }
         }
         poll = lifetime.launch {
             while (accepting.get()) {
@@ -198,15 +199,24 @@ internal class CoreController(
 
     fun dismissDetails() { CoreStatus.update(this) { it.copy(details = null) } }
 
-    fun capture() = submit {
+    fun capture(mode: String, packages: List<String>) = submit {
         val policy = network ?: throw CoreFailure("network_unavailable")
-        val response = core().request("vpn.prepare", JSONObject().put("physicalPrefixes", JSONArray(policy.addresses)),
-            CoreScope(revision = revision, networkEpoch = policy.epoch)).getJSONObject("payload")
+        val applications = ApplicationSelection(mode, packages).validate(context.packageName)
+        val prepare = guards.prepare(policy.addresses, applications)
+        val objectID = core().upload(prepare.toString().toByteArray(Charsets.UTF_8))
+        val response = try {
+            core().request("vpn.prepare", JSONObject().put("objectId", objectID.id),
+                CoreScope(revision = revision, networkEpoch = policy.epoch)).getJSONObject("payload")
+        } finally {
+            runCatching { core().request("object.release", JSONObject().put("id", objectID.id), timeoutMS = 1000) }
+        }
         val raw = parseJSON(core().readObject(ObjectDescriptor.from(response.getJSONObject("object"))), MAX_OBJECT) as JSONObject
         val plan = TunPlan.from(raw)
         var established = false
         try {
             requireCore(plan.revision == revision && plan.networkEpoch == policy.epoch, "stale")
+            requireCore(plan.applications == applications, "stale")
+            guards.record(raw)
             val file = establish(plan)
             established = true
             core().attach(plan, file)
@@ -239,6 +249,7 @@ internal class CoreController(
         val released = synchronized(resourceLock) { process.also { process = null } }
         runCatching { released?.close() }
         host.close()
+        runCatching { guards.retire() }
         CoreStatus.detach(this)
     }
 }

@@ -46,6 +46,8 @@ docs/
 │   └── errata.md        旧文档勘误 —— 回答“旧说法哪里不对”
 ├── plans/               方案与阶段记录 —— 回答“接下来怎么改、如何验收”
 │   ├── component-boundaries-2026-11-26.md  项目结构与可选组件重构方案
+│   ├── android-support-2026-11-26.md       Android 支持方案、阶段计划与验证边界
+│   ├── android-reference-projects-2026-11-27.md  两个 Android 参考项目源码分析与重构建议
 │   ├── p5-relay-process-2026-11-27.md       Relay 子进程边界与验证记录
 │   ├── p6-desktop-layout-2026-11-27.md      桌面包与根目录整理方案及验收
 │   ├── p6-desktop-followup-2026-11-27.md    桌面主文件职责拆分
@@ -75,6 +77,8 @@ docs/
 | [review/lan-relay-sharing-remediation-e888e47-2026-11-24.md](review/lan-relay-sharing-remediation-e888e47-2026-11-24.md) | 上述 10 项的处理方案、约束与验收用例 |
 | [roadmap.md](roadmap.md) | 哪些"未完成"是代码可判定的、哪些只能等实机 |
 | [plans/component-boundaries-2026-11-26.md](plans/component-boundaries-2026-11-26.md) | 从分享分支推进结构重构的阶段、组件边界、资源预算和验收方式（P0/P1 已有实现，后续待实施） |
+| [plans/android-support-2026-11-26.md](plans/android-support-2026-11-26.md) | Android 原生壳与独立 Go 核心方案、A0–A5 依赖/估算/验收、当前构建证据与未验证边界；尚未实施 Android 产品代码 |
+| [plans/android-reference-projects-2026-11-27.md](plans/android-reference-projects-2026-11-27.md) | Cedar17/zju-connect-android 与 PureConnect 固定源码分析、可借鉴机制、不能照搬的部分及 10 项优化/重构优先级 |
 | [plans/p0-baseline-2026-11-26.md](plans/p0-baseline-2026-11-26.md) | 统一构建入口、固定来源、首次内存对照、生命周期反馈与后续预算（阶段性证据） |
 | [plans/p1-lifecycle-2026-11-26.md](plans/p1-lifecycle-2026-11-26.md) | 按需启停、取消与任务退出、十轮回归、P1 内存复测及平台限制 |
 | [plans/p5-relay-process-2026-11-27.md](plans/p5-relay-process-2026-11-27.md) | Relay 子进程边界、授权数据通道、按需发现生命周期与自动验证结果 |

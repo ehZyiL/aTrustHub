@@ -26,6 +26,8 @@ data class CoreSnapshot(
     val points: List<PointStatus> = emptyList(),
     val authentication: List<AuthenticationStatus> = emptyList(),
     val details: AuthenticationDetails? = null,
+    val tunState: String = "inactive",
+    val tunFailure: String = "",
 )
 
 // Only the service attaches a command target. Activities observe immutable
@@ -63,4 +65,5 @@ object CoreStatus {
     fun details(authentication: AuthenticationStatus) { controller()?.details(authentication) }
     fun answer(authentication: AuthenticationStatus, value: String, canceled: Boolean) { controller()?.answer(authentication, value, canceled) }
     fun dismissDetails() { controller()?.dismissDetails() }
+    fun capture() { controller()?.capture() }
 }

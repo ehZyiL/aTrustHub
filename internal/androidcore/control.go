@@ -90,7 +90,7 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	}
 	connection.Start(ctx)
 	defer func() { connection.Close(nil); connection.Wait() }()
-	hello, _ := json.Marshal(coreipc.Hello{Capabilities: []string{"application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll", "resources_page"}, WorkerVersion: workeripc.Version, WorkerSHA256: options.WorkerSHA256, MaxMessage: coreipc.MaxMessage})
+	hello, _ := json.Marshal(coreipc.Hello{Capabilities: []string{"application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll", "resources_page", "vpn_ip_resources"}, WorkerVersion: workeripc.Version, WorkerSHA256: options.WorkerSHA256, MaxMessage: coreipc.MaxMessage})
 	if err := connection.Send(coreipc.Message{Type: "hello", Operation: "hello", Payload: hello}); err != nil {
 		return err
 	}
@@ -151,6 +151,12 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	if err := service.Start(ctx); err != nil {
 		return err
 	}
+	manager, err := service.Manager()
+	if err != nil {
+		return err
+	}
+	tunnel := NewTUNController(work, manager, options.Network, func() uint64 { _, revision := st.ConfigSnapshot(); return revision })
+	defer tunnel.Close()
 	objects := coreipc.NewObjects()
 	slots := make(chan struct{}, 4)
 	for {
@@ -168,6 +174,7 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 		if request.Operation == "core.stop" {
 			cancelWork()
 			host.Close()
+			_ = tunnel.Close()
 			cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			operationErr := service.Close(cleanup)
 			cancel()
@@ -194,7 +201,7 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 			defer func() { <-slots }()
 			operation, cancel := context.WithTimeout(work, budget)
 			defer cancel()
-			payload, operationErr, _ := controlCommand(operation, request, st, service, authentication, objects)
+			payload, operationErr, _ := controlCommand(operation, request, st, service, authentication, objects, tunnel)
 			if err := connection.Reply(request, payload, controlFault(operationErr)); err != nil {
 				connection.Close(err)
 			}
@@ -244,14 +251,56 @@ func offered(objects *coreipc.Objects, value any) (any, error) {
 	}{object}, nil
 }
 
-func controlCommand(ctx context.Context, request coreipc.Message, st *store.Store, service *appcore.Service, authentication *appcore.Authentication, objects *coreipc.Objects) (any, error, bool) {
+func controlCommand(ctx context.Context, request coreipc.Message, st *store.Store, service *appcore.Service, authentication *appcore.Authentication, objects *coreipc.Objects, tunnel *TUNController) (any, error, bool) {
 	if err := ctx.Err(); err != nil {
 		return nil, err, false
 	}
 	switch request.Operation {
 	case "snapshot.get":
-		value, err := offered(objects, service.Snapshot())
+		value, err := offered(objects, struct {
+			appcore.Snapshot
+			TUN TUNStatus `json:"tun"`
+		}{service.Snapshot(), tunnel.Snapshot()})
 		return value, err, false
+	case "vpn.prepare":
+		status := service.Snapshot().Config
+		if status.State != "applied" || request.ConfigRevision == 0 || request.ConfigRevision != status.DesiredRevision || request.ConfigRevision != status.AppliedRevision {
+			return nil, coreipc.ErrStale, false
+		}
+		var prepare PrepareTUN
+		if err := coreipc.Decode(request.Payload, &prepare); err != nil {
+			return nil, err, false
+		}
+		plan, err := tunnel.Prepare(request.ConfigRevision, prepare)
+		if err != nil {
+			return nil, err, false
+		}
+		value, err := offered(objects, plan)
+		if err != nil {
+			_, _ = tunnel.Abort(AbortTUN{PlanID: plan.ID})
+		}
+		return value, err, false
+	case "vpn.commit":
+		var commit CommitTUN
+		if err := coreipc.Decode(request.Payload, &commit); err != nil {
+			return nil, err, false
+		}
+		_, revision := st.ConfigSnapshot()
+		if revision != request.ConfigRevision {
+			// The new interface may already exist. Abort with established=true
+			// retains its guarded state while rejecting stale authorization.
+			_, _ = tunnel.Abort(AbortTUN{PlanID: commit.PlanID, Established: true})
+			return nil, coreipc.ErrStale, false
+		}
+		status, err := tunnel.Commit(ctx, request, commit)
+		return status, err, false
+	case "vpn.abort":
+		var abort AbortTUN
+		if err := coreipc.Decode(request.Payload, &abort); err != nil {
+			return nil, err, false
+		}
+		status, err := tunnel.Abort(abort)
+		return status, err, false
 	case "config.get":
 		cfg, revision := st.ConfigSnapshot()
 		value, err := offered(objects, struct {

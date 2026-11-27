@@ -14,6 +14,7 @@ import io.github.ehzyil.connecthub.core.ProbeProcess
 import io.github.ehzyil.connecthub.core.ProbeStatus
 import io.github.ehzyil.connecthub.core.probeWorkerEOF
 import io.github.ehzyil.connecthub.core.CoreController
+import io.github.ehzyil.connecthub.core.requireCore
 import io.github.ehzyil.connecthub.network.UnderlayMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,8 @@ class HubVpnService : VpnService() {
     private var core: CoreController? = null
     private var monitor: UnderlayMonitor? = null
     private var networkJob: Job? = null
+    private var lastTUNepoch = 0L
+    @Volatile private var resourceRoutes = 0
     private val resourceLock = Any()
     private val epoch = AtomicLong()
     @Volatile private var failure: String? = null
@@ -115,8 +118,28 @@ class HubVpnService : VpnService() {
                     .setBlocking(false).addAddress("192.0.2.1", 32)
                     .addRoute("198.51.100.0", 24).addDisallowedApplication(packageName).establish()
                     ?: error("VPN permission revoked")
-                val owned = CoreController(this) { code ->
-                    if (epoch.get() == current) ProbeStatus.publish(true, "核心已停止：$code；测试网段接口仍保留，请停止后重新启动")
+                val owned = CoreController(this, establish = { plan ->
+                    synchronized(resourceLock) {
+                        requireCore(epoch.get() == current && tun != null, "core_stopped")
+                        requireCore(plan.tunEpoch > lastTUNepoch && plan.expiresAt > System.currentTimeMillis(), "stale")
+                        val builder = Builder().setSession("Connect Hub IPv4 资源接管").setMtu(plan.mtu)
+                            .setBlocking(false).addAddress(plan.address, plan.addressPrefix).addDisallowedApplication(packageName)
+                        for ((address, prefix) in plan.routes) builder.addRoute(address, prefix)
+                        val created = builder.establish() ?: throw IllegalStateException("VPN permission revoked")
+                        // Establish already deactivates the previous interface.
+                        // From here onward retain the NEW original, including
+                        // fd delivery or core commit failure.
+                        val previous = tun
+                        tun = created
+                        lastTUNepoch = plan.tunEpoch
+                        resourceRoutes = plan.routes.size
+                        runCatching { previous?.close() }
+                        ProbeStatus.publish(true, "已建立 ${plan.routes.size} 条 IPv4 资源保护路由；正在确认数据面")
+                        created
+                    }
+                }) { code ->
+                    if (epoch.get() == current) ProbeStatus.publish(true,
+                        "核心已停止：$code；${if (resourceRoutes > 0) "资源保护" else "测试网段"}接口仍保留，请停止后重新启动")
                 }
                 controller = owned
                 core = owned
@@ -136,7 +159,7 @@ class HubVpnService : VpnService() {
                 }
             }
             owned.start(policy)
-            if (epoch.get() == current) ProbeStatus.publish(true, "应用核心已启动；只捕获测试网段，业务流量尚未接管")
+            if (epoch.get() == current) ProbeStatus.publish(true, "应用核心已启动；可手动接管已知 IPv4 资源")
         } catch (failure: Throwable) {
             if (failure is CancellationException && epoch.get() != current) return
             if (epoch.get() != current) return
@@ -156,7 +179,7 @@ class HubVpnService : VpnService() {
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Connect Hub 调试服务")
-            .setContentText("核心或平台探针运行中；业务流量接管待接入")
+            .setContentText("核心或平台探针运行中；从界面查看接管状态")
             .setContentIntent(open).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "停止", stop).build()).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -176,6 +199,8 @@ class HubVpnService : VpnService() {
             monitor = null
             runCatching { tun?.close() }
             tun = null
+            resourceRoutes = 0
+            lastTUNepoch = 0
             previous to previousCore
         }
         released.first?.abort()

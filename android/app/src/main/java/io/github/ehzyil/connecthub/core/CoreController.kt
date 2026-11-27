@@ -1,6 +1,7 @@
 package io.github.ehzyil.connecthub.core
 
 import android.content.Context
+import android.os.ParcelFileDescriptor
 import io.github.ehzyil.connecthub.network.PhysicalNetwork
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,7 +20,11 @@ import java.io.Closeable
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal class CoreController(context: Context, private val failed: (String) -> Unit) : Closeable {
+internal class CoreController(
+    context: Context,
+    private val establish: (TunPlan) -> ParcelFileDescriptor,
+    private val failed: (String) -> Unit,
+) : Closeable {
     private val context = context.applicationContext
     private val host = MemoryHost()
     private val lifetime = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -32,11 +37,13 @@ internal class CoreController(context: Context, private val failed: (String) -> 
     private var configuration = JSONObject()
     private var revision = 0L
     private var points = emptyList<PointStatus>()
+    private var network: PhysicalNetwork? = null
 
     init { CoreStatus.attach(this) }
 
     suspend fun start(policy: PhysicalNetwork) = withContext(Dispatchers.IO) {
         requireCore(!closed.get() && accepting.get(), "core_stopped")
+        network = policy
         val receipt = NativeReceipt.verify(context)
         val started = CoreProcess(receipt, File(context.noBackupFilesDir, "app-core"), policy.epoch, policy.dns, host) { fail(it) }
         val adopted = synchronized(resourceLock) {
@@ -54,7 +61,7 @@ internal class CoreController(context: Context, private val failed: (String) -> 
         }
         synchronized(resourceLock) {
             requireCore(accepting.get() && !closed.get(), "core_stopped")
-            CoreStatus.update(this@CoreController) { it.copy(ready = true, detail = "应用核心已就绪；当前仅控制网关会话，业务流量接管待接入") }
+            CoreStatus.update(this@CoreController) { it.copy(ready = true, detail = "应用核心已就绪；可手动接管已知 IPv4 资源，DNS 映射待接入") }
         }
         poll = lifetime.launch {
             while (accepting.get()) {
@@ -110,7 +117,8 @@ internal class CoreController(context: Context, private val failed: (String) -> 
         }
         CoreStatus.update(this) { current ->
             current.copy(points = points, authentication = authentication,
-                details = current.details?.takeIf { it.pending in authentication })
+                details = current.details?.takeIf { it.pending in authentication },
+                tunState = snapshot.getJSONObject("tun").text("state"), tunFailure = snapshot.getJSONObject("tun").text("failure", ""))
         }
     }
 
@@ -189,6 +197,26 @@ internal class CoreController(context: Context, private val failed: (String) -> 
     }
 
     fun dismissDetails() { CoreStatus.update(this) { it.copy(details = null) } }
+
+    fun capture() = submit {
+        val policy = network ?: throw CoreFailure("network_unavailable")
+        val response = core().request("vpn.prepare", JSONObject().put("physicalPrefixes", JSONArray(policy.addresses)),
+            CoreScope(revision = revision, networkEpoch = policy.epoch)).getJSONObject("payload")
+        val raw = parseJSON(core().readObject(ObjectDescriptor.from(response.getJSONObject("object"))), MAX_OBJECT) as JSONObject
+        val plan = TunPlan.from(raw)
+        var established = false
+        try {
+            requireCore(plan.revision == revision && plan.networkEpoch == policy.epoch, "stale")
+            val file = establish(plan)
+            established = true
+            core().attach(plan, file)
+        } catch (failure: Throwable) {
+            runCatching {
+                core().request("vpn.abort", JSONObject().put("planId", plan.id).put("established", established), timeoutMS = 2000)
+            }
+            throw failure
+        }
+    }
 
     fun fail(code: String) {
         synchronized(resourceLock) {

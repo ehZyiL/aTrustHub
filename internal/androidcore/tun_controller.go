@@ -1,0 +1,197 @@
+package androidcore
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/ehzyil/connect-hub/internal/coreipc"
+	"github.com/ehzyil/connect-hub/internal/netpolicy"
+	"github.com/ehzyil/connect-hub/internal/vpn"
+	"github.com/mythologyli/zju-connect/underlay"
+)
+
+type TUNStatus struct {
+	State    string `json:"state"`
+	TUNEpoch uint64 `json:"tunEpoch"`
+	PlanHash string `json:"planHash,omitempty"`
+	Failure  string `json:"failure,omitempty"`
+}
+
+type CommitTUN struct {
+	PlanID string    `json:"planId"`
+	FD     FDRequest `json:"fd"`
+}
+
+type AbortTUN struct {
+	PlanID      string `json:"planId"`
+	Established bool   `json:"established"`
+}
+
+type preparedTUN struct {
+	plan    RoutePlan
+	guards  []netpolicy.Range
+	expires time.Time
+}
+
+// TUNController owns only Go-side duplicates and the data plane. The Android
+// Service retains the new original interface even if Commit fails.
+type TUNController struct {
+	mu       sync.Mutex
+	ctx      context.Context
+	manager  *vpn.Manager
+	revision func() uint64
+	network  NetworkPolicy
+	pending  *preparedTUN
+	current  *preparedTUN
+	data     *dataPlane
+	history  []netpolicy.Range
+	epoch    uint64
+	status   TUNStatus
+	closed   bool
+}
+
+func NewTUNController(ctx context.Context, manager *vpn.Manager, network NetworkPolicy, revision func() uint64) *TUNController {
+	return &TUNController{ctx: ctx, manager: manager, network: network, revision: revision, status: TUNStatus{State: "inactive"}}
+}
+
+func (c *TUNController) Prepare(revision uint64, request PrepareTUN) (RoutePlan, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.ctx.Err() != nil {
+		return RoutePlan{}, coreipc.ErrClosed
+	}
+	if revision == 0 || c.revision == nil || revision != c.revision() {
+		return RoutePlan{}, coreipc.ErrStale
+	}
+	if c.pending != nil && time.Now().Before(c.pending.expires) {
+		return RoutePlan{}, coreipc.ErrBusy
+	}
+	id, err := coreipc.NewID()
+	if err != nil {
+		return RoutePlan{}, err
+	}
+	c.epoch++
+	expires := time.Now().Add(30 * time.Second)
+	plan, guards, err := buildRoutePlan(RoutePlan{ID: id, ConfigRevision: revision, NetworkEpoch: c.network.Epoch,
+		TUNEpoch: c.epoch, ExpiresAt: expires.UnixMilli()}, request.PhysicalPrefixes, c.history, c.manager.ResourceGateways())
+	if err != nil {
+		return RoutePlan{}, err
+	}
+	c.pending = &preparedTUN{plan: plan, guards: guards, expires: expires}
+	return plan, nil
+}
+
+func (c *TUNController) Commit(ctx context.Context, message coreipc.Message, request CommitTUN) (TUNStatus, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return c.status, coreipc.ErrClosed
+	}
+	pending := c.pending
+	if pending == nil || pending.plan.ID != request.PlanID || request.FD.InstanceID != message.InstanceID ||
+		request.FD.RequestID != message.RequestID || request.FD.Epoch != pending.plan.TUNEpoch || request.FD.PlanHash != pending.plan.Hash ||
+		message.ConfigRevision != pending.plan.ConfigRevision || message.NetworkEpoch != pending.plan.NetworkEpoch || message.TUNEpoch != pending.plan.TUNEpoch {
+		return c.status, coreipc.ErrStale
+	}
+	// A valid commit means the trusted host established the replacement. The
+	// old kernel interface is already deactivated and cannot be rolled back by
+	// retaining its fd. Stop its data plane before accepting the new duplicate.
+	c.status = TUNStatus{State: "failed_protected", TUNEpoch: pending.plan.TUNEpoch, PlanHash: pending.plan.Hash, Failure: "attach_failed"}
+	c.current, c.history, c.pending = pending, slices.Clone(pending.guards), nil
+	if c.data != nil {
+		c.data.Close()
+		c.data = nil
+	}
+	if time.Now().After(pending.expires) || pending.plan.ConfigRevision != c.revision() || !slices.Equal(pending.plan.Gateways, versions(c.manager.ResourceGateways())) {
+		c.status.Failure = "stale"
+		return c.status, coreipc.ErrStale
+	}
+	file, err := ReceiveTUN(ctx, request.FD)
+	if err != nil {
+		return c.status, err
+	}
+	accepted := false
+	defer func() {
+		if !accepted {
+			_ = file.Close()
+		}
+	}()
+	if ctx.Err() != nil || time.Now().After(pending.expires) || pending.plan.ConfigRevision != c.revision() || !slices.Equal(pending.plan.Gateways, versions(c.manager.ResourceGateways())) {
+		c.status.Failure = "stale"
+		return c.status, coreipc.ErrStale
+	}
+	original, err := underlay.NewUIDExcluded(underlay.UIDExcludedOptions{Confirmed: c.network.UIDExcluded, Epoch: c.network.Epoch, DNSServers: c.network.DNSServers})
+	if err != nil {
+		return c.status, err
+	}
+	data, err := startDataPlane(c.ctx, file, c.manager, original, pending.guards)
+	if err != nil {
+		_ = original.Close()
+		return c.status, err
+	}
+	accepted = true
+	if ctx.Err() != nil || pending.plan.ConfigRevision != c.revision() || !slices.Equal(pending.plan.Gateways, versions(c.manager.ResourceGateways())) {
+		data.Close()
+		c.status.Failure = "stale"
+		return c.status, coreipc.ErrStale
+	}
+	c.data = data
+	c.status.State, c.status.Failure = "running_ip_resources", ""
+	return c.status, nil
+}
+
+func (c *TUNController) Abort(request AbortTUN) (TUNStatus, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pending := c.pending
+	if !c.closed && pending == nil && request.Established && c.current != nil && c.current.plan.ID == request.PlanID {
+		if c.data != nil {
+			c.data.Close()
+			c.data = nil
+		}
+		c.status.State, c.status.Failure = "failed_protected", "unconfirmed_commit"
+		return c.status, nil
+	}
+	if c.closed || pending == nil || pending.plan.ID != request.PlanID {
+		return c.status, coreipc.ErrStale
+	}
+	c.pending = nil
+	if request.Established {
+		c.current, c.history = pending, slices.Clone(pending.guards)
+		if c.data != nil {
+			c.data.Close()
+			c.data = nil
+		}
+		c.status = TUNStatus{State: "failed_protected", TUNEpoch: pending.plan.TUNEpoch, PlanHash: pending.plan.Hash, Failure: "aborted_after_establish"}
+	}
+	return c.status, nil
+}
+
+func (c *TUNController) Snapshot() TUNStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.data != nil && c.data.failed.Load() {
+		c.status.State, c.status.Failure = "failed_protected", "data_plane_failed"
+	} else if c.data != nil && c.current != nil && (c.current.plan.ConfigRevision != c.revision() || !slices.Equal(c.current.plan.Gateways, versions(c.manager.ResourceGateways()))) {
+		c.status.State = "needs_update"
+	}
+	return c.status
+}
+
+func (c *TUNController) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	c.closed = true
+	c.pending = nil
+	if c.data != nil {
+		c.data.Close()
+		c.data = nil
+	}
+	c.status.State = "stopped"
+	return nil
+}

@@ -2,6 +2,7 @@ package io.github.ehzyil.connecthub.core
 
 import android.content.Context
 import android.os.SystemClock
+import android.os.ParcelFileDescriptor
 import android.util.Base64
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -11,6 +12,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -139,13 +141,15 @@ internal class CoreProcess(
         throw (failure.cause as? CoreFailure ?: CoreFailure("core_closed"))
     }
 
-    fun request(operation: String, payload: Any = JSONObject(), scope: CoreScope = CoreScope(), timeoutMS: Long = 15000): JSONObject {
+    fun request(operation: String, payload: Any = JSONObject(), scope: CoreScope = CoreScope(), timeoutMS: Long = 15000, requestID: String = newID()): JSONObject {
         requireCore(timeoutMS in 1..300000)
-        val id = newID()
+        val id = requestID
+        requireCore(validID(id))
         val waiter = Pending(operation, scope, CompletableFuture())
         synchronized(pendingLock) {
             requireCore(!closed.get(), "core_closed")
             requireCore(pending.size < 32, "busy")
+            requireCore(!pending.containsKey(id) && !late.containsKey(id), "stale")
             pending[id] = waiter
         }
         try {
@@ -162,6 +166,25 @@ internal class CoreProcess(
                 pending.remove(id)
                 late[id] = Late(waiter.operation, waiter.scope)
                 while (late.size > 128) late.remove(late.keys.first())
+            }
+        }
+    }
+
+    fun attach(plan: TunPlan, file: ParcelFileDescriptor) {
+        FdBroker().use { broker ->
+            val requestID = newID()
+            val descriptor = JSONObject().put("socket", broker.name).put("token", broker.token)
+                .put("instanceId", instance).put("requestId", requestID).put("epoch", plan.tunEpoch).put("planHash", plan.hash)
+            val sender = Executors.newSingleThreadExecutor()
+            val sent = sender.submit { broker.send(file, descriptor) }
+            try {
+                val result = request("vpn.commit", JSONObject().put("planId", plan.id).put("fd", descriptor),
+                    CoreScope(revision = plan.revision, networkEpoch = plan.networkEpoch, tunEpoch = plan.tunEpoch), 30000, requestID)
+                requireCore(result.getJSONObject("payload").text("state") == "running_ip_resources", "attach_failed")
+                sent.get(1, TimeUnit.SECONDS)
+            } finally {
+                broker.close()
+                sender.shutdownNow()
             }
         }
     }

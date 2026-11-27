@@ -115,6 +115,8 @@ internal data class CoreScope(
     val generation: Long = 0,
     val revision: Long = 0,
     val resourceVersion: String = "",
+    val networkEpoch: Long = 0,
+    val tunEpoch: Long = 0,
 ) {
     fun sameReply(other: CoreScope) = pointID == other.pointID &&
         attemptID == other.attemptID && generation == other.generation
@@ -125,6 +127,8 @@ internal data class CoreScope(
         if (generation != 0L) message.put("gatewayGeneration", generation)
         if (revision != 0L) message.put("configRevision", revision)
         if (resourceVersion.isNotEmpty()) message.put("resourceVersion", resourceVersion)
+        if (networkEpoch != 0L) message.put("networkEpoch", networkEpoch)
+        if (tunEpoch != 0L) message.put("tunEpoch", tunEpoch)
     }
 }
 

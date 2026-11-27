@@ -38,6 +38,9 @@ fun CoreDebugScreen(state: CoreSnapshot) {
     if (!state.ready) return
     val enabled = !state.busy
     Text("配置版本 ${state.revision}；凭据和会话只在本次服务内存中保存")
+    Text("IPv4 接管：${state.tunState}${if (state.tunFailure.isNotEmpty()) " · ${state.tunFailure}" else ""}")
+    Button(enabled = enabled, onClick = { CoreStatus.capture() }) { Text("应用 / 更新 IPv4 资源接管") }
+    Text("本阶段只支持已知 IP 资源；域名映射和应用选择待接入。资源变化后需重新更新接管，公网 UDP 不支持。")
     var name by remember { mutableStateOf("") }
     var server by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }

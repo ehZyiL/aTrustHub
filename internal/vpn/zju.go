@@ -21,7 +21,6 @@ import (
 	"github.com/mythologyli/zju-connect/resolve"
 	"github.com/mythologyli/zju-connect/service"
 	"github.com/mythologyli/zju-connect/stack/gvisor"
-	"github.com/mythologyli/zju-connect/underlay"
 )
 
 // ZJUOptions configure the ZJU-Connect backed connector.
@@ -36,6 +35,9 @@ type ZJUOptions struct {
 	DNSTTL uint64
 	// Debug turns on ZJU-Connect's debug log.
 	Debug bool
+	// UnderlayFactory replaces desktop interface binding on mobile hosts.
+	// A nil factory preserves the existing desktop network policy.
+	UnderlayFactory UnderlayFactory
 }
 
 // NewZJUConnector returns a Connector that logs in with ZJU-Connect's
@@ -47,6 +49,9 @@ func NewZJUConnector(opts ZJUOptions) Connector {
 	}
 	if opts.SecondaryDNS == "" {
 		opts.SecondaryDNS = "114.114.114.114"
+	}
+	if opts.UnderlayFactory == nil {
+		opts.UnderlayFactory = desktopUnderlayFactory(opts.SecondaryDNS)
 	}
 	return func(ctx context.Context, point model.AccessPoint, creds Credentials) (Session, error) {
 		return connectZJU(ctx, opts, point, creds)
@@ -61,12 +66,16 @@ func connectZJU(ctx context.Context, opts ZJUOptions, point model.AccessPoint, c
 	// Resolve the VPN server's own hostname with a public DNS, so a running
 	// global TUN (which rewrites system DNS to the tunnel) does not break
 	// logging in to another access point.
-	under, err := underlay.New(underlay.Options{
-		AutoDetect:     true,
-		LocalDNSServer: opts.SecondaryDNS,
-	})
+	factory := opts.UnderlayFactory
+	if factory == nil {
+		factory = desktopUnderlayFactory(opts.SecondaryDNS)
+	}
+	under, err := factory(ctx, point)
 	if err != nil {
 		return nil, fmt.Errorf("创建底层拨号器：%w", err)
+	}
+	if under == nil {
+		return nil, errors.New("底层拨号工厂没有返回实例")
 	}
 	cleanupUnderlay := true
 	defer func() {
@@ -80,7 +89,7 @@ func connectZJU(ctx context.Context, opts ZJUOptions, point model.AccessPoint, c
 		return nil, err
 	}
 
-	loginMethod, err := zjuLoginMethod(ctx, point, creds, len(clientData) > 0)
+	loginMethod, err := zjuLoginMethod(ctx, point, creds, len(clientData) > 0, under)
 	if err != nil {
 		return nil, err
 	}
@@ -190,9 +199,15 @@ func connectZJU(ctx context.Context, opts ZJUOptions, point model.AccessPoint, c
 	if err != nil {
 		return nil, fmt.Errorf("创建 gVisor 网络栈：%w", err)
 	}
-	resolver := resolve.NewResolver(
+	var publicDNS func(context.Context, string, string) (net.Conn, error)
+	if dns, ok := under.(interface {
+		DialDNS(context.Context, string, string) (net.Conn, error)
+	}); ok {
+		publicDNS = dns.DialDNS
+	}
+	resolver := resolve.NewResolverWithSecondaryDial(
 		vpnStack, remoteDNS, secondary, opts.DNSTTL,
-		domainResources, dnsResource, useRemoteDNS,
+		domainResources, dnsResource, useRemoteDNS, publicDNS,
 	)
 	localDNS := service.NewDnsServer(resolver, []string{remoteDNS, secondary})
 	resolver.ConfigureInternalDomains(point.InternalDomains)
@@ -249,7 +264,7 @@ func codeKindFromAuth(kind auth.CodeKind) (CodeKind, error) {
 
 type zjuSession struct {
 	client   *atrustclient.Client
-	underlay *underlay.Dialer
+	underlay Underlay
 	stack    *gvisor.Stack
 	resolver *resolve.Resolver
 	dialer   *dial.Dialer

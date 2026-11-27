@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,8 +31,46 @@ import (
 // NewProtocolConnector registers built-in protocols and explicitly supplied
 // optional connectors. Missing protocols fail before any login or network IO.
 func NewProtocolConnector(options ZJUOptions, optional ...Registration) Connector {
+	return NewProtocolConnectorWithWorker(options, WorkerOptions{}, optional...)
+}
+
+// WorkerOptions fixes executable identity and non-secret platform routing
+// options. Credentials remain confined to the original Worker v7 pipe.
+type WorkerOptions struct {
+	Path         string
+	UIDExcluded  bool
+	NetworkEpoch uint64
+	DNSServers   []string
+}
+
+func workerCommand(options WorkerOptions) (string, []string, error) {
+	bin := options.Path
+	var args []string
+	if runtime.GOOS == "android" {
+		if bin == "" || !filepath.IsAbs(bin) || !options.UIDExcluded || options.NetworkEpoch == 0 || len(options.DNSServers) == 0 || len(options.DNSServers) > 8 {
+			return "", nil, errors.New("Android Worker 缺少绝对路径、UID 绕过确认或物理网络参数")
+		}
+		for _, server := range options.DNSServers {
+			ip := net.ParseIP(server)
+			if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+				return "", nil, errors.New("Android Worker 物理 DNS 参数无效")
+			}
+		}
+		args = []string{"-underlay-mode", "uid-excluded", "-underlay-epoch", strconv.FormatUint(options.NetworkEpoch, 10), "-underlay-dns", strings.Join(options.DNSServers, ",")}
+	}
+	if bin == "" {
+		var err error
+		bin, err = workerPath()
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	return bin, args, nil
+}
+
+func NewProtocolConnectorWithWorker(options ZJUOptions, worker WorkerOptions, optional ...Registration) Connector {
 	atrust := NewZJUConnector(options)
-	easy := NewEasyConnectConnector("")
+	easy := NewEasyConnectConnectorWithOptions(worker)
 	return Dispatch(append([]Registration{{Protocol: model.ProtocolATrust, Connect: atrust},
 		{Protocol: model.ProtocolEasyConnect, Connect: easy}}, optional...)...)
 }
@@ -72,24 +111,25 @@ func workerPath() (string, error) {
 }
 
 func NewEasyConnectConnector(path string) Connector {
+	return NewEasyConnectConnectorWithOptions(WorkerOptions{Path: path})
+}
+
+func NewEasyConnectConnectorWithOptions(options WorkerOptions) Connector {
+	options.DNSServers = append([]string(nil), options.DNSServers...)
 	return func(ctx context.Context, point model.AccessPoint, creds Credentials) (Session, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		bin := path
-		if bin == "" {
-			var err error
-			bin, err = workerPath()
-			if err != nil {
-				return nil, err
-			}
+		bin, args, err := workerCommand(options)
+		if err != nil {
+			return nil, err
 		}
 		secret := make([]byte, 32)
 		if _, err := rand.Read(secret); err != nil {
 			return nil, err
 		}
 		password := hex.EncodeToString(secret)
-		cmd := exec.Command(bin)
+		cmd := exec.Command(bin, args...)
 		hideWorkerCmd(cmd)
 		s := &processSession{cmd: cmd, session: model.NewID(), events: make(chan workeripc.Message, 8), done: make(chan struct{}), stopping: make(chan struct{}), dnsPending: make(map[string]chan workeripc.Message), dnsSlots: make(chan struct{}, workeripc.MaxDNSRequests), outgoing: make(chan workerWrite, 32)}
 		// Lifetime is explicit: the login context expires after authentication.

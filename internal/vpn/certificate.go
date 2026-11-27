@@ -20,14 +20,22 @@ import (
 // ProbeGatewayCertificate observes a certificate without logging in. It shares
 // only the endpoint with a short-lived worker, never credentials or proxy secrets.
 func ProbeGatewayCertificate(ctx context.Context, server string, port int) (*workeripc.CertificateInfo, error) {
-	bin, err := workerPath()
+	return ProbeGatewayCertificateWithWorker(ctx, WorkerOptions{}, server, port)
+}
+
+func ProbeGatewayCertificateWithWorker(ctx context.Context, options WorkerOptions, server string, port int) (*workeripc.CertificateInfo, error) {
+	bin, args, err := workerCommand(options)
 	if err != nil {
 		return nil, err
 	}
-	return probeGatewayCertificate(ctx, bin, server, port)
+	return probeGatewayCertificateCommand(ctx, bin, args, server, port)
 }
 
 func probeGatewayCertificate(ctx context.Context, bin, server string, port int) (*workeripc.CertificateInfo, error) {
+	return probeGatewayCertificateCommand(ctx, bin, nil, server, port)
+}
+
+func probeGatewayCertificateCommand(ctx context.Context, bin string, args []string, server string, port int) (*workeripc.CertificateInfo, error) {
 	if server == "" || strings.ContainsAny(server, "/?#@\\ \t\r\n") || port < 1 || port > 65535 {
 		return nil, errors.New("网关地址无效")
 	}
@@ -39,7 +47,7 @@ func probeGatewayCertificate(ctx context.Context, bin, server string, port int) 
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, bin)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	hideWorkerCmd(cmd)
 	cmd.Stdin, cmd.Stderr = bytes.NewReader(append(input, '\n')), io.Discard
 	stdout, err := cmd.StdoutPipe()

@@ -128,8 +128,9 @@ type Manager struct {
 
 	// dataDir is where saved sessions live, used to probe a login whose
 	// tunnel is owned by the TUN helper.
-	dataDir    string
-	healthStop chan struct{}
+	dataDir         string
+	underlayFactory UnderlayFactory
+	healthStop      chan struct{}
 	// monitorStop ends the session validity loop.
 	monitorStop chan struct{}
 	healthWG    sync.WaitGroup
@@ -229,15 +230,28 @@ type endpoint struct {
 // NewManager returns a manager that uses connector to log in and creds to
 // read secrets. notify runs after every state change, and may be nil.
 func NewManager(connector Connector, creds CredentialFunc, bus *LogBus, notify func()) *Manager {
+	return NewManagerWithOptions(connector, creds, bus, notify, ManagerOptions{})
+}
+
+type ManagerOptions struct {
+	UnderlayFactory UnderlayFactory
+}
+
+// NewManagerWithOptions fixes host dependencies before any manager task starts.
+func NewManagerWithOptions(connector Connector, creds CredentialFunc, bus *LogBus, notify func(), options ManagerOptions) *Manager {
+	if options.UnderlayFactory == nil {
+		options.UnderlayFactory = desktopUnderlayFactory("")
+	}
 	m := &Manager{
-		points:      map[string]*endpoint{},
-		settings:    model.DefaultSettings(),
-		connector:   connector,
-		creds:       creds,
-		bus:         bus,
-		notify:      notify,
-		healthStop:  make(chan struct{}),
-		monitorStop: make(chan struct{}),
+		underlayFactory: options.UnderlayFactory,
+		points:          map[string]*endpoint{},
+		settings:        model.DefaultSettings(),
+		connector:       connector,
+		creds:           creds,
+		bus:             bus,
+		notify:          notify,
+		healthStop:      make(chan struct{}),
+		monitorStop:     make(chan struct{}),
 	}
 	m.healthWG.Add(1)
 	go m.healthLoop()
@@ -1479,8 +1493,11 @@ func (m *Manager) probeSavedSession(ctx context.Context, id string) (AliveStatus
 	dir := m.dataDir
 	var server string
 	var port int
+	var point model.AccessPoint
+	factory := m.underlayFactory
 	if ep != nil {
 		server, port = ep.cfg.Server, ep.cfg.Port
+		point = ep.cfg
 	}
 	m.mu.RUnlock()
 	if ep == nil {
@@ -1490,7 +1507,15 @@ func (m *Manager) probeSavedSession(ctx context.Context, id string) (AliveStatus
 	if err != nil {
 		return AliveStatus{}, fmt.Errorf("读取会话文件：%w", err)
 	}
-	online, err := atrustclient.CheckSavedOnline(server, port, data)
+	under, err := factory(ctx, point)
+	if err != nil {
+		return AliveStatus{}, err
+	}
+	if under == nil {
+		return AliveStatus{}, errors.New("在线探测缺少底层拨号实例")
+	}
+	defer under.Close()
+	online, err := atrustclient.CheckSavedOnlineContext(ctx, server, port, data, under)
 	res := AliveStatus{
 		Username: online.Username,
 		Code:     online.Code,

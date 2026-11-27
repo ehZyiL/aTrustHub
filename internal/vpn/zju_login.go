@@ -20,19 +20,19 @@ import (
 // zjuLoginMethod builds what ZJU-Connect's Setup needs for this access
 // point: a password login, or the callback of an external login such as
 // the WeCom QR code.
-func zjuLoginMethod(ctx context.Context, point model.AccessPoint, creds Credentials, hasSession bool) (auth.LoginMethod, error) {
+func zjuLoginMethod(ctx context.Context, point model.AccessPoint, creds Credentials, hasSession bool, under ...Underlay) (auth.LoginMethod, error) {
 	switch model.AuthMode(point.AuthMode) {
 	case model.AuthModeAuto:
-		return autoLoginMethod(ctx, point, creds)
+		return autoLoginMethod(ctx, point, creds, under...)
 	case model.AuthModeWeCom:
-		return externalLoginMethod(ctx, point, creds)
+		return externalLoginMethod(ctx, point, creds, under...)
 	case model.AuthModeSSO:
 		// 浏览器只负责走完单点登录并交回授权码；登录本身仍由客户端完成，
 		// 这样隧道用的是它自己的设备号与签名，服务器不会拒绝。
 		if creds.ExternalLogin == nil {
 			return nil, errors.New("单点登录需要浏览器：请安装 Chrome 或 Edge")
 		}
-		return externalLoginMethod(ctx, point, creds)
+		return externalLoginMethod(ctx, point, creds, under...)
 	default:
 		return passwordLoginMethod(point, creds, point.LoginDomain)
 	}
@@ -40,8 +40,8 @@ func zjuLoginMethod(ctx context.Context, point model.AccessPoint, creds Credenti
 
 // autoLoginMethod asks the server what it offers: a stored password and
 // auth/psw win, otherwise the first WeCom/enterprise external login.
-func autoLoginMethod(ctx context.Context, point model.AccessPoint, creds Credentials) (auth.LoginMethod, error) {
-	infos, err := authInfoList(ctx, point)
+func autoLoginMethod(ctx context.Context, point model.AccessPoint, creds Credentials, under ...Underlay) (auth.LoginMethod, error) {
+	infos, err := authInfoList(ctx, point, under...)
 	if err != nil {
 		// A stored password still lets the login proceed without the
 		// discovery call.
@@ -104,11 +104,11 @@ func pickPasswordAuthInfo(infos []auth.AuthInfo, preferredDomain string) (auth.A
 // externalLoginMethod asks the server which external login methods it
 // offers, opens the first WeCom/enterprise one, and turns the callback the
 // provider redirected to into the login method ZJU-Connect takes.
-func externalLoginMethod(ctx context.Context, point model.AccessPoint, creds Credentials) (auth.LoginMethod, error) {
+func externalLoginMethod(ctx context.Context, point model.AccessPoint, creds Credentials, under ...Underlay) (auth.LoginMethod, error) {
 	if creds.ExternalLogin == nil {
 		return nil, errors.New("扫码登录需要主窗口")
 	}
-	infos, err := authInfoList(ctx, point)
+	infos, err := authInfoList(ctx, point, under...)
 	if err != nil {
 		return nil, fmt.Errorf("获取登录方式失败：%w", err)
 	}
@@ -149,31 +149,25 @@ func externalLoginMethodFromInfo(ctx context.Context, point model.AccessPoint, c
 	return loginMethodFromCallback(info, callback, point.Server)
 }
 
-type authInfoResult struct {
-	infos []auth.AuthInfo
-	err   error
-}
-
-// authInfoList fetches the server's authentication methods. ZJU-Connect's
-// call has no context, so it runs beside it and the context can abandon the
-// wait.
-func authInfoList(ctx context.Context, point model.AccessPoint) ([]auth.AuthInfo, error) {
-	ch := make(chan authInfoResult, 1)
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				ch <- authInfoResult{err: fmt.Errorf("获取登录方式崩溃：%v", r)}
-			}
-		}()
-		infos, err := atrustclient.GetAuthInfoList(point.Server, point.Port, "", true, "114.114.114.114", "")
-		ch <- authInfoResult{infos: infos, err: err}
+// authInfoList propagates cancellation into the actual request and borrows the
+// active connector's network policy. Legacy callers own a temporary default.
+func authInfoList(ctx context.Context, point model.AccessPoint, supplied ...Underlay) (infos []auth.AuthInfo, err error) {
+	defer func() {
+		if recover() != nil {
+			infos, err = nil, errors.New("获取登录方式发生异常")
+		}
 	}()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case res := <-ch:
-		return res.infos, res.err
+	var under Underlay
+	if len(supplied) != 0 {
+		under = supplied[0]
+	} else {
+		under, err = desktopUnderlayFactory("114.114.114.114")(ctx, point)
+		if err != nil {
+			return nil, err
+		}
+		defer under.Close()
 	}
+	return atrustclient.GetAuthInfoListContext(ctx, point.Server, point.Port, under)
 }
 
 // pickExternalAuthInfo chooses the WeCom/enterprise external login among
@@ -346,7 +340,24 @@ func (m AuthMethod) Label() string {
 // DetectAuthMethods asks the server which login methods it offers. It does
 // not log in.
 func DetectAuthMethods(ctx context.Context, point model.AccessPoint) ([]AuthMethod, error) {
-	infos, err := authInfoList(ctx, point)
+	return DetectAuthMethodsWithUnderlay(ctx, point, desktopUnderlayFactory("114.114.114.114"))
+}
+
+// DetectAuthMethodsWithUnderlay applies the same host network policy used by
+// login, including when another access point already owns the system VPN.
+func DetectAuthMethodsWithUnderlay(ctx context.Context, point model.AccessPoint, factory UnderlayFactory) ([]AuthMethod, error) {
+	if factory == nil {
+		return nil, errors.New("认证探测缺少底层拨号工厂")
+	}
+	under, err := factory(ctx, point)
+	if err != nil {
+		return nil, err
+	}
+	if under == nil {
+		return nil, errors.New("认证探测缺少底层拨号实例")
+	}
+	defer under.Close()
+	infos, err := authInfoList(ctx, point, under)
 	if err != nil {
 		return nil, err
 	}

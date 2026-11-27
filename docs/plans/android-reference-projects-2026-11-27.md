@@ -152,6 +152,8 @@ protocol.go 将 hello、state、challenge、session、tun_request、traffic 等�
 
 ## 5. 可执行的优化 / 重构清单
 
+这些建议的具体执行顺序、接口草案、调用点迁移与提交门禁，见 [最小重构与 Android 详细实施方案](android-core-implementation-2026-11-27.md)。先完成 A0 平台实证，再做 R1–R5 必需边界，继而交付 Android MVP；R8–R10 不作前置条件。
+
 优先级按“Android 必要性、桌面收益、改动风险”排序。下列均未实施；路径是建议落点，不代表已存在。
 
 | 编号 / 优先级 | 问题与代码事实 | 最小改动与收益 | 验证与范围 |

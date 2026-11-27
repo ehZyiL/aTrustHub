@@ -18,6 +18,9 @@ data class AuthenticationStatus(
 data class AuthenticationDetails(
     val pending: AuthenticationStatus, val tip: String, val url: String, val image: ByteArray?,
 )
+data class ResourceRow(val label: String, val applicationID: String = "", val disabled: Boolean = false)
+data class ResourcePage(val pointID: String, val generation: Long, val version: String, val rows: List<ResourceRow>, val next: Int, val total: Int)
+data class SafeDiagnostic(val time: Long, val operation: String, val code: String)
 data class CoreSnapshot(
     val active: Boolean = false,
     val ready: Boolean = false,
@@ -35,6 +38,10 @@ data class CoreSnapshot(
     val firstFailure: String = "",
     val recoveryAttempt: Int = 0,
     val recoveryEnabled: Boolean = false,
+    val resources: ResourcePage? = null,
+    val preview: String = "",
+    val diagnostics: List<SafeDiagnostic> = emptyList(),
+    val applicationMode: String = "all", val packages: List<String> = emptyList(),
 )
 
 // Only the service attaches a command target. Activities observe immutable
@@ -89,4 +96,9 @@ object CoreStatus {
     fun dismissDetails() { controller()?.dismissDetails() }
     fun capture(mode: String, packages: List<String>) { controller()?.capture(mode, packages) }
     fun saveRecoveryIntent(enabled: Boolean) { controller()?.recovery(enabled) }
+    fun savePoint(point: String) { controller()?.savePoint(point) }
+    fun deletePoint(id: String) { controller()?.deletePoint(id) }
+    fun resources(id: String, offset: Int = 0) { controller()?.resources(id, offset) }
+    fun disableApplication(id: String, appID: String, disabled: Boolean) { controller()?.disableApplication(id, appID, disabled) }
+    fun preview(network: String, address: String) { controller()?.preview(network, address) }
 }

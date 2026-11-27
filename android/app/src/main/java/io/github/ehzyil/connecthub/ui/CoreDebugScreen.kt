@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +31,7 @@ import io.github.ehzyil.connecthub.core.CoreSnapshot
 import io.github.ehzyil.connecthub.core.CoreStatus
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
+import kotlinx.coroutines.delay
 
 @Composable
 fun CoreDebugScreen(state: CoreSnapshot) {
@@ -47,48 +48,46 @@ fun CoreDebugScreen(state: CoreSnapshot) {
     Text("系统恢复只使用显式保存的意图和可用凭据；锁屏或认证失败可能等待处理，Always-on/lockdown 尚待设备验证。")
     Text("配置版本 ${state.revision}；密码和会话默认仅内存，可按接入点选择加密保存")
     Text("IPv4 接管：${state.tunState}${if (state.tunFailure.isNotEmpty()) " · ${state.tunFailure}" else ""}")
-    var applicationMode by remember { mutableStateOf("all") }
-    var packages by remember { mutableStateOf("") }
+    var applicationMode by remember(state.applicationMode) { mutableStateOf(state.applicationMode) }
+    var packages by remember(state.packages) { mutableStateOf(state.packages.joinToString("\n")) }
+    var picking by remember { mutableStateOf(false) }
     Row {
         for ((mode, label) in listOf("all" to "全部", "include" to "仅选择", "exclude" to "排除选择")) {
             TextButton(enabled = enabled, onClick = { applicationMode = mode }) { Text(if (applicationMode == mode) "✓ $label" else label) }
         }
     }
-    if (applicationMode != "all") OutlinedTextField(packages, { packages = it.take(65536) }, label = { Text("应用包名，每行一个") }, enabled = enabled)
+    if (applicationMode != "all") {
+        TextButton(enabled = enabled, onClick = { picking = true }) { Text("选择应用 · ${packages.lines().count { it.isNotBlank() }} 个包") }
+        if (picking) ApplicationPicker(packages.lines().filter { it.isNotBlank() }.toSet(), { packages = it.sorted().joinToString("\n") }, { picking = false })
+    }
     Button(enabled = enabled, onClick = {
         CoreStatus.capture(applicationMode, if (applicationMode == "all") emptyList() else packages.lines())
     }) { Text("应用 / 更新 IPv4 与 DNS 接管") }
     Text("首次应用接管后将自动同步资源和配置；自动更新失败请重试。公网 UDP 不支持。未选择的应用使用原网络，内部域名失败不会转公共 DNS。")
-    var name by remember { mutableStateOf("") }
-    var server by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var protocol by remember { mutableStateOf("atrust") }
-    var loginDomain by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf("443") }
-    Text("添加接入点（当前表单使用密码登录，其他配置可在调试配置中编辑）")
-    OutlinedTextField(name, { name = it.take(256) }, label = { Text("名称") }, enabled = enabled)
-    OutlinedTextField(server, { server = it.take(253) }, label = { Text("服务器（主机名或 IP）") }, enabled = enabled)
-    OutlinedTextField(port, { port = it.take(5) }, label = { Text("端口") }, enabled = enabled)
-    OutlinedTextField(username, { username = it.take(1024) }, label = { Text("账号") }, enabled = enabled)
-    OutlinedTextField(loginDomain, { loginDomain = it.take(1024) }, label = { Text("认证域（可留空）") }, enabled = enabled)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { protocol = "atrust" }, enabled = enabled) { Text(if (protocol == "atrust") "✓ aTrust" else "aTrust") }
-        TextButton(onClick = { protocol = "easyconnect" }, enabled = enabled) { Text(if (protocol == "easyconnect") "✓ EasyConnect" else "EasyConnect") }
-    }
-    Button(enabled = enabled && name.isNotBlank() && server.isNotBlank() && port.toIntOrNull() in 1..65535, onClick = {
-        val configuration = JSONObject(state.config)
-        val points = configuration.optJSONArray("points") ?: JSONArray().also { configuration.put("points", it) }
-        points.put(JSONObject().put("id", UUID.randomUUID().toString()).put("name", name.trim()).put("protocol", protocol)
-            .put("server", server.trim()).put("port", port.toInt()).put("username", username)
-            .put("authMode", "psw").put("loginDomain", loginDomain).put("socksPort", 0).put("inPool", true).put("autoConnect", false))
-        CoreStatus.updateConfig(configuration.toString())
-    }) { Text("保存接入点") }
+    var editor by remember { mutableStateOf<String?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+    Button(enabled = enabled, onClick = { editor = null; showEditor = true }) { Text("添加接入点") }
+    if (showEditor) PointEditor(editor, enabled) { showEditor = false }
     state.points.forEach { point ->
         key(point.id) {
             var password by remember { mutableStateOf("") }
             var totp by remember { mutableStateOf("") }
             var saveCredentials by remember(point.saveCredentials) { mutableStateOf(point.saveCredentials) }
             var saveSessions by remember(point.saveSessions) { mutableStateOf(point.saveSessions) }
+            var deleting by remember { mutableStateOf(false) }
+            Row {
+                TextButton(enabled = enabled, onClick = {
+                    val list = JSONObject(state.config).getJSONArray("points")
+                    editor = (0 until list.length()).map { list.getJSONObject(it) }.first { it.getString("id") == point.id }.toString()
+                    showEditor = true
+                }) { Text("编辑") }
+                TextButton(enabled = enabled, onClick = { deleting = true }) { Text("删除") }
+                TextButton(enabled = enabled && point.state == "online", onClick = { CoreStatus.resources(point.id) }) { Text("资源") }
+            }
+            if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text("删除 ${point.name}？") },
+                text = { Text("删除接入点及保存材料；本次 VPN 的历史保护仍保留。") },
+                confirmButton = { TextButton(onClick = { CoreStatus.deletePoint(point.id); deleting = false }) { Text("删除") } },
+                dismissButton = { TextButton(onClick = { deleting = false }) { Text("取消") } })
             Text("${point.name} · ${point.protocol} · ${point.state}${if (point.hasError) " · 连接失败" else ""}")
             if (point.recoveryState.isNotEmpty()) Text("${point.recoveryState} · 重试 ${point.recoveryAttempt}${if (point.firstFailure.isNotEmpty()) " · 首次故障 ${point.firstFailure}" else ""}")
             if (point.storageFailure.isNotEmpty()) Text("保存/读取失败：${point.storageFailure}；当前会话状态单独显示，旧密文保留")
@@ -99,6 +98,8 @@ fun CoreDebugScreen(state: CoreSnapshot) {
             Row {
                 Checkbox(saveCredentials, { saveCredentials = it }, enabled = enabled)
                 Text("加密保存密码 / TOTP")
+            }
+            Row {
                 Checkbox(saveSessions, { saveSessions = it }, enabled = enabled)
                 Text("加密保存会话")
             }
@@ -113,6 +114,20 @@ fun CoreDebugScreen(state: CoreSnapshot) {
             }
         }
     }
+    state.resources?.let { page ->
+        Text("资源 · ${page.pointID} · 共 ${page.total} 项")
+        page.rows.forEach { row ->
+            if (row.applicationID.isEmpty()) Text(row.label)
+            else Row {
+                Checkbox(!row.disabled, { CoreStatus.disableApplication(page.pointID, row.applicationID, !it) }, enabled = enabled)
+                Text("${row.label}${if (row.disabled) " · 已停用" else ""}")
+            }
+        }
+        if (page.next >= 0) TextButton(enabled = enabled, onClick = { CoreStatus.resources(page.pointID, page.next) }) { Text("下一页") }
+        TextButton(enabled = enabled, onClick = { CoreStatus.resources(page.pointID) }) { Text("刷新首页") }
+    }
+    RoutePreview(state, enabled)
+    DiagnosticPanel(state)
     state.authentication.forEach { authentication ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("认证待办：${authentication.kind}")
@@ -131,6 +146,10 @@ fun CoreDebugScreen(state: CoreSnapshot) {
     state.details?.let { details ->
         key(details.pending.id) {
             var answer by remember { mutableStateOf("") }
+            var remaining by remember { mutableStateOf(0L) }
+            LaunchedEffect(details.pending.id) {
+                while (true) { remaining = ((details.pending.expiresAt - System.currentTimeMillis()) / 1000).coerceAtLeast(0); delay(1000) }
+            }
             val context = LocalContext.current
             val bitmap = remember(details.pending.id) {
                 details.image?.let { bytes ->
@@ -145,10 +164,11 @@ fun CoreDebugScreen(state: CoreSnapshot) {
             }
             AlertDialog(onDismissRequest = { CoreStatus.dismissDetails() }, title = { Text("认证：${details.pending.kind}") }, text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("剩余 $remaining 秒；关闭弹窗会保留待办，取消会终止本次认证。")
                     if (details.tip.isNotEmpty()) Text(details.tip)
                     bitmap?.let { Image(it, "验证码", Modifier.fillMaxWidth().heightIn(max = 180.dp)) }
                     if (details.url.isNotEmpty()) {
-                        Text("在浏览器完成认证后，将回调地址或结果粘贴到下方。")
+                        Text("实验性浏览器认证：仅在网关提供可返回结果时手动粘贴；自动移动回调尚未验收。")
                         TextButton(onClick = {
                             val uri = details.url.toUri()
                             if (uri.scheme in setOf("https", "http") && !uri.host.isNullOrEmpty()) {
@@ -160,7 +180,7 @@ fun CoreDebugScreen(state: CoreSnapshot) {
                         visualTransformation = PasswordVisualTransformation(), enabled = enabled)
                 }
             }, confirmButton = {
-                TextButton(enabled = enabled, onClick = {
+                TextButton(enabled = enabled && remaining > 0 && answer.isNotBlank(), onClick = {
                     CoreStatus.answer(details.pending, answer, false)
                     answer = ""
                 }) { Text("提交") }

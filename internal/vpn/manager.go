@@ -61,6 +61,7 @@ type View struct {
 	SocksPort       int
 	InPool          bool
 	AutoConnect     bool
+	DisabledApps    []string
 
 	State       State
 	Error       string
@@ -630,7 +631,8 @@ func (m *Manager) Views() []View {
 			AuthMode: ep.cfg.AuthMode, LoginDomain: ep.cfg.LoginDomain,
 			SocksPort: ep.cfg.SocksPort,
 			InPool:    ep.cfg.InPool, AutoConnect: ep.cfg.AutoConnect,
-			State: ep.state, Error: ep.errMsg, FailureCode: ep.failureCode, ClientIP: ep.info.ClientIP,
+			DisabledApps: append([]string(nil), ep.cfg.DisabledApps...),
+			State:        ep.state, Error: ep.errMsg, FailureCode: ep.failureCode, ClientIP: ep.info.ClientIP,
 			NodeGroups: append([]string(nil), ep.info.NodeGroups...),
 			BestNodes:  cloneMap(ep.info.BestNodes),
 			Apps:       cloneApps(ep.info.Apps),

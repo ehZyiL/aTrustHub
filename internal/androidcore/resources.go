@@ -4,6 +4,7 @@ import (
 	"github.com/ehzyil/connect-hub/internal/appcore"
 	"github.com/ehzyil/connect-hub/internal/coreipc"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
+	"slices"
 )
 
 type ResourcePageRequest struct {
@@ -12,11 +13,18 @@ type ResourcePageRequest struct {
 }
 
 type ResourceEntry struct {
-	Kind   string                `json:"kind"`
-	IP     *workeripc.IPRule     `json:"ip,omitempty"`
-	Domain *workeripc.DomainRule `json:"domain,omitempty"`
-	DNS    *workeripc.DNSRecord  `json:"dns,omitempty"`
-	Suffix string                `json:"suffix,omitempty"`
+	Kind        string                `json:"kind"`
+	IP          *workeripc.IPRule     `json:"ip,omitempty"`
+	Domain      *workeripc.DomainRule `json:"domain,omitempty"`
+	DNS         *workeripc.DNSRecord  `json:"dns,omitempty"`
+	Suffix      string                `json:"suffix,omitempty"`
+	Application *ResourceApplication  `json:"application,omitempty"`
+}
+
+type ResourceApplication struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Disabled bool   `json:"disabled"`
 }
 
 type ResourcePage struct {
@@ -36,6 +44,13 @@ func resourcePage(service *appcore.Service, request coreipc.Message, page Resour
 	if err != nil {
 		return ResourcePage{}, err
 	}
+	view, ok := manager.View(request.PointID)
+	if !ok {
+		return ResourcePage{}, appcore.ErrPointNotFound
+	}
+	if view.Generation != request.Generation || view.ResourceVersion != request.ResourceVersion {
+		return ResourcePage{}, coreipc.ErrStale
+	}
 	for _, gateway := range manager.ResourceGateways() {
 		if gateway.ID != request.PointID {
 			continue
@@ -44,7 +59,7 @@ func resourcePage(service *appcore.Service, request coreipc.Message, page Resour
 			return ResourcePage{}, coreipc.ErrStale
 		}
 		snapshot := gateway.Current
-		total := len(snapshot.IPRules) + len(snapshot.DomainRules) + len(snapshot.StaticDNS) + len(snapshot.InternalDomains)
+		total := len(snapshot.IPRules) + len(snapshot.DomainRules) + len(snapshot.StaticDNS) + len(snapshot.InternalDomains) + len(view.Apps)
 		if page.Offset > total {
 			return ResourcePage{}, coreipc.ErrStale
 		}
@@ -67,7 +82,13 @@ func resourcePage(service *appcore.Service, request coreipc.Message, page Resour
 				continue
 			}
 			position -= len(snapshot.StaticDNS)
-			out.Entries = append(out.Entries, ResourceEntry{Kind: "suffix", Suffix: snapshot.InternalDomains[position]})
+			if position < len(snapshot.InternalDomains) {
+				out.Entries = append(out.Entries, ResourceEntry{Kind: "suffix", Suffix: snapshot.InternalDomains[position]})
+				continue
+			}
+			position -= len(snapshot.InternalDomains)
+			app := view.Apps[position]
+			out.Entries = append(out.Entries, ResourceEntry{Kind: "application", Application: &ResourceApplication{ID: app.ID, Name: app.Name, Disabled: slices.Contains(view.DisabledApps, app.ID)}})
 		}
 		if end < total {
 			out.NextOffset = end

@@ -52,6 +52,8 @@ internal class RecoveryCoordinator(
     private val ownership = Mutex()
     private val closed = AtomicBoolean()
     private val generation = AtomicLong()
+    private val runs = AtomicLong()
+    @Volatile private var activeRun = 0L
     private val guards = GuardManifest(context)
     private val host = MemoryHost(SecretVault(context))
     @Volatile private var controller: CoreController? = null
@@ -104,7 +106,7 @@ internal class RecoveryCoordinator(
     }
 
     private fun current(token: Long) = !closed.get() && generation.get() == token
-    fun accepts(token: Long) = current(token)
+    fun accepts(token: Long) = !closed.get() && activeRun == token
 
     @Synchronized
     private fun remember(code: String) { if (firstFailure.isEmpty()) firstFailure = code }
@@ -135,11 +137,13 @@ internal class RecoveryCoordinator(
             var started = false
             var owned: CoreController? = null
             val code = try {
+                val run = runs.incrementAndGet()
+                activeRun = run
                 guards.retire()
                 status("starting", "正在恢复核心和历史保护", retry)
                 owned = CoreController(context, host, guards, intent, establish = { plan ->
                     requireCore(current(token) && plan.networkEpoch == policy.epoch, "stale")
-                    establish(plan, token)
+                    establish(plan, run)
                 }, authenticationChanged = { count ->
                     pendingAuthentication = count
                     publish(if (count > 0) "有 $count 项认证待处理；请打开应用" else "核心运行中", count)
@@ -197,6 +201,7 @@ internal class RecoveryCoordinator(
     fun beginShutdown() {
         closed.set(true)
         generation.incrementAndGet()
+        activeRun = 0
         observation?.cancel()
         work?.cancel()
         controller?.quiesce()

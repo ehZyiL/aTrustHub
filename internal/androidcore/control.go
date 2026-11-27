@@ -256,6 +256,17 @@ func controlCommand(ctx context.Context, request coreipc.Message, st *store.Stor
 		return nil, err, false
 	}
 	switch request.Operation {
+	case "route.preview":
+		status := service.Snapshot().Config
+		if status.State != "applied" || request.ConfigRevision != status.DesiredRevision || request.ConfigRevision != status.AppliedRevision {
+			return nil, coreipc.ErrStale, false
+		}
+		var preview PreviewRequest
+		if err := coreipc.Decode(request.Payload, &preview); err != nil {
+			return nil, err, false
+		}
+		value, err := previewRoute(service, preview)
+		return value, err, false
 	case "snapshot.get":
 		value, err := offered(objects, struct {
 			appcore.Snapshot

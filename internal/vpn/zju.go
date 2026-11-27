@@ -38,6 +38,7 @@ type ZJUOptions struct {
 	// UnderlayFactory replaces desktop interface binding on mobile hosts.
 	// A nil factory preserves the existing desktop network policy.
 	UnderlayFactory UnderlayFactory
+	SessionStates   *SessionStates
 }
 
 // NewZJUConnector returns a Connector that logs in with ZJU-Connect's
@@ -52,6 +53,9 @@ func NewZJUConnector(opts ZJUOptions) Connector {
 	}
 	if opts.UnderlayFactory == nil {
 		opts.UnderlayFactory = desktopUnderlayFactory(opts.SecondaryDNS)
+	}
+	if opts.SessionStates == nil {
+		opts.SessionStates = NewFileSessionStates(opts.DataDir)
 	}
 	return func(ctx context.Context, point model.AccessPoint, creds Credentials) (Session, error) {
 		return connectZJU(ctx, opts, point, creds)
@@ -84,8 +88,16 @@ func connectZJU(ctx context.Context, opts ZJUOptions, point model.AccessPoint, c
 		}
 	}()
 
-	clientData, err := readClientData(opts.DataDir, point.ID)
+	states := opts.SessionStates
+	if states == nil {
+		states = NewFileSessionStates(opts.DataDir)
+	}
+	state, err := states.lease(ctx, SessionKeyFor(point))
 	if err != nil {
+		return nil, err
+	}
+	clientData, err := state.load(ctx, SessionAuth)
+	if err != nil && !errors.Is(err, session.ErrSessionNotFound) {
 		return nil, err
 	}
 
@@ -98,7 +110,10 @@ func connectZJU(ctx context.Context, opts ZJUOptions, point model.AccessPoint, c
 	// entirely, so a WeCom point does not ask for a new QR code after a
 	// disconnect. Everything it needs is already on disk.
 	resumeSID, resumeDevice := savedSessionIDs(clientData)
-	resourceData, _ := readResourceDump(opts.DataDir, point.ID)
+	resourceData, err := state.load(ctx, SessionResource)
+	if err != nil && !errors.Is(err, session.ErrSessionNotFound) {
+		return nil, err
+	}
 
 	client := atrustclient.NewClient(atrustclient.ClientOptions{
 		Session: atrustclient.SessionOptions{
@@ -166,12 +181,12 @@ func connectZJU(ctx context.Context, opts ZJUOptions, point model.AccessPoint, c
 	}
 	// Always keep the resource data: the global TUN helper resumes the
 	// session from it, without logging in again.
-	if path, err := writeResourceDump(opts.DataDir, point.ID, client.ResourceData()); err == nil {
-		zjuLog.Printf("Saved client resource for %s to %s", point.Name, path)
-	} else {
-		zjuLog.Printf("Warning: cannot save client resource for %s: %v", point.Name, err)
+	if resource := client.ResourceData(); len(resource) != 0 {
+		if err := state.save(ctx, SessionResource, resource); err != nil {
+			zjuLog.Printf("Warning: cannot save client resource for %s: %v", point.Name, err)
+		}
 	}
-	if err := writeClientData(opts.DataDir, point.ID, authData); err != nil {
+	if err := state.save(ctx, SessionAuth, authData); err != nil {
 		// A read-only data directory must not stop a working login.
 		zjuLog.Printf("Warning: cannot save aTrust client data for %s: %v", point.Name, err)
 	}

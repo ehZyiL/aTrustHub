@@ -83,6 +83,7 @@ docs/
 | [plans/android-core-implementation-2026-11-27.md](plans/android-core-implementation-2026-11-27.md) | A0 实证 → R1–R5 最小重构 → Android MVP 的详细接口、调用点迁移、W00–W14 提交工作包、工期、验证与回退 |
 | [plans/android-a0-evidence-2026-11-27.md](plans/android-a0-evidence-2026-11-27.md) | W00/W01 探针 APK、fd 适配、构建环境和设备/回归未测清单；G0 待验 |
 | [plans/android-r1-underlay-2026-11-27.md](plans/android-r1-underlay-2026-11-27.md) | W02/W03 上行注入、认证/在线/证书探测与 Worker 平台参数；已编译，回归与设备待验 |
+| [plans/android-r2-session-state-2026-11-27.md](plans/android-r2-session-state-2026-11-27.md) | W04 会话存储、作用域与保存代次，桌面兼容适配和全部调用点迁移；回归待验 |
 | [plans/p0-baseline-2026-11-26.md](plans/p0-baseline-2026-11-26.md) | 统一构建入口、固定来源、首次内存对照、生命周期反馈与后续预算（阶段性证据） |
 | [plans/p1-lifecycle-2026-11-26.md](plans/p1-lifecycle-2026-11-26.md) | 按需启停、取消与任务退出、十轮回归、P1 内存复测及平台限制 |
 | [plans/p5-relay-process-2026-11-27.md](plans/p5-relay-process-2026-11-27.md) | Relay 子进程边界、授权数据通道、按需发现生命周期与自动验证结果 |

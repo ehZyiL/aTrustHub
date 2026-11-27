@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -128,9 +126,11 @@ type Manager struct {
 
 	// dataDir is where saved sessions live, used to probe a login whose
 	// tunnel is owned by the TUN helper.
-	dataDir         string
-	underlayFactory UnderlayFactory
-	healthStop      chan struct{}
+	dataDir               string
+	underlayFactory       UnderlayFactory
+	sessionStates         *SessionStates
+	sessionStatesExplicit bool
+	healthStop            chan struct{}
 	// monitorStop ends the session validity loop.
 	monitorStop chan struct{}
 	healthWG    sync.WaitGroup
@@ -235,6 +235,7 @@ func NewManager(connector Connector, creds CredentialFunc, bus *LogBus, notify f
 
 type ManagerOptions struct {
 	UnderlayFactory UnderlayFactory
+	SessionStates   *SessionStates
 }
 
 // NewManagerWithOptions fixes host dependencies before any manager task starts.
@@ -242,16 +243,22 @@ func NewManagerWithOptions(connector Connector, creds CredentialFunc, bus *LogBu
 	if options.UnderlayFactory == nil {
 		options.UnderlayFactory = desktopUnderlayFactory("")
 	}
+	explicitStates := options.SessionStates != nil
+	if options.SessionStates == nil {
+		options.SessionStates = NewFileSessionStates("")
+	}
 	m := &Manager{
-		underlayFactory: options.UnderlayFactory,
-		points:          map[string]*endpoint{},
-		settings:        model.DefaultSettings(),
-		connector:       connector,
-		creds:           creds,
-		bus:             bus,
-		notify:          notify,
-		healthStop:      make(chan struct{}),
-		monitorStop:     make(chan struct{}),
+		underlayFactory:       options.UnderlayFactory,
+		sessionStates:         options.SessionStates,
+		sessionStatesExplicit: explicitStates,
+		points:                map[string]*endpoint{},
+		settings:              model.DefaultSettings(),
+		connector:             connector,
+		creds:                 creds,
+		bus:                   bus,
+		notify:                notify,
+		healthStop:            make(chan struct{}),
+		monitorStop:           make(chan struct{}),
 	}
 	m.healthWG.Add(1)
 	go m.healthLoop()
@@ -263,6 +270,9 @@ func NewManagerWithOptions(connector Connector, creds CredentialFunc, bus *LogBu
 func (m *Manager) SetDataDir(dir string) {
 	m.mu.Lock()
 	m.dataDir = dir
+	if !m.sessionStatesExplicit {
+		m.sessionStates = NewFileSessionStates(dir)
+	}
 	m.mu.Unlock()
 }
 
@@ -293,9 +303,11 @@ func (m *Manager) Start() {
 func (m *Manager) Apply(cfg model.Config) {
 	var closes []closeLater
 	var restarts []string
+	var forgotten []SessionKey
 
 	m.mu.Lock()
 	old := m.settings
+	states := m.sessionStates
 	m.settings = cfg.Settings.Clone()
 
 	seen := make(map[string]bool, len(cfg.Points))
@@ -309,6 +321,9 @@ func (m *Manager) Apply(cfg model.Config) {
 			continue
 		}
 		oldCfg := ep.cfg
+		if SessionKeyFor(oldCfg) != SessionKeyFor(p) && nativeSessionPoint(oldCfg) {
+			forgotten = append(forgotten, SessionKeyFor(oldCfg))
+		}
 		ep.cfg = p
 		ep.info.HealthTarget = p.HealthTarget
 		// "停用应用" takes effect for new decisions right away; a running
@@ -324,6 +339,9 @@ func (m *Manager) Apply(cfg model.Config) {
 	for id := range m.points {
 		if seen[id] {
 			continue
+		}
+		if oldPoint := m.points[id]; oldPoint != nil && nativeSessionPoint(oldPoint.cfg) {
+			forgotten = append(forgotten, SessionKeyFor(oldPoint.cfg))
 		}
 		m.stopEndpointLocked(id, &closes)
 		delete(m.points, id)
@@ -344,6 +362,13 @@ func (m *Manager) Apply(cfg model.Config) {
 		old.AggregatePort != cfg.Settings.AggregatePort ||
 		old.AggregateEnabled != cfg.Settings.AggregateEnabled)
 	m.mu.Unlock()
+	for _, key := range forgotten {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if err := states.Delete(ctx, key); err != nil {
+			m.logf("[%s] 清除旧会话失败：%v", key.PointID, err)
+		}
+		cancel()
+	}
 
 	for _, c := range closes {
 		if c.proxy != nil {
@@ -938,17 +963,17 @@ func (m *Manager) Disconnect(id string) {
 // SaveSessionJSON stores a session obtained outside this process, such as the
 // cookies a browser holds after an interactive single sign-on.
 func (m *Manager) SaveSessionJSON(id string, data []byte) error {
-	m.mu.RLock()
-	dir := m.dataDir
-	m.mu.RUnlock()
-	if dir == "" {
-		return errors.New("数据目录还没有就绪")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	state, _, _, err := m.sessionLease(ctx, id)
+	if err != nil {
+		return err
 	}
-	if err := writeClientData(dir, id, data); err != nil {
+	if err := state.save(ctx, SessionAuth, data); err != nil {
 		return err
 	}
 	m.mu.Lock()
-	if ep := m.points[id]; ep != nil {
+	if ep := m.points[id]; ep != nil && SessionKeyFor(ep.cfg) == state.key && m.sessionStates == state.owner {
 		ep.aliveFails = 0
 		ep.aliveRetryAt = time.Time{}
 		ep.retryStep = 0
@@ -963,26 +988,24 @@ func (m *Manager) SaveSessionJSON(id string, data []byte) error {
 func (m *Manager) Logout(id string) {
 	m.Disconnect(id)
 	m.mu.RLock()
-	dir := m.dataDir
+	states := m.sessionStates
 	var name string
+	var key SessionKey
 	if ep := m.points[id]; ep != nil {
 		name = ep.cfg.Name
-	}
-	m.mu.RUnlock()
-	if dir == "" {
-		return
-	}
-	base := filepath.Join(dir, "atrust", id)
-	removed := false
-	for _, path := range []string{base + ".json", base + ".resource.json"} {
-		if err := os.Remove(path); err == nil {
-			removed = true
+		if nativeSessionPoint(ep.cfg) {
+			key = SessionKeyFor(ep.cfg)
 		}
 	}
-	if removed {
-		m.logf("[%s] 已退出登录，清除保存的认证信息；下次登录需要重新扫码", name)
-	} else {
-		m.logf("[%s] 已退出登录（没有可清除的认证信息）", name)
+	m.mu.RUnlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if key.PointID != "" {
+		if err := states.Delete(ctx, key); err != nil {
+			m.logf("[%s] 已断开，但无法清除保存的认证信息：%v", name, err)
+		} else {
+			m.logf("[%s] 已退出登录并清除保存的认证信息", name)
+		}
 	}
 	m.changed()
 }
@@ -1020,7 +1043,6 @@ func (m *Manager) ConnectAll(autoOnly bool) int {
 
 // DisconnectAll logs every access point out.
 func (m *Manager) DisconnectAll() {
-	m.PersistSessions(m.dataDir)
 	m.mu.RLock()
 	ids := make([]string, 0, len(m.order))
 	for _, id := range m.order {
@@ -1490,7 +1512,6 @@ type SessionDataProvider interface {
 func (m *Manager) probeSavedSession(ctx context.Context, id string) (AliveStatus, error) {
 	m.mu.RLock()
 	ep := m.points[id]
-	dir := m.dataDir
 	var server string
 	var port int
 	var point model.AccessPoint
@@ -1503,7 +1524,11 @@ func (m *Manager) probeSavedSession(ctx context.Context, id string) (AliveStatus
 	if ep == nil {
 		return AliveStatus{}, errors.New("接入点不存在")
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "atrust", id+".json"))
+	state, _, _, err := m.sessionLease(ctx, id)
+	if err != nil {
+		return AliveStatus{}, err
+	}
+	data, err := state.load(ctx, SessionAuth)
 	if err != nil {
 		return AliveStatus{}, fmt.Errorf("读取会话文件：%w", err)
 	}
@@ -1528,16 +1553,10 @@ func (m *Manager) probeSavedSession(ctx context.Context, id string) (AliveStatus
 // persistSession writes one point's live cookies back to disk without the
 // log noise of the batch version.
 func (m *Manager) persistSession(id string) {
-	m.mu.RLock()
-	ep := m.points[id]
-	dir := m.dataDir
-	var sess Session
-	var name string
-	if ep != nil {
-		sess, name = ep.sess, ep.cfg.Name
-	}
-	m.mu.RUnlock()
-	if sess == nil || dir == "" {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	state, sess, name, err := m.sessionLease(ctx, id)
+	if err != nil || sess == nil {
 		return
 	}
 	provider, ok := sess.(SessionDataProvider)
@@ -1548,8 +1567,8 @@ func (m *Manager) persistSession(id string) {
 	if err != nil {
 		return
 	}
-	if err := writeClientData(dir, id, data); err != nil {
-		m.logf("[%s] 无法写入会话文件：%v", name, err)
+	if err := state.save(ctx, SessionAuth, data); err != nil {
+		m.logf("[%s] 无法保存会话：%v", name, err)
 	}
 }
 
@@ -1644,15 +1663,13 @@ func directDial(ctx context.Context, network, addr string) (net.Conn, error) {
 // cookies. The helper then resumes that session instead of logging in again,
 // which would make the server drop the GUI's tunnel.
 func (m *Manager) PersistSessions(dir string) {
-	if dir == "" {
-		return
+	var ids []string
+	m.mu.Lock()
+	if !m.sessionStatesExplicit && m.dataDir == "" && dir != "" {
+		m.dataDir = dir
+		m.sessionStates = NewFileSessionStates(dir)
 	}
-	type item struct {
-		id   string
-		name string
-		sess Session
-	}
-	var items []item
+	m.mu.Unlock()
 	m.mu.RLock()
 	for _, id := range m.order {
 		ep := m.points[id]
@@ -1662,22 +1679,12 @@ func (m *Manager) PersistSessions(dir string) {
 		if _, ok := ep.sess.(SessionDataProvider); !ok {
 			continue
 		}
-		items = append(items, item{id: id, name: ep.cfg.Name, sess: ep.sess})
+		ids = append(ids, id)
 	}
 	m.mu.RUnlock()
 
-	for _, it := range items {
-		provider := it.sess.(SessionDataProvider)
-		data, err := provider.ClientData()
-		if err != nil {
-			m.logf("[%s] 无法读取当前会话：%v", it.name, err)
-			continue
-		}
-		if err := writeClientData(dir, it.id, data); err != nil {
-			m.logf("[%s] 无法写入会话文件：%v", it.name, err)
-			continue
-		}
-		m.logf("[%s] 已刷新会话文件，TUN 复用这次登录", it.name)
+	for _, id := range ids {
+		m.persistSession(id)
 	}
 }
 

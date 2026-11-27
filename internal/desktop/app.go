@@ -391,15 +391,18 @@ func newApp() (*app, error) {
 	a.sysProxyOn.Store(systemProxyOwned(a.systemProxyAddress()))
 	a.tunWanted.Store(a.cfg.Settings.TunEnabled)
 	a.bus.Add("app", fmt.Sprintf("Connect Hub %s 启动，数据目录 %s", appBuild, dir))
-	a.mgr = vpn.NewManager(
+	sessionStates := vpn.NewFileSessionStates(dir)
+	a.mgr = vpn.NewManagerWithOptions(
 		vpn.NewProtocolConnector(vpn.ZJUOptions{
-			DataDir: dir,
-			Debug:   os.Getenv("EASYCONNECT_DEBUG") != "",
+			DataDir:       dir,
+			SessionStates: sessionStates,
+			Debug:         os.Getenv("EASYCONNECT_DEBUG") != "",
 		}, a.relayConnector()),
 		a.credentials,
 		a.bus,
 		// 接入点状态变化也是事件源：合并到 33ms 一帧，交互路径另走即时。
 		a.invalidateCoalesced,
+		vpn.ManagerOptions{SessionStates: sessionStates},
 	)
 	a.mgr.Apply(a.cfg)
 	a.setupLANShare()

@@ -89,6 +89,7 @@ docs/
 | [plans/android-w07-host-2026-11-27.md](plans/android-w07-host-2026-11-27.md) | W07 Android 核心宿主、内存凭据/会话、网络失效边界和调试页；构建完成，设备与回归待验 |
 | [plans/android-w08-tun-2026-11-27.md](plans/android-w08-tun-2026-11-27.md) | W08 TUN 事务、IPv4 Device、Manager TCP/UDP handler 与手动 IP 资源接管；构建完成，G3 待验 |
 | [plans/android-w09-dns-2026-11-27.md](plans/android-w09-dns-2026-11-27.md) | W09 双协议映射 DNS、原子保护清单、应用名单和最终严格拨号；构建完成，G3 待验 |
+| [plans/android-w10-vault-2026-11-27.md](plans/android-w10-vault-2026-11-27.md) | W10 设备密钥、作用域密文、保存策略和备份排除；构建检查，设备与回归待验 |
 | [plans/p0-baseline-2026-11-26.md](plans/p0-baseline-2026-11-26.md) | 统一构建入口、固定来源、首次内存对照、生命周期反馈与后续预算（阶段性证据） |
 | [plans/p1-lifecycle-2026-11-26.md](plans/p1-lifecycle-2026-11-26.md) | 按需启停、取消与任务退出、十轮回归、P1 内存复测及平台限制 |
 | [plans/p5-relay-process-2026-11-27.md](plans/p5-relay-process-2026-11-27.md) | Relay 子进程边界、授权数据通道、按需发现生命周期与自动验证结果 |

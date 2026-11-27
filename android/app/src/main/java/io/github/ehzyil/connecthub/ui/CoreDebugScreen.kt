@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,7 +38,7 @@ fun CoreDebugScreen(state: CoreSnapshot) {
     if (state.lastResult.isNotEmpty()) Text(state.lastResult)
     if (!state.ready) return
     val enabled = !state.busy
-    Text("配置版本 ${state.revision}；凭据和会话只在本次服务内存中保存")
+    Text("配置版本 ${state.revision}；密码和会话默认仅内存，可按接入点选择加密保存")
     Text("IPv4 接管：${state.tunState}${if (state.tunFailure.isNotEmpty()) " · ${state.tunFailure}" else ""}")
     var applicationMode by remember { mutableStateOf("all") }
     var packages by remember { mutableStateOf("") }
@@ -79,14 +80,23 @@ fun CoreDebugScreen(state: CoreSnapshot) {
         key(point.id) {
             var password by remember { mutableStateOf("") }
             var totp by remember { mutableStateOf("") }
+            var saveCredentials by remember(point.saveCredentials) { mutableStateOf(point.saveCredentials) }
+            var saveSessions by remember(point.saveSessions) { mutableStateOf(point.saveSessions) }
             Text("${point.name} · ${point.protocol} · ${point.state}${if (point.hasError) " · 连接失败" else ""}")
-            OutlinedTextField(password, { password = it.take(16384) }, label = { Text("本次密码（空则复用服务内存）") },
+            if (point.storageFailure.isNotEmpty()) Text("保存/读取失败：${point.storageFailure}；当前会话状态单独显示，旧密文保留")
+            OutlinedTextField(password, { password = it.take(16384) }, label = { Text("本次密码（空则复用内存或已保存值）") },
                 visualTransformation = PasswordVisualTransformation(), enabled = enabled, singleLine = true)
-            OutlinedTextField(totp, { totp = it.take(16384) }, label = { Text("TOTP 密钥（可选，仅内存）") },
+            OutlinedTextField(totp, { totp = it.take(16384) }, label = { Text("TOTP 密钥（可选）") },
                 visualTransformation = PasswordVisualTransformation(), enabled = enabled, singleLine = true)
+            Row {
+                Checkbox(saveCredentials, { saveCredentials = it }, enabled = enabled)
+                Text("加密保存密码 / TOTP")
+                Checkbox(saveSessions, { saveSessions = it }, enabled = enabled)
+                Text("加密保存会话")
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = enabled, onClick = {
-                    CoreStatus.connect(point.id, password, totp)
+                    CoreStatus.connect(point.id, password, totp, saveCredentials, saveSessions)
                     password = ""
                     totp = ""
                 }) { Text("连接") }

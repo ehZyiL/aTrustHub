@@ -7,6 +7,8 @@ import java.lang.ref.WeakReference
 data class PointStatus(
     val id: String, val name: String, val protocol: String, val state: String,
     val generation: Long, val resourceVersion: String, val hasError: Boolean,
+    val saveCredentials: Boolean = false, val saveSessions: Boolean = false,
+    val storageFailure: String = "",
 )
 data class AuthenticationStatus(
     val id: String, val pointID: String, val attemptID: String, val generation: Long,
@@ -59,7 +61,9 @@ object CoreStatus {
     private fun controller() = target?.get()
 
     fun updateConfig(config: String) { controller()?.updateConfig(config) }
-    fun connect(pointID: String, password: String, totp: String) { controller()?.point("connect", pointID, password, totp) }
+    fun connect(pointID: String, password: String, totp: String, saveCredentials: Boolean, saveSessions: Boolean) {
+        controller()?.point("connect", pointID, password, totp, saveCredentials, saveSessions)
+    }
     fun disconnect(pointID: String) { controller()?.point("disconnect", pointID) }
     fun logout(pointID: String) { controller()?.point("logout", pointID) }
     fun details(authentication: AuthenticationStatus) { controller()?.details(authentication) }

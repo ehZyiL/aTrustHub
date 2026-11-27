@@ -19,6 +19,7 @@ import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.ehzyil.connecthub.security.SecretVault
 
 internal class CoreController(
     context: Context,
@@ -26,7 +27,7 @@ internal class CoreController(
     private val failed: (String) -> Unit,
 ) : Closeable {
     private val context = context.applicationContext
-    private val host = MemoryHost()
+    private val host = MemoryHost(SecretVault(context))
     private val guards = GuardManifest(context)
     private val lifetime = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val commands = Mutex()
@@ -106,7 +107,9 @@ internal class CoreController(
         points = (0 until list.length()).map { index ->
             val point = list.getJSONObject(index)
             PointStatus(point.text("id"), point.text("name"), point.text("protocol"), point.text("state"),
-                point.integer("generation"), point.text("resourceVersion", ""), point.getBoolean("hasError"))
+                point.integer("generation"), point.text("resourceVersion", ""), point.getBoolean("hasError"),
+                host.policy(point.text("id")).first, host.policy(point.text("id")).second,
+                host.storageFailure(point.text("id")))
         }
         val pending = snapshot.getJSONArray("pendingAuthentication")
         requireCore(pending.length() <= 8)
@@ -162,18 +165,18 @@ internal class CoreController(
         refreshConfig()
     }
 
-    fun point(operation: String, id: String, password: String = "", totp: String = "") = submit {
+    fun point(operation: String, id: String, password: String = "", totp: String = "", saveCredentials: Boolean = false, saveSessions: Boolean = false) = submit {
         val point = points.firstOrNull { it.id == id } ?: throw CoreFailure("not_found")
         requireCore(operation in setOf("connect", "disconnect", "logout"))
         if (operation == "connect") {
-            // Empty inputs reuse an existing in-memory value, if any.
+            host.policy(id, saveCredentials, saveSessions)
+            // Empty inputs reuse memory or explicitly saved values.
             if (password.isNotEmpty()) host.setSecret(id, "password", password)
             if (totp.isNotEmpty()) host.setSecret(id, "totp", totp)
         }
         core().request("point.$operation", scope = CoreScope(pointID = id, generation = point.generation, revision = revision))
         if (operation == "logout") {
-            host.setSecret(id, "password", "")
-            host.setSecret(id, "totp", "")
+            host.forget(id)
         }
     }
 

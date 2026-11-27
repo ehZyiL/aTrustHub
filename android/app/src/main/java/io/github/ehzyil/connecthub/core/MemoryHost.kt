@@ -5,6 +5,7 @@ import android.util.Base64
 import org.json.JSONObject
 import java.io.Closeable
 import java.util.Locale
+import io.github.ehzyil.connecthub.security.SecretVault
 
 internal data class SessionKey(
     val pointID: String,
@@ -36,9 +37,9 @@ internal data class SessionKey(
     }
 }
 
-// Early hosting is deliberately memory-only. This store has no file API and
-// is closed by the service, independently of Activity recreation or core EOF.
-internal class MemoryHost : Closeable {
+// Service-owned memory front with explicit per-scope encrypted persistence.
+// Activity recreation never creates a second store or changes save intent.
+internal class MemoryHost(private val vault: SecretVault? = null) : Closeable {
     private data class RecordKey(val scope: SessionKey, val kind: String)
     private data class Transfer(
         val descriptor: ObjectDescriptor,
@@ -57,6 +58,22 @@ internal class MemoryHost : Closeable {
     private val secrets = mutableMapOf<RecordKey, ByteArray>()
     private val records = mutableMapOf<RecordKey, ByteArray>()
     private val transfers = mutableMapOf<String, Transfer>()
+    private val failures = mutableMapOf<RecordKey, String>()
+
+    @Synchronized
+    fun storageFailure(pointID: String): String = failures.entries.firstOrNull { it.key.scope.pointID == pointID }?.value ?: ""
+
+    private fun persist(scope: SessionKey, kind: String, bytes: ByteArray): String? {
+        if (vault?.allows(scope, kind) != true) return null
+        return try {
+            vault.save(scope, kind, bytes)
+            failures.remove(RecordKey(scope, kind))
+            null
+        } catch (failure: CoreFailure) {
+            failures[RecordKey(scope, kind)] = failure.code
+            failure.code
+        }
+    }
 
     @Synchronized
     fun updateScopes(config: JSONObject) {
@@ -65,6 +82,7 @@ internal class MemoryHost : Closeable {
         requireCore(points.length() <= 64, "scope_mismatch")
         val next = (0 until points.length()).map { SessionKey.point(points.getJSONObject(it)) }.associateBy { it.pointID }
         requireCore(next.size == points.length(), "scope_mismatch")
+        vault?.reconcile(next.values.toSet())
         for ((id, old) in scopes) {
             if (next[id] != old) {
                 eraseWhere(secrets) { it.scope == old }
@@ -76,6 +94,7 @@ internal class MemoryHost : Closeable {
         scopes.clear()
         scopes.putAll(next)
         epochs.keys.retainAll(next.keys)
+        failures.keys.removeAll { it.scope !in next.values }
         for ((id, scope) in next) if (oldScopes[id] != scope) epochs[id] = ++epoch
     }
 
@@ -88,8 +107,45 @@ internal class MemoryHost : Closeable {
         requireCore(bytes.size <= 16384, "secret_too_large")
         val key = RecordKey(scope, kind)
         requireCore(secrets.values.sumOf { it.size } - (secrets[key]?.size ?: 0) + bytes.size <= 1024 * 1024, "busy")
+        if (bytes.isNotEmpty()) persist(scope, kind, bytes)
         secrets.remove(key)?.fill(0)
         if (bytes.isNotEmpty()) secrets[key] = bytes
+    }
+
+    @Synchronized
+    fun policy(pointID: String): Pair<Boolean, Boolean> {
+        val scope = scopes[pointID] ?: return false to false
+        return (vault?.allows(scope, "password") == true) to (vault?.allows(scope, "auth") == true)
+    }
+
+    @Synchronized
+    fun policy(pointID: String, credentials: Boolean, sessions: Boolean) {
+        val scope = scopes[pointID] ?: throw CoreFailure("scope_mismatch")
+        if (vault == null) { requireCore(!credentials && !sessions, "not_persisted"); return }
+        vault.policy(scope, credentials, sessions)
+        // Enabling persistence explicitly saves existing in-memory material.
+        for ((key, value) in secrets) if (key.scope == scope && credentials) persist(scope, key.kind, value)
+        for ((key, value) in records) if (key.scope == scope && sessions) persist(scope, key.kind, value)
+    }
+
+    private fun load(scope: SessionKey, kind: String, memory: Map<RecordKey, ByteArray>): ByteArray {
+        memory[RecordKey(scope, kind)]?.let { return it.copyOf() }
+        if (vault?.allows(scope, kind) != true) throw CoreFailure("not_found")
+        return try { vault.load(scope, kind) } catch (failure: CoreFailure) {
+            if (failure.code != "not_found") failures[RecordKey(scope, kind)] = failure.code
+            throw failure
+        }
+    }
+
+    @Synchronized
+    fun forget(pointID: String) {
+        val scope = scopes[pointID] ?: throw CoreFailure("scope_mismatch")
+        eraseWhere(secrets) { it.scope == scope }
+        eraseWhere(records) { it.scope == scope }
+        dropTransfers { it.scope == scope }
+        epochs[pointID] = ++epoch
+        vault?.deleteScope(scope)
+        failures.keys.removeAll { it.scope == scope }
     }
 
     private fun checkScope(message: CoreMessage, json: JSONObject): SessionKey {
@@ -114,18 +170,18 @@ internal class MemoryHost : Closeable {
                 active(key)
                 val kind = payload.text("kind")
                 requireCore(kind in setOf("password", "totp"), "invalid_request")
-                val value = secrets[RecordKey(key, kind)] ?: throw CoreFailure("not_found")
-                JSONObject().put("value", value.toString(Charsets.UTF_8))
+                val value = load(key, kind, secrets)
+                JSONObject().put("value", value.toString(Charsets.UTF_8)).also { value.fill(0) }
             }
             "session.load" -> {
                 payload.fields(setOf("key", "kind"))
                 val key = checkScope(message, payload.getJSONObject("key"))
                 active(key)
                 val kind = sessionKind(payload)
-                val data = records[RecordKey(key, kind)] ?: throw CoreFailure("not_found")
+                val data = load(key, kind, records)
                 requireCore(transfers.size < 2, "busy")
                 val descriptor = ObjectDescriptor.describe(data)
-                transfers[descriptor.id] = Transfer(descriptor, key, kind, epochs.getValue(key.pointID), data.copyOf(), ready = true)
+                transfers[descriptor.id] = Transfer(descriptor, key, kind, epochs.getValue(key.pointID), data, ready = true)
                 JSONObject().put("object", descriptor.json())
             }
             "session.begin" -> {
@@ -180,17 +236,20 @@ internal class MemoryHost : Closeable {
                 }
                 val key = RecordKey(transfer.scope, transfer.kind)
                 requireCore(records.values.sumOf { it.size } - (records[key]?.size ?: 0) + transfer.data.size <= 16 * 1024 * 1024, "not_persisted")
+                val persistenceFailure = persist(transfer.scope, transfer.kind, transfer.data)
                 records.remove(key)?.fill(0)
                 records[key] = transfer.data.copyOf()
                 drop(transfer.descriptor.id)
+                if (persistenceFailure != null) throw CoreFailure("not_persisted")
                 JSONObject.NULL
             }
             "session.delete" -> {
                 payload.fields(setOf("key"))
                 val key = checkScope(message, payload.getJSONObject("key"))
-                eraseWhere(records) { it.scope == key }
                 dropTransfers { it.scope == key }
                 if (scopes[key.pointID] == key) epochs[key.pointID] = ++epoch
+                eraseWhere(records) { it.scope == key }
+                vault?.deleteSessions(key)
                 JSONObject.NULL
             }
             "object.release" -> {
@@ -240,5 +299,6 @@ internal class MemoryHost : Closeable {
         transfers.clear()
         scopes.clear()
         epochs.clear()
+        failures.clear()
     }
 }

@@ -19,6 +19,9 @@ import (
 // holds no secret.
 var ErrSecretNotFound = errors.New("secret not found")
 
+// ErrConfigConflict means the caller edited a superseded configuration.
+var ErrConfigConflict = errors.New("configuration revision conflict")
+
 // SecretStore keeps small secrets by key.
 type SecretStore interface {
 	Get(key string) (string, error)
@@ -34,6 +37,7 @@ type Store struct {
 
 	mu       sync.Mutex
 	cfg      model.Config
+	revision uint64
 	warnings []string
 	// relayKnown serialises the read-merge-write of the attribution cache, so a
 	// concurrent save and delete of the same node cannot interleave and lose
@@ -57,7 +61,7 @@ func Open(dir string, secrets SecretStore) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
-	s := &Store{dir: dir, sec: secrets}
+	s := &Store{dir: dir, sec: secrets, revision: 1}
 	if s.sec == nil {
 		s.sec = NewMemorySecrets()
 	}
@@ -152,6 +156,40 @@ func (s *Store) Config() model.Config {
 	return cloneConfig(s.cfg)
 }
 
+// ConfigSnapshot reads the configuration and its process-local revision
+// together. A core instance ID distinguishes revisions across restarts.
+func (s *Store) ConfigSnapshot() (model.Config, uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneConfig(s.cfg), s.revision
+}
+
+// Commit validates and persists a candidate before making it visible. Zero
+// expectedRevision is reserved for in-process commands that edit the latest
+// state under this lock. Remote commands must supply their observed revision.
+// fn must not call back into Store.
+func (s *Store) Commit(expectedRevision uint64, fn func(*model.Config) error) (model.Config, uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if expectedRevision != 0 && expectedRevision != s.revision {
+		return cloneConfig(s.cfg), s.revision, ErrConfigConflict
+	}
+	next := cloneConfig(s.cfg)
+	if err := fn(&next); err != nil {
+		return cloneConfig(s.cfg), s.revision, err
+	}
+	next.Normalize()
+	if err := next.Validate(); err != nil {
+		return cloneConfig(s.cfg), s.revision, err
+	}
+	if err := saveJSON(filepath.Join(s.dir, "config.json"), next); err != nil {
+		return cloneConfig(s.cfg), s.revision, err
+	}
+	s.cfg = cloneConfig(next)
+	s.revision++
+	return cloneConfig(s.cfg), s.revision, nil
+}
+
 // Update changes the configuration under the lock and returns a copy.
 func (s *Store) Update(fn func(*model.Config) error) (model.Config, error) {
 	s.mu.Lock()
@@ -162,6 +200,7 @@ func (s *Store) Update(fn func(*model.Config) error) (model.Config, error) {
 	}
 	next.Normalize()
 	s.cfg = cloneConfig(next)
+	s.revision++
 	return cloneConfig(s.cfg), nil
 }
 
@@ -169,9 +208,8 @@ func (s *Store) Update(fn func(*model.Config) error) (model.Config, error) {
 // the user.
 func (s *Store) Save() error {
 	s.mu.Lock()
-	cfg := cloneConfig(s.cfg)
-	s.mu.Unlock()
-	return saveJSON(filepath.Join(s.dir, "config.json"), cfg)
+	defer s.mu.Unlock()
+	return saveJSON(filepath.Join(s.dir, "config.json"), s.cfg)
 }
 
 // Password returns the cred of an access point.

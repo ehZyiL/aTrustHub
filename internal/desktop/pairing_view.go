@@ -443,8 +443,7 @@ func (a *app) persistPairImport(code relay.ShareCode) error {
 		if err := a.store.SetPassword(point.ID, code.Token); err != nil {
 			return fmt.Errorf("设备凭据无法安全保存：%w", err)
 		}
-		before := a.store.Config()
-		if _, err := a.store.Update(func(cfg *model.Config) error {
+		if _, err := a.commitConfig(func(cfg *model.Config) error {
 			if current := cfg.Find(id); current != nil {
 				*current = point
 			} else {
@@ -453,17 +452,9 @@ func (a *app) persistPairImport(code relay.ShareCode) error {
 			return nil
 		}); err != nil {
 			_ = a.store.SetPassword(point.ID, oldSecret)
-			return err
-		}
-		if err := a.store.Save(); err != nil {
-			_, _ = a.store.Update(func(cfg *model.Config) error { *cfg = before; return nil })
-			_ = a.store.SetPassword(point.ID, oldSecret)
 			return fmt.Errorf("配置保存失败：%w", err)
 		}
 		d.pairStoredID = point.ID
-		cfg := a.store.Config()
-		a.setConfig(cfg)
-		a.mgr.Apply(cfg)
 	}
 	return nil
 }
@@ -473,24 +464,16 @@ func (a *app) finishPairImport() {
 	if id == "" {
 		return
 	}
-	if _, err := a.store.Update(func(cfg *model.Config) error {
+	if _, err := a.commitConfig(func(cfg *model.Config) error {
 		if p := cfg.Find(id); p != nil && p.Relay != nil {
 			p.Relay.PairingUnconfirmed = false
 		}
 		return nil
 	}); err != nil {
-		a.relayImport.err = err.Error()
-		a.relayImport.busy = false
-		return
-	}
-	if err := a.store.Save(); err != nil {
 		a.relayImport.err = "领取成功，确认状态保存失败；设备凭据已保存，可在节点列表连接"
 		a.relayImport.busy = false
 		return
 	}
-	cfg := a.store.Config()
-	a.setConfig(cfg)
-	a.mgr.Apply(cfg)
 	a.closeRelayImport()
 	a.toast = "设备授权已保存，正在连接共享主机"
 	go a.mgr.Connect(id)

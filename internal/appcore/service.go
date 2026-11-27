@@ -1,0 +1,187 @@
+package appcore
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/ehzyil/connect-hub/internal/model"
+	"github.com/ehzyil/connect-hub/internal/store"
+	"github.com/ehzyil/connect-hub/internal/vpn"
+)
+
+var (
+	ErrNotRunning    = errors.New("application core is not running")
+	ErrClosed        = errors.New("application core is closed")
+	ErrPointNotFound = errors.New("access point not found")
+)
+
+type Options struct {
+	Store          *store.Store
+	Connector      vpn.Connector
+	Credentials    CredentialStore
+	Authentication func(model.AccessPoint) AuthenticationHost
+	Manager        vpn.ManagerOptions
+	Notify         func()
+}
+
+// Service is a passive application facade. Start creates the sole Manager;
+// attaching another UI or reading Snapshot never starts another connection.
+type Service struct {
+	options      Options
+	config       *ConfigService
+	commands     sync.Mutex
+	mu           sync.Mutex
+	manager      *vpn.Manager
+	state        string
+	firstFailure string
+}
+
+func New(options Options) (*Service, error) {
+	if options.Store == nil || options.Connector == nil || options.Credentials == nil {
+		return nil, errors.New("application core requires configuration, connector and credential host")
+	}
+	s := &Service{options: options, state: "idle"}
+	s.config = NewConfigService(options.Store, func(cfg model.Config) error {
+		s.mu.Lock()
+		manager := s.manager
+		s.mu.Unlock()
+		if manager == nil {
+			return ErrNotRunning
+		}
+		manager.Apply(cfg)
+		return nil
+	})
+	return s, nil
+}
+
+func (s *Service) changed() {
+	if s.options.Notify != nil {
+		s.options.Notify()
+	}
+}
+
+func (s *Service) Start(ctx context.Context) error {
+	s.commands.Lock()
+	defer s.commands.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.state == "running" {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.state != "idle" {
+		s.mu.Unlock()
+		return ErrClosed
+	}
+	s.state = "starting"
+	s.mu.Unlock()
+	options := s.options.Manager
+	options.DeferredStart = true
+	options.Credentials = s.credentials
+	manager := vpn.NewManagerWithOptions(s.options.Connector, nil, nil, s.changed, options)
+	s.mu.Lock()
+	s.manager = manager
+	s.mu.Unlock()
+	s.config.Sync()
+	manager.Start()
+	s.mu.Lock()
+	s.state = "running"
+	s.mu.Unlock()
+	s.changed()
+	return nil
+}
+
+func (s *Service) credentials(ctx context.Context, id string) (vpn.Credentials, error) {
+	cfg := s.options.Store.Config()
+	point := cfg.Find(id)
+	if point == nil {
+		return vpn.Credentials{}, ErrPointNotFound
+	}
+	var host AuthenticationHost
+	if s.options.Authentication != nil {
+		host = s.options.Authentication(*point)
+	}
+	return Credentials(ctx, *point, s.options.Credentials, host)
+}
+
+func (s *Service) Commit(expectedRevision uint64, edit func(*model.Config) error) (ConfigStatus, error) {
+	s.commands.Lock()
+	defer s.commands.Unlock()
+	if _, err := s.runningManager(); err != nil {
+		return ConfigStatus{}, err
+	}
+	if expectedRevision == 0 {
+		return ConfigStatus{}, store.ErrConfigConflict
+	}
+	_, status, err := s.config.Commit(expectedRevision, edit)
+	s.changed()
+	return status, err
+}
+
+func (s *Service) runningManager() (*vpn.Manager, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state != "running" || s.manager == nil {
+		return nil, ErrNotRunning
+	}
+	return s.manager, nil
+}
+
+func (s *Service) PointCommand(operation, id string) error {
+	s.commands.Lock()
+	defer s.commands.Unlock()
+	manager, err := s.runningManager()
+	if err != nil {
+		return err
+	}
+	if _, ok := manager.View(id); !ok {
+		return ErrPointNotFound
+	}
+	switch operation {
+	case "connect":
+		manager.Connect(id)
+	case "disconnect":
+		manager.Disconnect(id)
+	case "logout":
+		manager.Logout(id)
+	default:
+		return errors.New("unsupported point operation")
+	}
+	return nil
+}
+
+// Close is terminal for an instance. A timeout leaves "stopping" visible;
+// a later Close can wait again, and never reports unconfirmed cleanup as done.
+func (s *Service) Close(ctx context.Context) error {
+	s.commands.Lock()
+	defer s.commands.Unlock()
+	s.mu.Lock()
+	if s.state == "stopped" {
+		s.mu.Unlock()
+		return nil
+	}
+	s.state = "stopping"
+	manager := s.manager
+	s.mu.Unlock()
+	s.changed()
+	if manager != nil {
+		manager.Close()
+		if err := manager.Wait(ctx); err != nil {
+			s.mu.Lock()
+			if s.firstFailure == "" {
+				s.firstFailure = "shutdown_timeout"
+			}
+			s.mu.Unlock()
+			s.changed()
+			return err
+		}
+	}
+	s.mu.Lock()
+	s.state = "stopped"
+	s.mu.Unlock()
+	s.changed()
+	return nil
+}

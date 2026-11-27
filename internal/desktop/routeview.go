@@ -92,7 +92,7 @@ func parseRoutePorts(value string) (int, int, error) {
 }
 
 func (a *app) updateRoutes(change func(*model.Settings) error) {
-	_, err := a.store.Update(func(cfg *model.Config) error {
+	_, err := a.commitConfig(func(cfg *model.Config) error {
 		if err := change(&cfg.Settings); err != nil {
 			return err
 		}
@@ -118,9 +118,6 @@ func (a *app) updateRoutes(change func(*model.Settings) error) {
 		}
 		return nil
 	})
-	if err == nil {
-		err = a.saveConfig()
-	}
 	if err != nil {
 		a.routes.err = err.Error()
 		return

@@ -3,8 +3,8 @@ package desktop
 import (
 	"context"
 	"errors"
+	"github.com/ehzyil/connect-hub/internal/appcore"
 	"github.com/ehzyil/connect-hub/internal/model"
-	"github.com/ehzyil/connect-hub/internal/store"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 	"strings"
 	"time"
@@ -19,6 +19,9 @@ import (
 func (a *app) credentials(id string) (vpn.Credentials, error) {
 	cfg := a.configForBackground()
 	point := cfg.Find(id)
+	if point == nil {
+		return vpn.Credentials{}, vpn.ErrNoCredentials
+	}
 	mode := model.AuthModePassword
 	if point != nil && point.AuthMode != "" {
 		mode = model.AuthMode(point.AuthMode)
@@ -40,72 +43,30 @@ func (a *app) credentials(id string) (vpn.Credentials, error) {
 			return cb, err
 		}
 	}
-	switch mode {
-	case model.AuthModeWeCom:
-		if external == nil {
-			return vpn.Credentials{}, vpn.ErrNoCredentials
-		}
-		return vpn.Credentials{ExternalLogin: external}, nil
-	case model.AuthModeSSO:
+	if mode == model.AuthModeSSO {
 		// 这里没有账号密码：由真正的浏览器走完单点登录并交回授权码，
 		// 登录本身仍由客户端完成，隧道才用得上它自己的设备号与签名。
 		if browserExecutable() != "" {
-			return vpn.Credentials{ExternalLogin: func(cbCtx context.Context, loginURL string) (string, error) {
+			external = func(cbCtx context.Context, loginURL string) (string, error) {
 				return a.cdpLoginCallback(cbCtx, point, loginURL)
-			}}, nil
-		}
-		// 没有 Chromium 时退回应用内置窗口，走同一条单点登录。
-		if external != nil {
-			return vpn.Credentials{ExternalLogin: external}, nil
-		}
-		return vpn.Credentials{}, nil
-	}
-
-	cred, err := a.store.Password(id)
-	if err != nil {
-		if strings.Contains(err.Error(), "User canceled") || strings.Contains(err.Error(), "-128") {
-			return vpn.Credentials{}, errors.New("读取密码失败：钥匙串访问被取消。请重新登录，并在系统弹窗点「允许」，或编辑接入点重新输入密码")
-		}
-		if errors.Is(err, store.ErrSecretNotFound) {
-			if mode == model.AuthModeAuto {
-				// Auto can still use an external login.
-				return vpn.Credentials{ExternalLogin: external}, nil
 			}
-			return vpn.Credentials{}, vpn.ErrNoCredentials
-		}
-		return vpn.Credentials{}, err
-	}
-	// EasyConnect requests fresh codes through its challenge handler. A missing
-	// or locked keyring must not block a password kept in the session fallback.
-	var totp string
-	if point == nil || point.Protocol != model.ProtocolEasyConnect {
-		totp, err = a.store.TOTP(id)
-		if err != nil && !errors.Is(err, store.ErrSecretNotFound) {
-			return vpn.Credentials{}, err
 		}
 	}
-	creds := vpn.Credentials{Login: cred, TOTP: totp, ExternalLogin: external}
-	// 短信 / 动态口令 / RADIUS 验证码由 zju-connect 的 auth 包主动询问。
-	// 不接这里，它就去读标准输入；GUI 子系统进程（Windows 的
-	// -H windowsgui）根本没有 stdin，登录会永远卡在 read /dev/stdin。
-	codeName := id
-	if point != nil && point.Name != "" {
-		codeName = point.Name
-	}
-	creds.PromptCode = func(ctx context.Context, req vpn.CodeRequest) (string, error) {
-		// 没人理这个弹窗时不要拖到连接的 5 分钟超时：那会把登录信号量
-		// 也一直占着，后面的重试只能干等。
-		ctx, cancel := context.WithTimeout(ctx, loginCodeTimeout)
-		defer cancel()
-		return a.requestAuthentication(ctx, codeName, codeChallenge(req))
-	}
-	if point != nil && point.Protocol == model.ProtocolEasyConnect {
-		name := point.Name
-		creds.Challenge = func(ctx context.Context, ch vpn.Challenge) (string, error) {
+	creds, err := appcore.Credentials(context.Background(), *point, appcore.StoredCredentials{Store: a.store}, appcore.AuthenticationHost{
+		ExternalLogin: external,
+		CodeTimeout:   loginCodeTimeout,
+		Challenge: func(ctx context.Context, ch vpn.Challenge) (string, error) {
+			name := point.Name
+			if name == "" {
+				name = id
+			}
 			return a.requestAuthentication(ctx, name, ch)
-		}
+		},
+	})
+	if err != nil && (strings.Contains(err.Error(), "User canceled") || strings.Contains(err.Error(), "-128")) {
+		return vpn.Credentials{}, errors.New("读取密码失败：钥匙串访问被取消。请重新登录，并在系统弹窗点「允许」，或编辑接入点重新输入密码")
 	}
-	return creds, nil
+	return creds, err
 }
 
 // loginCodeTimeout bounds how long a code dialog may stay unanswered before
@@ -118,14 +79,7 @@ var loginCodeTimeout = 3 * time.Minute
 // authentication dialog already draws: the same modal asks for EasyConnect
 // captchas and for aTrust SMS/TOTP/RADIUS codes.
 func codeChallenge(req vpn.CodeRequest) vpn.Challenge {
-	kind := "totp"
-	switch req.Kind {
-	case vpn.CodeSMS, vpn.CodeCustomSMS:
-		kind = "sms"
-	case vpn.CodeRADIUS:
-		kind = "radius"
-	}
-	return vpn.Challenge{Kind: kind, Tip: req.Tip}
+	return appcore.CodeChallenge(req)
 }
 
 func (a *app) hasPassword(id string) bool {

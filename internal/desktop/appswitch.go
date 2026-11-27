@@ -22,7 +22,7 @@ func (a *app) appEnabled(pointID, appID string) bool {
 func (a *app) setAppEnabled(pointID, appID string, enabled bool) {
 	var name, appName string
 	changed := false
-	_, err := a.store.Update(func(cfg *model.Config) error {
+	_, err := a.commitConfig(func(cfg *model.Config) error {
 		p := cfg.Find(pointID)
 		if p == nil {
 			return fmt.Errorf("找不到这个接入点")
@@ -41,11 +41,6 @@ func (a *app) setAppEnabled(pointID, appID string, enabled bool) {
 	}
 	if !changed {
 		a.setConfig(a.store.Config())
-		return
-	}
-	// Update 只改内存：落盘必须显式 Save，否则重启就回到旧状态。
-	if err := a.saveConfig(); err != nil {
-		a.toast = "保存失败：" + err.Error()
 		return
 	}
 	if a.appSwitch != nil {
@@ -86,7 +81,7 @@ func (a *app) setAllAppsEnabled(pointID string, enabled bool) {
 		return
 	}
 	want := bulkDisabled(ids, enabled)
-	_, err := a.store.Update(func(cfg *model.Config) error {
+	_, err := a.commitConfig(func(cfg *model.Config) error {
 		p := cfg.Find(pointID)
 		if p == nil {
 			return fmt.Errorf("找不到这个接入点")
@@ -96,11 +91,6 @@ func (a *app) setAllAppsEnabled(pointID string, enabled bool) {
 		return nil
 	})
 	if err != nil {
-		a.toast = "保存失败：" + err.Error()
-		return
-	}
-	// Update 只改内存：落盘必须显式 Save，否则重启后停用记录全部丢失。
-	if err := a.saveConfig(); err != nil {
 		a.toast = "保存失败：" + err.Error()
 		return
 	}

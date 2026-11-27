@@ -43,7 +43,7 @@ func (a RelayShareStore) ShareSettings() relay.Settings {
 // SaveShareSettings persists the share intent. Only Enabled is a user intent;
 // the controller never stores Running.
 func (a RelayShareStore) SaveShareSettings(s relay.Settings) error {
-	_, err := a.Store.Update(func(cfg *model.Config) error {
+	_, _, err := a.Store.Commit(0, func(cfg *model.Config) error {
 		var discovery *bool
 		if s.DiscoveryEnabled != nil {
 			enabled := *s.DiscoveryEnabled
@@ -64,10 +64,7 @@ func (a RelayShareStore) SaveShareSettings(s relay.Settings) error {
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	return a.Store.Save()
+	return err
 }
 
 // GetSecret reads a share secret from the same store the VPN passwords use.

@@ -271,7 +271,7 @@ func (s *Store) DeleteRelayKnown(pointID string) error {
 // The marker says "a first verified snapshot was stored"; it is not a
 // credential and grants nothing.
 func (s *Store) SetRelayHistoryInitialized(pointID string) error {
-	_, err := s.Update(func(cfg *model.Config) error {
+	_, _, err := s.Commit(0, func(cfg *model.Config) error {
 		point := cfg.Find(pointID)
 		if point == nil {
 			return fmt.Errorf("接入点 %s 不存在", pointID)
@@ -287,8 +287,5 @@ func (s *Store) SetRelayHistoryInitialized(pointID string) error {
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	return s.Save()
+	return err
 }

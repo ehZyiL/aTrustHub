@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/appcore"
 	"github.com/ehzyil/connect-hub/internal/localapps"
 	"github.com/ehzyil/connect-hub/internal/localapps/takeover"
 	"github.com/ehzyil/connect-hub/internal/model"
@@ -39,10 +40,12 @@ const appBuild = "0.2.0"
 var embeddedAppIcon = appresources.IconPNG
 
 type app struct {
-	win   *mygo.Window
-	store *store.Store
-	mgr   *vpn.Manager
-	bus   *vpn.LogBus
+	win                *mygo.Window
+	store              *store.Store
+	mgr                *vpn.Manager
+	bus                *vpn.LogBus
+	configCommands     *appcore.ConfigService
+	configCommandsOnce sync.Once
 	// lanShare owns A's 局域网分享 lifecycle; lanShareUI and relayImport are its
 	// panel drafts (UI thread only).
 	lanShare      relayclient.Controller

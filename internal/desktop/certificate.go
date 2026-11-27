@@ -142,18 +142,7 @@ func (a *app) acceptGatewayCertificate() {
 			d.err = "接入点状态已改变，请先取消连接或断开后重新操作"
 			return
 		}
-		if _, err := a.store.Update(d.applyToConfig); err != nil {
-			d.err = err.Error()
-			return
-		}
-		if err := a.saveConfig(); err != nil {
-			// Failed persistence must not leave an unreported trust change in memory.
-			_, _ = a.store.Update(func(cfg *model.Config) error {
-				if p := cfg.Find(d.pointID); p != nil && p.CertificateSHA256 == normalizeCertificatePin(d.info.SHA256) {
-					p.CertificateSHA256 = d.previousPin
-				}
-				return nil
-			})
+		if _, err := a.commitConfig(d.applyToConfig); err != nil {
 			d.err = "保存证书失败：" + err.Error()
 			return
 		}

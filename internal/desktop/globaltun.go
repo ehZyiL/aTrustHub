@@ -502,7 +502,7 @@ func pidFileFresh(path string, maxAge time.Duration) bool {
 }
 
 func (a *app) persistTunState(on bool, id string) {
-	if _, err := a.store.Update(func(cfg *model.Config) error {
+	if _, err := a.commitConfig(func(cfg *model.Config) error {
 		cfg.Settings.TunEnabled = on
 		if on {
 			cfg.Settings.TunPointID = id
@@ -511,8 +511,6 @@ func (a *app) persistTunState(on bool, id string) {
 	}); err != nil {
 		return
 	}
-	// Update 只改内存，落盘要显式 Save，否则重启后记不住开关位置。
-	_ = a.saveConfig()
 }
 
 // lastLines returns the tail of a log file for the failure toast.

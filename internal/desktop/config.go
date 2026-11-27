@@ -1,8 +1,33 @@
 package desktop
 
 import (
+	"github.com/ehzyil/connect-hub/internal/appcore"
 	"github.com/ehzyil/connect-hub/internal/model"
 )
+
+func (a *app) configurationCommands() *appcore.ConfigService {
+	a.configCommandsOnce.Do(func() {
+		a.configCommands = appcore.NewConfigService(a.store, func(cfg model.Config) error {
+			if a.mgr != nil {
+				a.mgr.Apply(cfg)
+			}
+			return nil
+		})
+	})
+	return a.configCommands
+}
+
+// commitConfig is called on the UI thread. The shared service persists and
+// applies first; the UI then rereads Store rather than publishing an old copy.
+func (a *app) commitConfig(edit func(*model.Config) error) (model.Config, error) {
+	_, _, err := a.configurationCommands().Commit(0, edit)
+	if err != nil {
+		return a.store.Config(), err
+	}
+	cfg := a.store.Config()
+	a.setConfig(cfg)
+	return cfg, nil
+}
 
 // saveConfig writes the in-memory configuration and tells the manager.
 func (a *app) saveConfig() error {
@@ -10,7 +35,7 @@ func (a *app) saveConfig() error {
 		return err
 	}
 	a.setConfig(a.store.Config())
-	a.mgr.Apply(a.cfg)
+	a.configurationCommands().Sync()
 	return nil
 }
 
@@ -45,7 +70,7 @@ func (a *app) applyPendingConfigReload() {
 	next := a.store.Config()
 	a.setConfig(next)
 	if a.mgr != nil {
-		a.mgr.Apply(next)
+		a.configurationCommands().Sync()
 	}
 }
 

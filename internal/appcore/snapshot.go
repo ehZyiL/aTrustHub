@@ -1,0 +1,50 @@
+package appcore
+
+import "github.com/ehzyil/connect-hub/internal/vpn"
+
+// PointStatus deliberately omits cookies, passwords, raw protocol errors and
+// potentially large resource lists. Resource details use a separate page API.
+type PointStatus struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Protocol        string `json:"protocol"`
+	State           string `json:"state"`
+	Generation      int    `json:"generation"`
+	ResourceVersion string `json:"resourceVersion,omitempty"`
+	ClientIP        string `json:"clientIp,omitempty"`
+	HasError        bool   `json:"hasError"`
+}
+
+type Snapshot struct {
+	State            string        `json:"state"`
+	Config           ConfigStatus  `json:"config"`
+	Points           []PointStatus `json:"points"`
+	FirstFailure     string        `json:"firstFailure,omitempty"`
+	AggregateRunning bool          `json:"aggregateRunning"`
+	AggregateFailed  bool          `json:"aggregateFailed"`
+}
+
+func (s *Service) Snapshot() Snapshot {
+	s.mu.Lock()
+	out := Snapshot{State: s.state, FirstFailure: s.firstFailure}
+	manager := s.manager
+	s.mu.Unlock()
+	_, out.Config = s.config.Snapshot()
+	if manager != nil {
+		aggregate := manager.Aggregate()
+		out.AggregateRunning, out.AggregateFailed = aggregate.Running, aggregate.Error != ""
+		for _, v := range manager.Views() {
+			out.Points = append(out.Points, PointStatus{ID: v.ID, Name: v.Name, Protocol: v.Protocol,
+				State: string(v.State), Generation: v.Generation, ResourceVersion: v.ResourceVersion,
+				ClientIP: v.ClientIP, HasError: v.Error != ""})
+		}
+	}
+	if out.Points == nil {
+		out.Points = []PointStatus{}
+	}
+	return out
+}
+
+// Manager is exposed to host data-plane adapters only. They use its routing
+// APIs; they must not maintain a second authorization or session registry.
+func (s *Service) Manager() (*vpn.Manager, error) { return s.runningManager() }

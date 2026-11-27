@@ -48,17 +48,19 @@ func (s State) Label() string {
 
 // View is a copy of one access point's state for the UI.
 type View struct {
-	Protocol    string
-	ID          string
-	Name        string
-	Server      string
-	Port        int
-	Username    string
-	AuthMode    string
-	LoginDomain string
-	SocksPort   int
-	InPool      bool
-	AutoConnect bool
+	Generation      int
+	ResourceVersion string
+	Protocol        string
+	ID              string
+	Name            string
+	Server          string
+	Port            int
+	Username        string
+	AuthMode        string
+	LoginDomain     string
+	SocksPort       int
+	InPool          bool
+	AutoConnect     bool
 
 	State State
 	Error string
@@ -114,10 +116,11 @@ type Manager struct {
 	dnsCache   splitdns.Cache
 	mappings   dnsmapping.Registry
 
-	connector Connector
-	creds     CredentialFunc
-	bus       *LogBus
-	notify    func()
+	connector    Connector
+	creds        CredentialFunc
+	contextCreds func(context.Context, string) (Credentials, error)
+	bus          *LogBus
+	notify       func()
 
 	aggregate    *proxy.Server
 	aggregateErr string
@@ -132,8 +135,15 @@ type Manager struct {
 	sessionStatesExplicit bool
 	healthStop            chan struct{}
 	// monitorStop ends the session validity loop.
-	monitorStop chan struct{}
-	healthWG    sync.WaitGroup
+	monitorStop    chan struct{}
+	healthWG       sync.WaitGroup
+	connectWG      sync.WaitGroup
+	taskWG         sync.WaitGroup
+	loopsStarted   bool
+	lifetime       context.Context
+	cancelLifetime context.CancelFunc
+	closeDone      chan struct{}
+	workDone       chan struct{}
 
 	started bool
 	closed  bool
@@ -236,6 +246,10 @@ func NewManager(connector Connector, creds CredentialFunc, bus *LogBus, notify f
 type ManagerOptions struct {
 	UnderlayFactory UnderlayFactory
 	SessionStates   *SessionStates
+	Credentials     func(context.Context, string) (Credentials, error)
+	// DeferredStart keeps construction passive for appcore hosts. Existing
+	// desktop constructors preserve their background-monitor behavior.
+	DeferredStart bool
 }
 
 // NewManagerWithOptions fixes host dependencies before any manager task starts.
@@ -247,7 +261,10 @@ func NewManagerWithOptions(connector Connector, creds CredentialFunc, bus *LogBu
 	if options.SessionStates == nil {
 		options.SessionStates = NewFileSessionStates("")
 	}
+	lifetime, cancelLifetime := context.WithCancel(context.Background())
 	m := &Manager{
+		contextCreds: options.Credentials,
+		lifetime:     lifetime, cancelLifetime: cancelLifetime, closeDone: make(chan struct{}), workDone: make(chan struct{}),
 		underlayFactory:       options.UnderlayFactory,
 		sessionStates:         options.SessionStates,
 		sessionStatesExplicit: explicitStates,
@@ -260,10 +277,40 @@ func NewManagerWithOptions(connector Connector, creds CredentialFunc, bus *LogBu
 		healthStop:            make(chan struct{}),
 		monitorStop:           make(chan struct{}),
 	}
-	m.healthWG.Add(1)
-	go m.healthLoop()
-	go m.monitorLoop()
+	if !options.DeferredStart {
+		m.startLoopsLocked()
+	}
 	return m
+}
+
+func (m *Manager) startLoopsLocked() {
+	if m.loopsStarted {
+		return
+	}
+	m.loopsStarted = true
+	m.healthWG.Add(2)
+	go m.healthLoop()
+	go func() { defer m.healthWG.Done(); m.monitorLoop() }()
+}
+
+// goTask registers bounded manager work before Close can begin waiting.
+func (m *Manager) goTask(fn func()) bool {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false
+	}
+	m.taskWG.Add(1)
+	m.mu.Unlock()
+	go func() { defer m.taskWG.Done(); fn() }()
+	return true
+}
+
+func (m *Manager) backgroundContext() context.Context {
+	if m.lifetime != nil {
+		return m.lifetime
+	}
+	return context.Background() // Compatibility for isolated manager fixtures.
 }
 
 // SetDataDir tells the manager where session files are kept.
@@ -292,6 +339,11 @@ func (m *Manager) logf(format string, args ...any) {
 // points set to connect automatically (those with "自动登录" checked).
 func (m *Manager) Start() {
 	m.mu.Lock()
+	if m.closed || m.started {
+		m.mu.Unlock()
+		return
+	}
+	m.startLoopsLocked()
 	m.started = true
 	m.mu.Unlock()
 	m.restartAggregate()
@@ -382,7 +434,7 @@ func (m *Manager) Apply(cfg model.Config) {
 		m.restartAggregate()
 	}
 	for _, id := range restarts {
-		go m.Reconnect(id)
+		m.goTask(func() { m.Reconnect(id) })
 	}
 	m.changed()
 }
@@ -491,15 +543,19 @@ func (m *Manager) stopEndpointLocked(id string, closes *[]closeLater) {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	if m.closed {
+		done := m.closeDone
 		m.mu.Unlock()
+		<-done
 		return
 	}
 	m.closed = true
+	m.cancelLifetime()
 	m.started = false
 	for id := range m.points {
 		m.closeShareSourcesLocked(id)
 	}
 	m.mu.Unlock()
+	defer close(m.closeDone)
 
 	close(m.healthStop)
 	close(m.monitorStop)
@@ -533,6 +589,23 @@ func (m *Manager) Close() {
 	if p != nil {
 		_ = p.Close()
 	}
+	go func() {
+		m.healthWG.Wait()
+		m.connectWG.Wait()
+		m.taskWG.Wait()
+		close(m.workDone)
+	}()
+}
+
+// Wait observes actual completion after Close has canceled work and closed
+// sessions. The host must not report released resources on a timeout.
+func (m *Manager) Wait(ctx context.Context) error {
+	select {
+	case <-m.workDone:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Views returns the access points in the order of the list.
@@ -546,6 +619,7 @@ func (m *Manager) Views() []View {
 			continue
 		}
 		v := View{
+			Generation: ep.gen, ResourceVersion: ep.resourceVersion,
 			ID: ep.cfg.ID, Name: ep.cfg.Name, Server: ep.cfg.Server,
 			Protocol: ep.cfg.Protocol, DNSServer: ep.info.DNSServer,
 			Port: ep.cfg.Port, Username: ep.cfg.Username,
@@ -622,16 +696,19 @@ func (m *Manager) Connect(id string) {
 	gen := ep.gen
 	ep.state = StateConnecting
 	ep.errMsg = ""
+	ctx, cancel := context.WithTimeout(m.lifetime, 5*time.Minute)
+	ep.cancel = cancel
+	m.connectWG.Add(1)
 	m.mu.Unlock()
 	m.changed()
 
-	go m.connect(id, gen)
+	go func() { defer m.connectWG.Done(); defer cancel(); m.connect(ctx, id, gen) }()
 }
 
-func (m *Manager) connect(id string, gen int) {
+func (m *Manager) connect(ctx context.Context, id string, gen int) {
 	m.mu.RLock()
 	ep := m.points[id]
-	if ep == nil {
+	if ep == nil || ep.gen != gen || ep.state != StateConnecting || ctx.Err() != nil {
 		m.mu.RUnlock()
 		return
 	}
@@ -639,9 +716,13 @@ func (m *Manager) connect(id string, gen int) {
 	m.mu.RUnlock()
 
 	creds := Credentials{}
-	if m.creds != nil {
+	if m.creds != nil || m.contextCreds != nil {
 		var err error
-		creds, err = m.creds(id)
+		if m.contextCreds != nil {
+			creds, err = m.contextCreds(ctx, id)
+		} else {
+			creds, err = m.creds(id)
+		}
 		if err != nil && !errors.Is(err, ErrNoCredentials) {
 			m.fail(id, gen, fmt.Sprintf("读取凭据失败：%v", err))
 			return
@@ -680,19 +761,12 @@ func (m *Manager) connect(id string, gen int) {
 	}
 
 	m.logf("[%s] 正在登录 %s:%d …", cfg.Name, cfg.Server, cfg.Port)
-	ctx, cancel := context.WithCancel(context.Background())
-	ctx, timeout := context.WithTimeout(ctx, 5*time.Minute)
-	defer timeout()
 	m.mu.Lock()
-	if cur := m.points[id]; cur != nil && cur.gen == gen && cur.state == StateConnecting {
-		cur.cancel = cancel
-	} else {
+	if cur := m.points[id]; cur == nil || cur.gen != gen || cur.state != StateConnecting || ctx.Err() != nil {
 		m.mu.Unlock()
-		cancel()
 		return
 	}
 	m.mu.Unlock()
-	defer cancel()
 
 	start := time.Now()
 	sess, err := m.callConnector(ctx, cfg, creds)
@@ -897,7 +971,7 @@ func (m *Manager) sessionEnded(id string, gen int, sess Session) {
 // reconnectAfter logs a point back in after a pause, unless the user
 // changed its state meanwhile.
 func (m *Manager) reconnectAfter(id string, delay time.Duration) {
-	go func() {
+	m.goTask(func() {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		select {
@@ -912,7 +986,7 @@ func (m *Manager) reconnectAfter(id string, delay time.Duration) {
 		if ok {
 			m.Connect(id)
 		}
-	}()
+	})
 }
 
 func (m *Manager) callConnector(ctx context.Context, cfg model.AccessPoint, creds Credentials) (sess Session, err error) {
@@ -1397,7 +1471,7 @@ func (m *Manager) checkSessions() {
 	m.mu.RUnlock()
 
 	for _, j := range jobs {
-		go m.checkSession(j.id, j.name, j.sess)
+		m.goTask(func() { m.checkSession(j.id, j.name, j.sess) })
 	}
 }
 
@@ -1419,7 +1493,7 @@ func (m *Manager) checkSession(id, name string, sess Session) {
 	if sess == nil {
 		// The tunnel belongs to the TUN helper, so probe the saved session
 		// directly: the GUI has no client object of its own for this point.
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		ctx, cancel := context.WithTimeout(m.backgroundContext(), 12*time.Second)
 		status, err = m.probeSavedSession(ctx, id)
 		cancel()
 	} else {
@@ -1427,7 +1501,7 @@ func (m *Manager) checkSession(id, name string, sess Session) {
 		if !ok {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(m.backgroundContext(), 10*time.Second)
 		status, err = prober.CheckAlive(ctx)
 		cancel()
 	}
@@ -1699,8 +1773,7 @@ func (m *Manager) CheckNow(id string) bool {
 	}
 	sess, name := ep.sess, ep.cfg.Name
 	m.mu.RUnlock()
-	go m.checkSession(id, name, sess)
-	return true
+	return m.goTask(func() { m.checkSession(id, name, sess) })
 }
 
 // markInvalid tears a session down and keeps the reason visible, instead of
@@ -1847,7 +1920,7 @@ func (m *Manager) probeAll(autoReconnect bool) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			ctx, cancel := context.WithTimeout(m.backgroundContext(), 8*time.Second)
 			dnsResult, tcpResult, err := sessionHealth(ctx, p.sess, p.target)
 			cancel()
 
@@ -2148,9 +2221,7 @@ func (m *Manager) TrimSessions() {
 
 	for _, s := range sessions {
 		if trimmer, ok := s.(interface{ TrimMemory() error }); ok {
-			go func(t interface{ TrimMemory() error }) {
-				_ = t.TrimMemory()
-			}(trimmer)
+			m.goTask(func() { _ = trimmer.TrimMemory() })
 		}
 	}
 }

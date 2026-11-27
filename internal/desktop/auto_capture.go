@@ -280,13 +280,10 @@ func (a *app) setAutoRestoreAppCapture(on bool) error {
 		a.disarmAutoCapture("user")
 	}
 	if a.store != nil {
-		if _, err := a.store.Update(func(cfg *model.Config) error {
+		if _, err := a.commitConfig(func(cfg *model.Config) error {
 			cfg.Settings.AutoRestoreAppCapture = on
 			return nil
 		}); err != nil {
-			return a.failAutoRestoreSetting(on, err)
-		}
-		if err := a.saveConfig(); err != nil {
 			return a.failAutoRestoreSetting(on, err)
 		}
 	} else {
@@ -307,14 +304,8 @@ func (a *app) setAutoRestoreAppCapture(on bool) error {
 // in-session state and only the persisted value needs a warning.
 func (a *app) failAutoRestoreSetting(on bool, err error) error {
 	if on {
-		// Roll back a store update that could not be saved, so a later
-		// unrelated save cannot persist an intent the UI rejected.
-		if a.store != nil {
-			_, _ = a.store.Update(func(cfg *model.Config) error {
-				cfg.Settings.AutoRestoreAppCapture = false
-				return nil
-			})
-		}
+		// The failed commit left Store unchanged. Only the in-session capture
+		// intent is forced off here; it is never persisted by another edit.
 		a.mutateConfig(func(cfg *model.Config) { cfg.Settings.AutoRestoreAppCapture = false })
 		return err
 	}

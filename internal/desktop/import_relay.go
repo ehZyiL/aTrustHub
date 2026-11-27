@@ -298,29 +298,15 @@ func (a *app) submitRelayImport() {
 		a.invalidate()
 		return
 	}
-	if _, err := a.store.Update(func(cfg *model.Config) error {
+	if _, err := a.commitConfig(func(cfg *model.Config) error {
 		cfg.Add(point)
 		return nil
 	}); err != nil {
-		_ = a.store.SetPassword(point.ID, "")
-		d.err = err.Error()
-		a.invalidate()
-		return
-	}
-	if err := a.store.Save(); err != nil {
-		// Roll the memory change back and drop the secret this import created.
-		_, _ = a.store.Update(func(cfg *model.Config) error {
-			cfg.Remove(point.ID)
-			return nil
-		})
 		_ = a.store.SetPassword(point.ID, "")
 		d.err = "配置保存失败：" + err.Error()
 		a.invalidate()
 		return
 	}
-	cfg := a.store.Config()
-	a.setConfig(cfg)
-	a.mgr.Apply(cfg)
 	a.closeRelayImport()
 	a.toast = "已添加「" + point.Name + "」，正在连接共享主机"
 	// Importing does not take over the system proxy by itself.

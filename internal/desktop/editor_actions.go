@@ -215,7 +215,7 @@ func (a *app) saveEditor() {
 		}
 	}
 
-	_, err = a.store.Update(func(cfg *model.Config) error {
+	_, err = a.commitConfig(func(cfg *model.Config) error {
 		for _, other := range cfg.Points {
 			if other.ID != p.ID && socksPort > 0 && other.SocksPort == socksPort {
 				return fmt.Errorf("SOCKS5 端口 %d 已被「%s」使用", socksPort, other.Name)
@@ -236,20 +236,12 @@ func (a *app) saveEditor() {
 		d.err = err.Error()
 		return
 	}
-	if err := a.saveConfig(); err != nil {
-		d.err = "保存配置失败：" + err.Error()
-		return
-	}
 	// The password store is a global setting, chosen here for convenience.
 	if newStore := secretStoreFromLabel(d.secretStore); newStore != a.cfg.Settings.SecretStore {
-		if _, err := a.store.Update(func(cfg *model.Config) error {
+		if _, err := a.commitConfig(func(cfg *model.Config) error {
 			cfg.Settings.SecretStore = newStore
 			return nil
 		}); err != nil {
-			d.err = "保存密码存储方式失败：" + err.Error()
-			return
-		}
-		if err := a.saveConfig(); err != nil {
 			d.err = "保存密码存储方式失败：" + err.Error()
 			return
 		}
@@ -362,15 +354,11 @@ func (a *app) removePoint(id string) {
 			return
 		}
 	}
-	if _, err := a.store.Update(func(cfg *model.Config) error {
+	if _, err := a.commitConfig(func(cfg *model.Config) error {
 		cfg.Remove(id)
 		return nil
 	}); err != nil {
 		a.toast = err.Error()
-		return
-	}
-	if err := a.saveConfig(); err != nil {
-		a.toast = "保存配置失败：" + err.Error()
 		return
 	}
 	_ = a.store.DeleteSecrets(id)

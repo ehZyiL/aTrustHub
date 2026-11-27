@@ -160,10 +160,8 @@ func (a *app) persistCaptureMode(mode string) error {
 		apply(&a.cfg)
 		return nil
 	}
-	if _, err := a.store.Update(func(cfg *model.Config) error { apply(cfg); return nil }); err != nil {
-		return err
-	}
-	return a.saveConfig()
+	_, err := a.commitConfig(func(cfg *model.Config) error { apply(cfg); return nil })
+	return err
 }
 
 // rememberCaptureMode 记住「已经真的生效」的接管方式。只在接管成功启动或已经

@@ -554,7 +554,7 @@ func (a *app) saveLocalApp() {
 		d.err = "请先停止项目再保存"
 		return
 	}
-	_, err := a.store.Update(func(cfg *model.Config) error {
+	_, err := a.commitConfig(func(cfg *model.Config) error {
 		if cfg.Find(p.PointID) == nil {
 			return errors.New("所选接入点已不存在")
 		}
@@ -565,9 +565,6 @@ func (a *app) saveLocalApp() {
 		}
 		return nil
 	})
-	if err == nil {
-		err = a.saveConfig()
-	}
 	if err != nil {
 		d.err = "保存失败：" + err.Error()
 		return
@@ -591,7 +588,7 @@ func (a *app) localAppDeleteView(c *ui.Context) {
 				}
 				if ui.Button(c, "确认删除").FontSize(11).Clicked() {
 					id := a.localDelete
-					_, err := a.store.Update(func(cfg *model.Config) error {
+					_, err := a.commitConfig(func(cfg *model.Config) error {
 						if a.local != nil && localProjectBusy(a.local.View(id)) {
 							return errors.New("请先停止项目")
 						}
@@ -603,9 +600,6 @@ func (a *app) localAppDeleteView(c *ui.Context) {
 						}
 						return nil
 					})
-					if err == nil {
-						err = a.saveConfig()
-					}
 					if err != nil {
 						a.toast = err.Error()
 					}

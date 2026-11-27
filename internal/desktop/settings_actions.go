@@ -28,15 +28,11 @@ func (a *app) setRouting(r model.Routing) {
 	if r == a.cfg.Settings.Routing {
 		return
 	}
-	if _, err := a.store.Update(func(cfg *model.Config) error {
+	if _, err := a.commitConfig(func(cfg *model.Config) error {
 		cfg.Settings.Routing = r
 		return nil
 	}); err != nil {
 		a.toast = err.Error()
-		return
-	}
-	if err := a.saveConfig(); err != nil {
-		a.toast = "保存设置失败：" + err.Error()
 		return
 	}
 	a.toast = "分流模式已改为「" + r.Label() + "」"
@@ -111,7 +107,7 @@ func (a *app) saveSettings() {
 			return
 		}
 	}
-	_, err = a.store.Update(func(cfg *model.Config) error {
+	_, err = a.commitConfig(func(cfg *model.Config) error {
 		cfg.Settings.ListenHost = host
 		cfg.Settings.ProxyUsername = strings.TrimSpace(d.proxyUser)
 		cfg.Settings.ProxyPassword = strings.TrimSpace(d.proxyPass)
@@ -130,10 +126,6 @@ func (a *app) saveSettings() {
 	})
 	if err != nil {
 		d.err = err.Error()
-		return
-	}
-	if err := a.saveConfig(); err != nil {
-		d.err = "保存配置失败：" + err.Error()
 		return
 	}
 	// 实时生效：不关页、不弹提示，输入框里能马上看到结果。

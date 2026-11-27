@@ -51,7 +51,7 @@ func (a *app) setSimpleMode(on bool) {
 		a.clampTab()
 		return
 	}
-	if _, err := a.store.Update(func(cfg *model.Config) error {
+	if _, err := a.commitConfig(func(cfg *model.Config) error {
 		cfg.Settings.SimpleMode = on
 		if on {
 			// 只收敛「参与统一入口」与「开启统一入口」。改每点端口会让 Manager
@@ -62,11 +62,6 @@ func (a *app) setSimpleMode(on bool) {
 	}); err != nil {
 		a.settings.simpleMode = a.simpleMode()
 		a.setToast("切换简单模式失败：" + err.Error())
-		return
-	}
-	if err := a.saveConfig(); err != nil {
-		a.settings.simpleMode = a.simpleMode()
-		a.setToast("保存简单模式失败：" + err.Error())
 		return
 	}
 	// 收敛只动了 AggregateEnabled：同步草稿里这一项，别让 dirty 比对跟它顶牛。

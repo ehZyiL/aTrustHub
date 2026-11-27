@@ -20,13 +20,15 @@ import (
 )
 
 type inputs struct {
-	Go               string `json:"go"`
-	KernelRepository string `json:"kernel_repository"`
-	KernelCommit     string `json:"kernel_commit"`
+	Go               string         `json:"go"`
+	KernelRepository string         `json:"kernel_repository"`
+	KernelCommit     string         `json:"kernel_commit"`
+	Android          *androidInputs `json:"android,omitempty"`
 }
 
 type options struct {
 	root, worker, out, inputPath, targetOS, arch, action string
+	profile                                              string
 	development                                          bool
 }
 
@@ -65,6 +67,7 @@ func main() {
 	flag.StringVar(&o.targetOS, "os", runtime.GOOS, "target OS")
 	flag.StringVar(&o.arch, "arch", runtime.GOARCH, "target architecture")
 	flag.StringVar(&o.action, "action", "build", "build or check (validate inputs and record module lists)")
+	flag.StringVar(&o.profile, "profile", "desktop", "component set: desktop or android-probe")
 	flag.BoolVar(&o.development, "development", false, "allow and record dirty Hub sources; kernel submodule must still match the lock")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -81,7 +84,10 @@ func run(o options) error {
 	if o.action != "build" && o.action != "check" {
 		return errors.New("-action must be build or check")
 	}
-	if o.targetOS != "windows" && o.targetOS != "linux" && o.targetOS != "darwin" {
+	if err := validateProfile(o); err != nil {
+		return err
+	}
+	if o.targetOS != "windows" && o.targetOS != "linux" && o.targetOS != "darwin" && o.targetOS != "android" {
 		return fmt.Errorf("unsupported OS %q", o.targetOS)
 	}
 	if o.arch != "amd64" && o.arch != "arm64" {
@@ -114,6 +120,11 @@ func run(o options) error {
 	}
 	if lock.Go == "" || !objectID(lock.KernelCommit) || lock.KernelRepository == "" {
 		return errors.New("build inputs must pin Go and kernel repository/commit")
+	}
+	if o.targetOS == "android" {
+		if err := validateAndroidInputs(lock.Android); err != nil {
+			return err
+		}
 	}
 	goTool := os.Getenv("GO")
 	if goTool == "" {
@@ -194,6 +205,9 @@ func run(o options) error {
 }
 
 func buildBinaries(o options, goTool string, m *manifest) error {
+	if o.targetOS == "android" {
+		return buildAndroidProbe(o, goTool, m)
+	}
 	ext := ""
 	ldflags := "-s -w"
 	if o.targetOS == "windows" {

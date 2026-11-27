@@ -2,7 +2,7 @@
 
 创建：2026-11-26。复核：2026-11-27。
 
-状态：**方案已复核，Android 产品代码尚未实施**。本文中的 `cmd/app-core`、`internal/appcore`、`internal/coreipc`、`internal/androidcore`、`android/`、`mobile/` 均为拟定路径，尚未创建。当前不具备 Android APK，也没有 Android 真机验收结果。
+状态：**方案已复核，A0 平台探针正在实施**。`android/`、`cmd/android-probe` 及 `internal/androidcore` 的 fd 适配已创建，并已构建 debug 探针 APK；尚不具备真实网关连接功能或 Android 真机验收结果。`cmd/app-core`、`internal/appcore`、`internal/coreipc`、`mobile/` 仍为拟定路径。进度与构建证据见 [A0 记录](android-a0-evidence-2026-11-27.md)。
 
 本次交付是技术分析与实施规划。具体执行顺序、R1–R5 接口与调用点迁移、W00–W14 工作包、门禁和回退，见 [最小重构与 Android 详细实施方案](android-core-implementation-2026-11-27.md)。两个参考项目源码分析、桌面端也可采用的优化及重构优先级，见 [参考项目分析](android-reference-projects-2026-11-27.md)。既有 P2/P4/P5/P6 状态以 [组件边界计划](component-boundaries-2026-11-26.md) 为准。
 
@@ -282,10 +282,10 @@ GOWORK=off GOOS=android GOARCH=arm64 CGO_ENABLED=0 go list -mod=readonly \
 | 项目 | 状态 |
 |---|---|
 | Android 方案、两个参考项目源码分析、可复现构建/测试核对 | 已完成 |
-| A0–A5 产品实现 | 未开始 |
-| APK、AAR 构建 / Android 单元与设备测试 | 未执行 |
+| A0–A5 产品实现 | A0 探针代码与 debug APK 已加入；G0 未通过，后续产品功能未开始 |
+| APK、AAR 构建 / Android 单元与设备测试 | debug 探针 APK 已构建；AAR、单元/设备测试未执行，见 A0 记录 |
 | 真实 aTrust / EasyConnect 网关、SSO、路由与保护验收 | 未执行 |
-| 桌面业务、内核、构建流程修改 | 本次未修改 |
+| 桌面业务、内核、构建流程修改 | 上述方案复核时未修改；后续 A0 已扩展统一构建的 Android probe 分支 |
 
 ## 10. 外部依据与关联文档
 

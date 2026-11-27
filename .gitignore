@@ -9,6 +9,14 @@ mygo_windows_*.syso
 # 本地模块与编译缓存（make LOCAL=1）
 .cache/
 
+# Android local tools, SDK paths, generated native binaries and signing material
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/app/src/main/jniLibs/
+*.jks
+*.keystore
+
 # macOS
 .DS_Store
 

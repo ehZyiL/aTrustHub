@@ -24,25 +24,33 @@ type Options struct {
 	PendingAuthentication func() []PendingAuth
 	Manager               vpn.ManagerOptions
 	Notify                func()
+	// RecoverTransient is for hosts whose network coordinator exclusively
+	// restarts the core. Manager AutoReconnect must remain disabled there.
+	RecoverTransient bool
+	PersistOnClose   bool
 }
 
 // Service is a passive application facade. Start creates the sole Manager;
 // attaching another UI or reading Snapshot never starts another connection.
 type Service struct {
-	options      Options
-	config       *ConfigService
-	commands     sync.Mutex
-	mu           sync.Mutex
-	manager      *vpn.Manager
-	state        string
-	firstFailure string
+	options          Options
+	config           *ConfigService
+	commands         sync.Mutex
+	mu               sync.Mutex
+	manager          *vpn.Manager
+	state            string
+	firstFailure     string
+	recovery         map[string]*pointRecovery
+	stopRecovery     context.CancelFunc
+	recoveryDone     chan struct{}
+	managerCloseDone chan struct{}
 }
 
 func New(options Options) (*Service, error) {
 	if options.Store == nil || options.Connector == nil || options.Credentials == nil {
 		return nil, errors.New("application core requires configuration, connector and credential host")
 	}
-	s := &Service{options: options, state: "idle"}
+	s := &Service{options: options, state: "idle", recovery: make(map[string]*pointRecovery)}
 	s.config = NewConfigService(options.Store, func(cfg model.Config) error {
 		s.mu.Lock()
 		manager := s.manager
@@ -90,6 +98,12 @@ func (s *Service) Start(ctx context.Context) error {
 	manager.Start()
 	s.mu.Lock()
 	s.state = "running"
+	if s.options.RecoverTransient {
+		lifetime, cancel := context.WithCancel(ctx)
+		s.stopRecovery = cancel
+		s.recoveryDone = make(chan struct{})
+		go s.recoveryLoop(lifetime, s.recoveryDone)
+	}
 	s.mu.Unlock()
 	s.changed()
 	return nil
@@ -167,10 +181,16 @@ func (s *Service) pointCommand(operation, id string, generation int, revision ui
 	}
 	switch operation {
 	case "connect":
-		return manager.ConnectAt(id, generation)
+		err := manager.ConnectAt(id, generation)
+		if err == nil {
+			s.wantPoint(id, true)
+		}
+		return err
 	case "disconnect":
+		s.wantPoint(id, false)
 		return manager.DisconnectAt(id, generation)
 	case "logout":
+		s.wantPoint(id, false)
 		return manager.LogoutAt(id, generation)
 	default:
 		return errors.New("unsupported point operation")
@@ -188,19 +208,52 @@ func (s *Service) Close(ctx context.Context) error {
 		return nil
 	}
 	s.state = "stopping"
+	if s.stopRecovery != nil {
+		s.stopRecovery()
+	}
+	recoveryDone := s.recoveryDone
 	manager := s.manager
 	s.mu.Unlock()
 	s.changed()
+	if recoveryDone != nil {
+		select {
+		case <-recoveryDone:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if manager != nil {
-		manager.Close()
-		if err := manager.Wait(ctx); err != nil {
+		s.mu.Lock()
+		if s.managerCloseDone == nil {
+			s.managerCloseDone = make(chan struct{})
+			done := s.managerCloseDone
+			go func() {
+				if s.options.PersistOnClose {
+					if err := manager.PersistSessionsContext(ctx); err != nil {
+						s.mu.Lock()
+						if s.firstFailure == "" {
+							s.firstFailure = "not_persisted"
+						}
+						s.mu.Unlock()
+					}
+				}
+				manager.Close()
+				_ = manager.Wait(context.Background())
+				close(done)
+			}()
+		}
+		done := s.managerCloseDone
+		s.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
 			s.mu.Lock()
 			if s.firstFailure == "" {
 				s.firstFailure = "shutdown_timeout"
 			}
 			s.mu.Unlock()
 			s.changed()
-			return err
+			return ctx.Err()
 		}
 	}
 	s.mu.Lock()

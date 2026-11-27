@@ -13,6 +13,10 @@ type PointStatus struct {
 	ResourceVersion string `json:"resourceVersion,omitempty"`
 	ClientIP        string `json:"clientIp,omitempty"`
 	HasError        bool   `json:"hasError"`
+	FailureCode     string `json:"failureCode,omitempty"`
+	RecoveryState   string `json:"recoveryState,omitempty"`
+	RecoveryAttempt int    `json:"recoveryAttempt,omitempty"`
+	FirstFailure    string `json:"firstFailure,omitempty"`
 }
 
 type Snapshot struct {
@@ -41,9 +45,15 @@ func (s *Service) Snapshot() Snapshot {
 		aggregate := manager.Aggregate()
 		out.AggregateRunning, out.AggregateFailed = aggregate.Running, aggregate.Error != ""
 		for _, v := range manager.Views() {
-			out.Points = append(out.Points, PointStatus{ID: v.ID, Name: v.Name, Protocol: v.Protocol,
+			point := PointStatus{ID: v.ID, Name: v.Name, Protocol: v.Protocol,
 				State: string(v.State), Generation: v.Generation, ResourceVersion: v.ResourceVersion,
-				ClientIP: v.ClientIP, HasError: v.Error != ""})
+				ClientIP: v.ClientIP, HasError: v.Error != "", FailureCode: v.FailureCode}
+			s.mu.Lock()
+			if r := s.recovery[v.ID]; r != nil {
+				point.RecoveryState, point.RecoveryAttempt, point.FirstFailure = r.state, r.attempt, r.first
+			}
+			s.mu.Unlock()
+			out.Points = append(out.Points, point)
 		}
 	}
 	if out.Points == nil {

@@ -39,6 +39,8 @@ type ZJUOptions struct {
 	// A nil factory preserves the existing desktop network policy.
 	UnderlayFactory UnderlayFactory
 	SessionStates   *SessionStates
+	// Mobile hosts explicitly enable maintenance and bounded host saves.
+	SessionRefreshInterval time.Duration
 }
 
 // NewZJUConnector returns a Connector that logs in with ZJU-Connect's
@@ -114,6 +116,25 @@ func connectZJU(ctx context.Context, opts ZJUOptions, point model.AccessPoint, c
 	if err != nil && !errors.Is(err, session.ErrSessionNotFound) {
 		return nil, err
 	}
+	saveLifetime, stopSave := context.WithCancel(context.Background())
+	keepSave := false
+	defer func() {
+		if !keepSave {
+			stopSave()
+		}
+	}()
+	var saveRefreshed func([]byte) error
+	if opts.SessionRefreshInterval > 0 {
+		saveRefreshed = func(data []byte) error {
+			operation, cancel := context.WithTimeout(saveLifetime, 15*time.Second)
+			defer cancel()
+			if err := state.save(operation, SessionAuth, data); err != nil {
+				// The host reports persistence separately from the live session.
+				zjuLog.Printf("Warning: cannot save refreshed session for %s: %v", point.Name, err)
+			}
+			return nil
+		}
+	}
 
 	client := atrustclient.NewClient(atrustclient.ClientOptions{
 		Session: atrustclient.SessionOptions{
@@ -152,6 +173,8 @@ func connectZJU(ctx context.Context, opts ZJUOptions, point model.AccessPoint, c
 		ClientData:               clientData,
 		ResourceData:             resourceData,
 		BestNodesRefreshInterval: 90 * time.Second,
+		SessionRefreshInterval:   opts.SessionRefreshInterval,
+		SaveClientData:           saveRefreshed,
 	})
 	if err != nil && resumeSID != "" && ctx.Err() == nil {
 		// The saved session is stale: fall back to authenticating with the
@@ -171,6 +194,8 @@ func connectZJU(ctx context.Context, opts ZJUOptions, point model.AccessPoint, c
 			BrowserCaptcha:           true,
 			ClientData:               clientData,
 			BestNodesRefreshInterval: 90 * time.Second,
+			SessionRefreshInterval:   opts.SessionRefreshInterval,
+			SaveClientData:           saveRefreshed,
 		})
 	}
 	if err != nil {
@@ -259,6 +284,8 @@ func connectZJU(ctx context.Context, opts ZJUOptions, point model.AccessPoint, c
 
 	cleanupUnderlay = false
 	cleanupClient = false
+	sess.stopSave = stopSave
+	keepSave = true
 	return sess, nil
 }
 
@@ -293,6 +320,7 @@ type zjuSession struct {
 	done      chan struct{}
 	errMu     sync.Mutex
 	err       error
+	stopSave  context.CancelFunc
 }
 
 func (s *zjuSession) Info() SessionInfo { return cloneSessionInfo(s.info) }
@@ -428,6 +456,9 @@ func (s *zjuSession) fail(err error) {
 }
 
 func (s *zjuSession) Close() error {
+	if s.stopSave != nil {
+		s.stopSave()
+	}
 	s.closeOnce.Do(func() {
 		s.closed.Store(true)
 		s.client.Close()

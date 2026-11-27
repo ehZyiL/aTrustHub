@@ -62,8 +62,9 @@ type View struct {
 	InPool          bool
 	AutoConnect     bool
 
-	State State
-	Error string
+	State       State
+	Error       string
+	FailureCode string
 	// MonitorOn, MonitorInterval, Alive and AliveErr describe the session
 	// validity check of this point.
 	MonitorOn       bool
@@ -169,9 +170,10 @@ type endpoint struct {
 	// mgr is the owning manager, used to publish LAN-share change edges.
 	mgr *Manager
 
-	state  State
-	errMsg string
-	info   SessionInfo
+	state       State
+	errMsg      string
+	failureCode string
+	info        SessionInfo
 	// rawResources is what the session reported, before the user's "停用应用"
 	// switches are applied. Keeping it means a switch can be honoured without
 	// logging in again, and that the mapping identity stays stable.
@@ -518,6 +520,7 @@ func (m *Manager) stopEndpointLocked(id string, closes *[]closeLater) {
 	}
 	ep.state = StateOffline
 	ep.errMsg = ""
+	ep.failureCode = ""
 	ep.info = SessionInfo{}
 	ep.rawResources = nil
 	ep.tunnelState = ""
@@ -627,7 +630,7 @@ func (m *Manager) Views() []View {
 			AuthMode: ep.cfg.AuthMode, LoginDomain: ep.cfg.LoginDomain,
 			SocksPort: ep.cfg.SocksPort,
 			InPool:    ep.cfg.InPool, AutoConnect: ep.cfg.AutoConnect,
-			State: ep.state, Error: ep.errMsg, ClientIP: ep.info.ClientIP,
+			State: ep.state, Error: ep.errMsg, FailureCode: ep.failureCode, ClientIP: ep.info.ClientIP,
 			NodeGroups: append([]string(nil), ep.info.NodeGroups...),
 			BestNodes:  cloneMap(ep.info.BestNodes),
 			Apps:       cloneApps(ep.info.Apps),
@@ -703,6 +706,7 @@ func (m *Manager) ConnectAt(id string, expectedGeneration int) error {
 	gen := ep.gen
 	ep.state = StateConnecting
 	ep.errMsg = ""
+	ep.failureCode = ""
 	ctx, cancel := context.WithTimeout(m.lifetime, 5*time.Minute)
 	ep.cancel = cancel
 	m.connectWG.Add(1)
@@ -732,7 +736,7 @@ func (m *Manager) connect(ctx context.Context, id string, gen int) {
 			creds, err = m.creds(id)
 		}
 		if err != nil && !errors.Is(err, ErrNoCredentials) {
-			m.fail(id, gen, fmt.Sprintf("读取凭据失败：%v", err))
+			m.failCause(id, gen, fmt.Sprintf("读取凭据失败：%v", err), RecoveryFailureCode(err))
 			return
 		}
 	}
@@ -779,7 +783,7 @@ func (m *Manager) connect(ctx context.Context, id string, gen int) {
 	start := time.Now()
 	sess, err := m.callConnector(ctx, cfg, creds)
 	if err != nil {
-		m.fail(id, gen, friendlyConnectError(err))
+		m.failCause(id, gen, friendlyConnectError(err), RecoveryFailureCode(err))
 		return
 	}
 
@@ -819,6 +823,7 @@ func (m *Manager) connect(ctx context.Context, id string, gen int) {
 	cur.sessStop = monCancel
 	cur.state = StateOnline
 	cur.errMsg = ""
+	cur.failureCode = ""
 	cur.info = cloneSessionInfo(sess.Info())
 	if cur.cfg.HealthTarget != "" {
 		cur.info.HealthTarget = cur.cfg.HealthTarget
@@ -943,6 +948,7 @@ func (m *Manager) sessionEnded(id string, gen int, sess Session) {
 	}
 	cur.state = StateError
 	cur.errMsg = msg
+	cur.failureCode = RecoveryFailureCode(endErr)
 	p := cur.proxy
 	cur.proxy = nil
 	cur.sess = nil
@@ -1007,6 +1013,10 @@ func (m *Manager) callConnector(ctx context.Context, cfg model.AccessPoint, cred
 }
 
 func (m *Manager) fail(id string, gen int, msg string) {
+	m.failCause(id, gen, msg, "action_required")
+}
+
+func (m *Manager) failCause(id string, gen int, msg, code string) {
 	m.mu.Lock()
 	cur := m.points[id]
 	if cur == nil || cur.gen != gen {
@@ -1015,6 +1025,7 @@ func (m *Manager) fail(id string, gen int, msg string) {
 	}
 	cur.state = StateError
 	cur.errMsg = msg
+	cur.failureCode = code
 	cur.cancel = nil
 	name := cur.cfg.Name
 	m.mu.Unlock()
@@ -1671,21 +1682,44 @@ func (m *Manager) probeSavedSession(ctx context.Context, id string) (AliveStatus
 func (m *Manager) persistSession(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	state, sess, name, err := m.sessionLease(ctx, id)
+	if err := m.persistSessionContext(ctx, id); err != nil {
+		m.logf("[%s] 无法保存会话：%v", id, err)
+	}
+}
+
+func (m *Manager) persistSessionContext(ctx context.Context, id string) error {
+	state, sess, _, err := m.sessionLease(ctx, id)
 	if err != nil || sess == nil {
-		return
+		return err
 	}
 	provider, ok := sess.(SessionDataProvider)
 	if !ok {
-		return
+		return nil
 	}
 	data, err := provider.ClientData()
 	if err != nil {
-		return
+		return err
 	}
-	if err := state.save(ctx, SessionAuth, data); err != nil {
-		m.logf("[%s] 无法保存会话：%v", name, err)
+	return state.save(ctx, SessionAuth, data)
+}
+
+// PersistSessionsContext shares one caller deadline across every host save.
+// A provider's synchronous ClientData is still owned by the close worker;
+// appcore reports its deadline without claiming that worker has completed.
+func (m *Manager) PersistSessionsContext(ctx context.Context) error {
+	views := m.Views()
+	var failures []error
+	for _, view := range views {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+		if view.State == StateOnline {
+			if err := m.persistSessionContext(ctx, view.ID); err != nil {
+				failures = append(failures, err)
+			}
+		}
 	}
+	return errors.Join(failures...)
 }
 
 // SetTunServed hands the tunnel of the given points over to the global TUN
@@ -1832,6 +1866,7 @@ func (m *Manager) markInvalid(id, msg string, autoReconnect bool) {
 	m.stopEndpointLocked(id, &closes)
 	ep.state = StateError
 	ep.errMsg = msg
+	ep.failureCode = "action_required"
 	ep.aliveState = "已失效"
 	m.mu.Unlock()
 

@@ -9,6 +9,7 @@ data class PointStatus(
     val generation: Long, val resourceVersion: String, val hasError: Boolean,
     val saveCredentials: Boolean = false, val saveSessions: Boolean = false,
     val storageFailure: String = "",
+    val failureCode: String = "", val recoveryState: String = "", val recoveryAttempt: Int = 0, val firstFailure: String = "",
 )
 data class AuthenticationStatus(
     val id: String, val pointID: String, val attemptID: String, val generation: Long,
@@ -30,6 +31,10 @@ data class CoreSnapshot(
     val details: AuthenticationDetails? = null,
     val tunState: String = "inactive",
     val tunFailure: String = "",
+    val recoveryState: String = "stopped",
+    val firstFailure: String = "",
+    val recoveryAttempt: Int = 0,
+    val recoveryEnabled: Boolean = false,
 )
 
 // Only the service attaches a command target. Activities observe immutable
@@ -38,11 +43,16 @@ object CoreStatus {
     private val mutable = MutableStateFlow(CoreSnapshot())
     val state = mutable.asStateFlow()
     private var target: WeakReference<CoreController>? = null
+    private var recoveryOwner = ""
+
+    @Synchronized
+    internal fun claimRecovery(owner: String) { recoveryOwner = owner }
 
     @Synchronized
     internal fun attach(controller: CoreController) {
         target = WeakReference(controller)
-        mutable.value = CoreSnapshot(active = true, detail = "正在校验并启动应用核心")
+        mutable.value = mutable.value.copy(active = true, ready = false, busy = false, points = emptyList(),
+            authentication = emptyList(), details = null, detail = "正在校验并启动应用核心")
     }
 
     @Synchronized
@@ -54,7 +64,15 @@ object CoreStatus {
     internal fun detach(controller: CoreController) {
         if (target?.get() !== controller) return
         target = null
-        mutable.value = CoreSnapshot(detail = "应用核心已停止")
+        mutable.value = mutable.value.copy(ready = false, busy = false, points = emptyList(), authentication = emptyList(), details = null)
+    }
+
+    @Synchronized
+    internal fun recovery(state: String, detail: String, firstFailure: String, attempt: Int, enabled: Boolean, owner: String? = null) {
+        if (owner != null && recoveryOwner != owner) return
+        mutable.value = mutable.value.copy(active = state != "stopped", recoveryState = state, detail = detail,
+            firstFailure = firstFailure, recoveryAttempt = attempt, recoveryEnabled = enabled,
+            ready = mutable.value.ready && state == "running")
     }
 
     @Synchronized
@@ -70,4 +88,5 @@ object CoreStatus {
     fun answer(authentication: AuthenticationStatus, value: String, canceled: Boolean) { controller()?.answer(authentication, value, canceled) }
     fun dismissDetails() { controller()?.dismissDetails() }
     fun capture(mode: String, packages: List<String>) { controller()?.capture(mode, packages) }
+    fun saveRecoveryIntent(enabled: Boolean) { controller()?.recovery(enabled) }
 }

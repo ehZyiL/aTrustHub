@@ -15,6 +15,18 @@ internal data class SessionKey(
     val username: String,
     val loginDomain: String,
 ) {
+    fun fingerprint(): String {
+        val bytes = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(bytes).use { output ->
+            for (part in listOf(pointID, protocol, server, port.toString(), username, loginDomain)) {
+                val encoded = part.toByteArray(Charsets.UTF_8)
+                output.writeInt(encoded.size)
+                output.write(encoded)
+            }
+        }
+        return sha256(bytes.toByteArray())
+    }
+
     companion object {
         fun from(json: JSONObject): SessionKey {
             json.fields(setOf("pointId", "protocol", "server", "port", "username", "loginDomain"))
@@ -52,6 +64,7 @@ internal class MemoryHost(private val vault: SecretVault? = null) : Closeable {
         var ready: Boolean = false,
     )
     private var closed = false
+    private var runID = ""
     private var epoch = 0L
     private val scopes = mutableMapOf<String, SessionKey>()
     private val epochs = mutableMapOf<String, Long>()
@@ -59,6 +72,17 @@ internal class MemoryHost(private val vault: SecretVault? = null) : Closeable {
     private val records = mutableMapOf<RecordKey, ByteArray>()
     private val transfers = mutableMapOf<String, Transfer>()
     private val failures = mutableMapOf<RecordKey, String>()
+
+    @Synchronized
+    fun bind(id: String) {
+        requireCore(!closed && validID(id), "core_stopped")
+        runID = id
+        dropTransfers { true }
+        for (pointID in epochs.keys.toList()) epochs[pointID] = ++epoch
+    }
+
+    @Synchronized
+    fun invalidate(id: String) { if (runID == id) { runID = ""; dropTransfers { true } } }
 
     @Synchronized
     fun storageFailure(pointID: String): String = failures.entries.firstOrNull { it.key.scope.pointID == pointID }?.value ?: ""
@@ -159,8 +183,9 @@ internal class MemoryHost(private val vault: SecretVault? = null) : Closeable {
     }
 
     @Synchronized
-    fun handle(message: CoreMessage): Any {
+    fun handle(message: CoreMessage, run: String): Any {
         requireCore(!closed, "storage_locked")
+        requireCore(run.isNotEmpty() && runID == run, "stale")
         expire()
         val payload = message.json.getJSONObject("payload")
         return when (message.operation) {

@@ -60,6 +60,9 @@ class MainActivity : ComponentActivity() {
                         Button(onClick = {
                             startService(Intent(this@MainActivity, HubVpnService::class.java).setAction(HubVpnService.STOP))
                         }) { Text("停止") }
+                        if (core.active && !core.ready) Button(onClick = {
+                            startService(Intent(this@MainActivity, HubVpnService::class.java).setAction(HubVpnService.RETRY))
+                        }) { Text("重试恢复") }
                         if (Build.VERSION.SDK_INT >= 33) {
                             Button(onClick = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("允许连接通知") }
                         }

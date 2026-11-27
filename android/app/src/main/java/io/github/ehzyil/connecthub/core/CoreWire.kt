@@ -31,6 +31,17 @@ internal fun validID(value: String) = value.length in 1..128 && value.all {
 internal fun sha256(data: ByteArray): String = MessageDigest.getInstance("SHA-256")
     .digest(data).joinToString("") { "%02x".format(it.toInt() and 255) }
 
+internal fun readBoundedBytes(input: InputStream, maximum: Int): ByteArray {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(4096)
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) return output.toByteArray()
+        requireCore(output.size() + count <= maximum, "storage_corrupt")
+        output.write(buffer, 0, count)
+    }
+}
+
 internal fun JSONObject.fields(allowed: Set<String>) {
     requireCore(keys().asSequence().all { it in allowed })
 }

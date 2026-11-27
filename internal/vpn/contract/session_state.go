@@ -6,12 +6,14 @@ import (
 )
 
 var (
-	ErrSessionNotFound     = errors.New("saved session not found")
-	ErrSessionLocked       = errors.New("saved session store is locked")
-	ErrSessionCorrupt      = errors.New("saved session is corrupt")
-	ErrSessionScope        = errors.New("saved session scope mismatch")
-	ErrSessionNotPersisted = errors.New("session is usable but not persisted")
-	ErrSessionStale        = errors.New("saved session operation is stale")
+	ErrSessionNotFound       = errors.New("saved session not found")
+	ErrSessionLocked         = errors.New("saved session store is locked")
+	ErrSessionCorrupt        = errors.New("saved session is corrupt")
+	ErrSessionScope          = errors.New("saved session scope mismatch")
+	ErrSessionNotPersisted   = errors.New("session is usable but not persisted")
+	ErrSessionStale          = errors.New("saved session operation is stale")
+	ErrSessionKeyInvalidated = errors.New("saved session key is invalidated")
+	ErrSessionUnavailable    = errors.New("saved session store is unavailable")
 )
 
 type SessionKey struct {

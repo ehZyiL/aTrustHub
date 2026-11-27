@@ -100,6 +100,7 @@ internal class CoreProcess(
         requireCore(directory.isAbsolute && (directory.isDirectory || directory.mkdirs()), "config_unavailable")
         requireCore(processSlot.compareAndSet(null, runID), "previous_core_stopping")
         try {
+            host.bind(runID)
             process = ProcessBuilder(receipt.core.absolutePath,
                 "-data-dir", directory.absolutePath, "-run-id", runID,
                 "-worker", receipt.worker.absolutePath, "-worker-sha256", receipt.workerDigest,
@@ -307,7 +308,7 @@ internal class CoreProcess(
                 var code: String? = null
                 try {
                     requireCore(SystemClock.elapsedRealtime() < expires, "timeout")
-                    result = host.handle(message)
+                    result = host.handle(message, runID)
                     requireCore(SystemClock.elapsedRealtime() < expires, "timeout")
                 } catch (failure: Throwable) {
                     code = (failure as? CoreFailure)?.code ?: "invalid_request"
@@ -330,6 +331,7 @@ internal class CoreProcess(
 
     private fun terminate(code: String) {
         if (!closed.compareAndSet(false, true)) return
+        host.invalidate(runID)
         val failure = CoreFailure(code)
         hello.completeExceptionally(failure)
         synchronized(pendingLock) { pending.values.forEach { it.result.completeExceptionally(failure) } }

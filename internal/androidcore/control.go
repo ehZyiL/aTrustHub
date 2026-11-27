@@ -131,8 +131,8 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	underlay := UnderlayFactory(options.Network)
 	authentication := appcore.NewAuthentication(nil)
 	service, err := appcore.New(appcore.Options{Store: st, Credentials: host,
-		Connector: vpn.NewProtocolConnectorWithWorker(vpn.ZJUOptions{UnderlayFactory: underlay, SessionStates: states}, options.Worker),
-		Manager:   vpn.ManagerOptions{UnderlayFactory: underlay, SessionStates: states},
+		Connector: vpn.NewProtocolConnectorWithWorker(vpn.ZJUOptions{UnderlayFactory: underlay, SessionStates: states, SessionRefreshInterval: 5 * time.Minute}, options.Worker),
+		Manager:   vpn.ManagerOptions{UnderlayFactory: underlay, SessionStates: states}, RecoverTransient: true, PersistOnClose: true,
 		Authentication: func(_ model.AccessPoint, scope appcore.LoginScope) appcore.AuthenticationHost {
 			return authentication.Host(scope)
 		}, PendingAuthentication: authentication.Pending})
@@ -173,11 +173,11 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 		}
 		if request.Operation == "core.stop" {
 			cancelWork()
-			host.Close()
 			_ = tunnel.Close()
-			cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			operationErr := service.Close(cleanup)
 			cancel()
+			host.Close()
 			commands.Wait()
 			if err := connection.Reply(request, nil, controlFault(operationErr)); err != nil {
 				return err

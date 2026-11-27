@@ -11,7 +11,7 @@ import (
 )
 
 // HostStore transports scoped opaque records to VpnService. It never falls
-// back to a file; the early host is explicitly memory-only.
+// back to a file; the host owns explicit memory/encrypted-save policy.
 type HostStore struct {
 	connection *coreipc.Connection
 	transfers  chan struct{}
@@ -47,6 +47,10 @@ func hostStoreError(err error) error {
 		return contract.ErrSessionLocked
 	case "storage_corrupt":
 		return contract.ErrSessionCorrupt
+	case "storage_key_invalidated":
+		return contract.ErrSessionKeyInvalidated
+	case "storage_unavailable":
+		return contract.ErrSessionUnavailable
 	case "scope_mismatch":
 		return contract.ErrSessionScope
 	case "not_persisted":
@@ -153,7 +157,7 @@ func (s *HostStore) secret(ctx context.Context, id, kind string) (string, error)
 		return "", store.ErrSecretNotFound
 	}
 	if err != nil {
-		return "", err
+		return "", hostStoreError(err)
 	}
 	if len(reply.Value) > 16384 {
 		return "", coreipc.ErrProtocol

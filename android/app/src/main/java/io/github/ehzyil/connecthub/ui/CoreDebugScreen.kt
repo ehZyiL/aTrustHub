@@ -35,9 +35,16 @@ import java.util.UUID
 @Composable
 fun CoreDebugScreen(state: CoreSnapshot) {
     Text(state.detail)
+    Text("恢复状态：${state.recoveryState}；尝试 ${state.recoveryAttempt}")
+    if (state.firstFailure.isNotEmpty()) Text("首次故障：${state.firstFailure}")
     if (state.lastResult.isNotEmpty()) Text(state.lastResult)
     if (!state.ready) return
     val enabled = !state.busy
+    Row {
+        Checkbox(state.recoveryEnabled, { CoreStatus.saveRecoveryIntent(it) }, enabled = enabled)
+        Text("允许系统重启服务时恢复已选择的连接意图")
+    }
+    Text("系统恢复只使用显式保存的意图和可用凭据；锁屏或认证失败可能等待处理，Always-on/lockdown 尚待设备验证。")
     Text("配置版本 ${state.revision}；密码和会话默认仅内存，可按接入点选择加密保存")
     Text("IPv4 接管：${state.tunState}${if (state.tunFailure.isNotEmpty()) " · ${state.tunFailure}" else ""}")
     var applicationMode by remember { mutableStateOf("all") }
@@ -51,7 +58,7 @@ fun CoreDebugScreen(state: CoreSnapshot) {
     Button(enabled = enabled, onClick = {
         CoreStatus.capture(applicationMode, if (applicationMode == "all") emptyList() else packages.lines())
     }) { Text("应用 / 更新 IPv4 与 DNS 接管") }
-    Text("资源或配置变化后需重新更新接管；公网 UDP 不支持。未选择的应用使用原网络，内部域名不会在查询失败后交给公共 DNS。")
+    Text("首次应用接管后将自动同步资源和配置；自动更新失败请重试。公网 UDP 不支持。未选择的应用使用原网络，内部域名失败不会转公共 DNS。")
     var name by remember { mutableStateOf("") }
     var server by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
@@ -83,6 +90,7 @@ fun CoreDebugScreen(state: CoreSnapshot) {
             var saveCredentials by remember(point.saveCredentials) { mutableStateOf(point.saveCredentials) }
             var saveSessions by remember(point.saveSessions) { mutableStateOf(point.saveSessions) }
             Text("${point.name} · ${point.protocol} · ${point.state}${if (point.hasError) " · 连接失败" else ""}")
+            if (point.recoveryState.isNotEmpty()) Text("${point.recoveryState} · 重试 ${point.recoveryAttempt}${if (point.firstFailure.isNotEmpty()) " · 首次故障 ${point.firstFailure}" else ""}")
             if (point.storageFailure.isNotEmpty()) Text("保存/读取失败：${point.storageFailure}；当前会话状态单独显示，旧密文保留")
             OutlinedTextField(password, { password = it.take(16384) }, label = { Text("本次密码（空则复用内存或已保存值）") },
                 visualTransformation = PasswordVisualTransformation(), enabled = enabled, singleLine = true)

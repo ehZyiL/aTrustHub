@@ -19,16 +19,18 @@ import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
-import io.github.ehzyil.connecthub.security.SecretVault
+import io.github.ehzyil.connecthub.recovery.RecoveryIntent
 
 internal class CoreController(
     context: Context,
+    private val host: MemoryHost,
+    private val guards: GuardManifest,
+    private val recovery: RecoveryIntent,
     private val establish: (TunPlan) -> ParcelFileDescriptor,
+    private val authenticationChanged: (Int) -> Unit,
     private val failed: (String) -> Unit,
 ) : Closeable {
     private val context = context.applicationContext
-    private val host = MemoryHost(SecretVault(context))
-    private val guards = GuardManifest(context)
     private val lifetime = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val commands = Mutex()
     private val closed = AtomicBoolean()
@@ -40,6 +42,9 @@ internal class CoreController(
     private var revision = 0L
     private var points = emptyList<PointStatus>()
     private var network: PhysicalNetwork? = null
+    private var captureSignature = ""
+    private var captureFailedAt = ""
+    private var pendingCount = 0
 
     init { CoreStatus.attach(this) }
 
@@ -59,11 +64,19 @@ internal class CoreController(
         commands.withLock {
             requireCore(accepting.get() && !closed.get(), "core_stopped")
             refreshConfig()
-            refreshSnapshot()
+            refreshSnapshot(false)
+            // A recovered core has no authorization. Reinstall history with
+            // no sessions, then let Manager authenticate the explicit intents.
+            recovery.applications?.let { captureInternal(it) }
+            val scopes = configuredScopes()
+            for (id in recovery.desired(scopes)) {
+                val point = points.firstOrNull { it.id == id } ?: continue
+                core().request("point.connect", scope = CoreScope(pointID = id, generation = point.generation, revision = revision))
+            }
         }
         synchronized(resourceLock) {
             requireCore(accepting.get() && !closed.get(), "core_stopped")
-            CoreStatus.update(this@CoreController) { it.copy(ready = true, detail = "应用核心已就绪；可手动应用 IPv4 资源与映射 DNS 接管") }
+            CoreStatus.update(this@CoreController) { it.copy(ready = true, detail = "应用核心已就绪；接管启用后将随资源变化自动更新") }
         }
         poll = lifetime.launch {
             while (accepting.get()) {
@@ -94,10 +107,18 @@ internal class CoreController(
         revision = response.integer("revision")
         requireCore(revision > 0)
         host.updateScopes(configuration)
+        recovery.reconcile(configuredScopes())
         CoreStatus.update(this) { it.copy(config = configuration.toString(2), revision = revision) }
     }
 
-    private fun refreshSnapshot() {
+    private fun configuredScopes(): List<SessionKey> {
+        val list = configuration.getJSONArray("points")
+        return (0 until list.length()).map { SessionKey.point(list.getJSONObject(it)) }
+    }
+
+    private fun signature() = "$revision/" + points.joinToString(";") { "${it.id}:${it.generation}:${it.resourceVersion}:${it.state}" }
+
+    private fun refreshSnapshot(updateCapture: Boolean = true) {
         val snapshot = readResponse("snapshot.get")
         val configStatus = snapshot.getJSONObject("config")
         val desired = configStatus.integer("desiredRevision")
@@ -109,7 +130,8 @@ internal class CoreController(
             PointStatus(point.text("id"), point.text("name"), point.text("protocol"), point.text("state"),
                 point.integer("generation"), point.text("resourceVersion", ""), point.getBoolean("hasError"),
                 host.policy(point.text("id")).first, host.policy(point.text("id")).second,
-                host.storageFailure(point.text("id")))
+                host.storageFailure(point.text("id")), point.text("failureCode", ""), point.text("recoveryState", ""),
+                point.integer("recoveryAttempt", 0).toInt(), point.text("firstFailure", ""))
         }
         val pending = snapshot.getJSONArray("pendingAuthentication")
         requireCore(pending.length() <= 8)
@@ -119,10 +141,22 @@ internal class CoreController(
             AuthenticationStatus(value.text("id"), scope.text("pointId"), scope.text("attemptId"), scope.integer("gatewayGeneration"),
                 value.text("kind"), value.integer("expiresAt"))
         }
+        if (pendingCount != authentication.size) {
+            pendingCount = authentication.size
+            authenticationChanged(pendingCount)
+        }
         CoreStatus.update(this) { current ->
             current.copy(points = points, authentication = authentication,
                 details = current.details?.takeIf { it.pending in authentication },
                 tunState = snapshot.getJSONObject("tun").text("state"), tunFailure = snapshot.getJSONObject("tun").text("failure", ""))
+        }
+        val signature = signature()
+        if (updateCapture && recovery.applications != null && signature != captureSignature && signature != captureFailedAt) {
+            try { captureInternal(recovery.applications!!) } catch (failure: Throwable) {
+                captureFailedAt = signature
+                val code = (failure as? CoreFailure)?.code ?: "capture_failed"
+                CoreStatus.update(this) { it.copy(lastResult = "自动更新接管失败：$code；当前接口保留，需重试") }
+            }
         }
     }
 
@@ -174,6 +208,8 @@ internal class CoreController(
             if (password.isNotEmpty()) host.setSecret(id, "password", password)
             if (totp.isNotEmpty()) host.setSecret(id, "totp", totp)
         }
+        val scope = configuredScopes().firstOrNull { it.pointID == id } ?: throw CoreFailure("scope_mismatch")
+        recovery.point(scope, operation == "connect")
         core().request("point.$operation", scope = CoreScope(pointID = id, generation = point.generation, revision = revision))
         if (operation == "logout") {
             host.forget(id)
@@ -202,9 +238,20 @@ internal class CoreController(
 
     fun dismissDetails() { CoreStatus.update(this) { it.copy(details = null) } }
 
+    fun recovery(enabled: Boolean) = submit {
+        recovery.enable(enabled)
+        CoreStatus.update(this) { it.copy(recoveryEnabled = enabled) }
+    }
+
     fun capture(mode: String, packages: List<String>) = submit {
-        val policy = network ?: throw CoreFailure("network_unavailable")
         val applications = ApplicationSelection(mode, packages).validate(context.packageName)
+        recovery.capture(applications)
+        captureFailedAt = ""
+        captureInternal(applications)
+    }
+
+    private fun captureInternal(applications: ApplicationSelection) {
+        val policy = network ?: throw CoreFailure("network_unavailable")
         val prepare = guards.prepare(policy.addresses, applications)
         val objectID = core().upload(prepare.toString().toByteArray(Charsets.UTF_8))
         val response = try {
@@ -219,10 +266,12 @@ internal class CoreController(
         try {
             requireCore(plan.revision == revision && plan.networkEpoch == policy.epoch, "stale")
             requireCore(plan.applications == applications, "stale")
-            guards.record(raw)
+            guards.record(plan)
             val file = establish(plan)
             established = true
             core().attach(plan, file)
+            captureSignature = signature()
+            captureFailedAt = ""
         } catch (failure: Throwable) {
             runCatching {
                 core().request("vpn.abort", JSONObject().put("planId", plan.id).put("established", established), timeoutMS = 2000)
@@ -234,7 +283,7 @@ internal class CoreController(
     fun fail(code: String) {
         synchronized(resourceLock) {
             if (!accepting.compareAndSet(true, false)) return
-            CoreStatus.update(this) { it.copy(ready = false, busy = false, detail = "应用核心已停止：$code；请停止后重新启动", details = null) }
+            CoreStatus.update(this) { it.copy(ready = false, busy = false, detail = "应用核心已停止：$code；正在交由恢复协调器处理", details = null) }
         }
         process?.abort()
         failed(code)
@@ -245,14 +294,14 @@ internal class CoreController(
         process?.abort()
     }
 
+    fun quiesce() { accepting.set(false); lifetime.cancel() }
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         accepting.set(false)
         lifetime.cancel()
         val released = synchronized(resourceLock) { process.also { process = null } }
         runCatching { released?.close() }
-        host.close()
-        runCatching { guards.retire() }
         CoreStatus.detach(this)
     }
 }

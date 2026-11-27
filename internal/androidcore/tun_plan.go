@@ -123,11 +123,8 @@ func buildRoutePlan(plan RoutePlan, physical []string, history []netpolicy.Range
 	if err != nil {
 		return RoutePlan{}, nil, &coreipc.Fault{Code: "capture_unavailable"}
 	}
-	if len(prefixes) == 0 && !slices.ContainsFunc(gateways, func(g routing.Gateway) bool {
-		return g.Current != nil && (len(g.Current.DomainRules) > 0 || len(g.Current.InternalDomains) > 0 || len(g.Current.StaticDNS) > 0)
-	}) {
-		return RoutePlan{}, nil, &coreipc.Fault{Code: "capture_unavailable"}
-	}
+	// An empty authorization set is valid during recovery: the host installs
+	// history and synthetic/DNS rejection before starting any session.
 	for _, prefix := range local {
 		if prefix.Overlaps(netip.MustParsePrefix(workeripc.CaptureAliasBlock)) {
 			return RoutePlan{}, nil, &coreipc.Fault{Code: "network_conflict"}

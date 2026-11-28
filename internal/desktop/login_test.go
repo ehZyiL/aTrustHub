@@ -363,6 +363,9 @@ func TestCodeChallengeKinds(t *testing.T) {
 // 没人理验证码弹窗时必须按护栏超时收场：不能拖到连接的 5 分钟截止，
 // 也不能把弹窗留在界面上。
 func TestCodePromptGivesUpWhenUnanswered(t *testing.T) {
+	old := loginCodeTimeout
+	loginCodeTimeout = 40 * time.Millisecond
+	t.Cleanup(func() { loginCodeTimeout = old })
 	a := testApp(t)
 	a.openNewEditor()
 	a.editor.address = "https://vpn.example.edu.cn"
@@ -375,10 +378,6 @@ func TestCodePromptGivesUpWhenUnanswered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := loginCodeTimeout
-	loginCodeTimeout = 40 * time.Millisecond
-	defer func() { loginCodeTimeout = old }()
-
 	start := time.Now()
 	if _, err := creds.PromptCode(context.Background(), vpn.CodeRequest{Kind: vpn.CodeSMS}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("无人应答时应超时，得到 %v", err)

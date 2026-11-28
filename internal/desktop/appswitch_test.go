@@ -15,7 +15,7 @@ func TestToggleStateReachesDisk(t *testing.T) {
 	a := testApp(t)
 	var id string
 	if _, err := a.store.Update(func(cfg *model.Config) error {
-		p := cfg.Add(model.AccessPoint{Name: "落盘点", Server: "vpn.example.edu.cn", AuthMode: string(model.AuthModePassword)})
+		p := cfg.Add(model.AccessPoint{Name: "落盘点", Server: "vpn.example.edu.cn", Username: "test", AuthMode: string(model.AuthModePassword)})
 		id = p.ID
 		return nil
 	}); err != nil {

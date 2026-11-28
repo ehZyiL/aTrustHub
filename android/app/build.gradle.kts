@@ -82,20 +82,27 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:${mobile["coroutines"]}")
+    androidTestImplementation("androidx.test:runner:${mobile["test_runner"]}")
+    androidTestImplementation("androidx.test.ext:junit:${mobile["test_junit"]}")
 }
 
-tasks.register("probeReceipt") {
-    dependsOn("assembleDebug")
+fun registerReceipt(taskName: String, variant: String) = tasks.register(taskName) {
+    val title = variant.replaceFirstChar { it.uppercase() }
+    dependsOn("assemble$title")
     doLast {
         fun sha256(file: File) = MessageDigest.getInstance("SHA-256")
             .digest(file.readBytes()).joinToString("") { "%02x".format(it) }
-        val apk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk").get().asFile
-        val manifest = layout.buildDirectory.file("intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml").get().asFile
+        val apkName = if (variant == "release") "app-release-unsigned.apk" else "app-debug.apk"
+        val apk = layout.buildDirectory.file("outputs/apk/$variant/$apkName").get().asFile
+        val manifest = layout.buildDirectory.file("intermediates/merged_manifests/$variant/process${title}Manifest/AndroidManifest.xml").get().asFile
         val nativeReceipt = nativeOutput.resolve("build-manifest.json")
         val receipt = mapOf(
             "schema" to 1,
-            "stage" to "android-core-debug",
+            "stage" to "android-core-$variant",
+            "signing" to if (variant == "release") "unsigned_candidate" else "debug_only",
             "device_validation" to "not_performed",
+            "gateway_validation" to "not_performed",
+            "release_approved" to false,
             "gradle" to gradle.gradleVersion,
             "jdk" to System.getProperty("java.runtime.version"),
             "jdk_vendor" to System.getProperty("java.vendor"),
@@ -106,8 +113,12 @@ tasks.register("probeReceipt") {
             "apk" to apk.name,
             "apk_sha256" to sha256(apk),
         )
-        nativeOutput.resolve("apk-receipt.json").writeText(
+        val output = if (variant == "release") "apk-release-receipt.json" else "apk-receipt.json"
+        nativeOutput.resolve(output).writeText(
             groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(receipt)) + "\n",
         )
     }
 }
+
+registerReceipt("probeReceipt", "debug") // Keep the original developer entry compatible.
+registerReceipt("releaseReceipt", "release")

@@ -90,10 +90,13 @@ func TestRelayShareStorePersistsIntentAndSecrets(t *testing.T) {
 func TestRelayShareSettingsDoNotLeakSecretsIntoConfig(t *testing.T) {
 	st := relayTestStore(t)
 	adapter := RelayShareStore{Store: st}
-	if err := adapter.SaveShareSettings(relay.Settings{Enabled: true, PointID: "a1", ShareID: "sid", Fingerprint: strings.Repeat("cd", 32)}); err != nil {
+	shareID := relayTestPoint().Relay.ShareID
+	if err := adapter.SaveShareSettings(relay.Settings{Enabled: true, PointID: "a1", ShareID: shareID, Fingerprint: strings.Repeat("cd", 32)}); err != nil {
 		t.Fatal(err)
 	}
-	_ = adapter.SetSecret(relay.ShareTokenKey("sid"), "super-secret-token")
+	if err := adapter.SetSecret(relay.ShareTokenKey(shareID), "super-secret-token"); err != nil {
+		t.Fatal(err)
+	}
 	data, err := os.ReadFile(filepath.Join(st.Dir(), "config.json"))
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,6 @@
 # Connect Hub 最小重构与 Android 详细实施方案
 
-日期：2026-11-27。状态：**W00–W11 已逐步接线并构建，包含 R1–R5、Android 宿主、TUN、双协议映射 DNS、保护清单、应用选择、密文保存和恢复协调；各门禁及回归待验，W12 起尚待实现**。各阶段记录见文末清单及 [W07 记录](android-w07-host-2026-11-27.md)、[W08 记录](android-w08-tun-2026-11-27.md)、[W09 记录](android-w09-dns-2026-11-27.md)、[W10 记录](android-w10-vault-2026-11-27.md)、[W11 记录](android-w11-recovery-2026-11-27.md)。用户已要求按计划实施并后置集中测试；已做构建检查不等于回归或设备门禁通过。后续接口和工作包仍是目标，不表示生产网关连接或真机验收已经完成。
+日期：2026-11-27；进度更新：2026-11-28。状态：**W00–W12 功能已接入，W13 候选打包、收据与 CI 已实现；G0–G6 均未整体通过**。功能包括 R1–R5、Android 宿主、TUN、双协议映射 DNS、保护清单、应用选择、密文保存、恢复协调及 [W12 界面](android-w12-ui-2026-11-27.md)。已有 Go/桌面回归和 Android 14 基础设备结果见 [W13 记录](android-w13-delivery-2026-11-28.md)；真实网关、完整设备/故障矩阵、签名发行和资源曲线仍待验。用户最新要求“先不进行测试，先实现后续任务”，本次仅收尾实现/文档和 W14 评估，不继续构建、安装或测试。以下接口草案保留规划语义，现有代码与阶段记录才是实现事实。
 
 执行顺序：**A0 平台实证 → A1a 必要核心重构（R1–R5）→ A1b 无头核心与 Android 接入 → A2 数据面 → A3 恢复与安全保存 → A4 完整界面与认证 → A5 发布验收**。R8–R10 在 Android MVP 后单独决策。
 
@@ -41,6 +41,8 @@
 - A0 需要 Android 10 和至少一台 Android 14+ arm64 真机；16 KiB 页设备/模拟器另列。A1/A2 需要可使用的两种协议账号、至少两个可并发接入点、TCP/UDP/DNS 测试目标。
 - SDK、设备或网关暂不可用时，可以继续无依赖的宿主测试；对应平台门禁保持未完成，不把模拟器、交叉编译或替代网关当作真机证据。
 
+2026-11-28 实施基线补充：产品在 `feature/android-support`，W12 为 `cde7cdf`；内核与 build-inputs 均固定 `ad9e76b9f8088b11e763e2bbdf192f5446cec9f0`。Android 工具链已锁定并有本地开发构建证据。用户授权先完成实现、集中验收后置，因此继续实现不代表 G0 候选路线已对全部目标设备锁定。现有 Android 14 / 4 KiB 证据不能替代 Android 10、16 KiB 或实网矩阵。
+
 ## 2. 阶段依赖、工作量与交付点
 
 ```mermaid
@@ -73,7 +75,7 @@ flowchart TD
 
 ## 3. 目标目录与职责
 
-**本节是目标路径清单。W00/W01 已创建 android/、cmd/android-probe/ 和 internal/androidcore/ 的 fd 适配，实际清单见 A0 记录；其余新路径仍拟定。** 文件可按实现复杂度合并，不能为凑目录拆空壳。
+**本节保留规划时的目标职责和示例文件名。android/、cmd/android-probe/、cmd/app-core/、internal/appcore/、internal/coreipc/ 与 internal/androidcore/ 均已实现；实际文件与职责见 W00–W13 阶段记录。** 文件可按实现复杂度合并，不能为凑目录拆空壳。
 
 ```text
 cmd/android-probe/                  A0 临时平台探针，验证结束可保留为诊断目标
@@ -360,7 +362,7 @@ G5 使用“协议 × 认证方式 × 网关 × 设备”矩阵，分别填写�
 
 ## 10. 提交工作包、门禁与回退
 
-每个工作包可拆为契约/实现/测试提交，但一个提交必须可构建并有对应验证。以下编号用于后续任务，不代表已存在的提交。
+每个工作包可拆为契约/实现/测试提交；下表列出完整验收要求，是否完成以 §12 和阶段记录为准。用户本轮暂停测试，收尾提交沿用此前已有构建/验证记录，不声明最终提交重新验证通过。
 
 | 工作包 | 阶段 / 建议提交主题 | 依赖 | 完成证据 | 回退边界 |
 |---|---|---|---|---|
@@ -409,10 +411,10 @@ GOWORK=off GOOS=android GOARCH=arm64 CGO_ENABLED=0 \
 
 每个修改按涉及范围运行定向测试；公共边界改动完成后跑完整相关包及支持环境的 race。Windows/Linux 桌面和 Worker 构建用现有统一入口，Windows 跑桌面测试；Linux GUI 已知环境限制要保留原始失败说明，不用 Android 包测试替代桌面回归。
 
-### 11.2 创建对应路径后才能执行的新增门禁
+### 11.2 已实现路径的新增门禁入口
 
 ```bash
-# W06 之后；当前 cmd/app-core / appcore / coreipc 尚不存在
+# W06 已实现；这里只列方法，本次暂停执行。
 GOWORK=off go test -mod=readonly ./internal/appcore/... ./internal/coreipc/...
 
 GOWORK=off GOOS=android GOARCH=arm64 CGO_ENABLED=0 \
@@ -421,10 +423,11 @@ GOWORK=off GOOS=android GOARCH=arm64 CGO_ENABLED=0 \
 GOWORK=off GOOS=android GOARCH=arm64 CGO_ENABLED=0 \
   go list -mod=readonly -deps ./cmd/app-core
 
-# W00 建好 Gradle wrapper 及任务后，从产品根目录执行
+# 从产品根目录执行；JVM task 不代替 androidTest 真机用例。
 ./android/gradlew -p android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+./android/gradlew -p android :app:releaseReceipt :app:assembleDebugAndroidTest
 
-# 有 SDK、授权设备，且 W01/W08 添加 instrumentation 用例之后
+# 有 SDK、授权设备后；真实 VPN 用例另需显式 opt-in 和系统授权。
 ./android/gradlew -p android :app:connectedDebugAndroidTest
 adb shell getconf PAGE_SIZE
 ```
@@ -457,20 +460,33 @@ androidcore 的纯逻辑用宿主 fake Device/fake Builder 测试；`*_android.g
 
 R8 先量两套 gVisor 对 APK/常驻堆/CPU/吞吐的贡献，再做独立替代试验；R9 评估协议 session 工厂及进程隔离，完整保留认证和严格 TCP/UDP 能力；R10 单独设计桌面常驻核心及认证重接，先迁移配置、提权/系统代理恢复和退出所有权。三项均不能成为 W00/W01 的开工前置条件。
 
-下一次实现按以下顺序开始，不从全部目录重构起步：
+以下勾选只表示实现交付，验收门禁另表维护；已有局部通过不等于整个工作包验收完成。
 
-- [ ] W00：构建输入、最小探针 APK 和两个 Go 产物已实现；安装后 exec 验证待设备。
-- [ ] W01：fd/关闭/FGS 探针已实现；异常测试、设备证据和平台清单待补，G0 未通过。
-- [ ] W02–W04：上行及会话存储接口与调用点已迁移和编译，回归测试后置，门禁待验。
-- [ ] W05：配置事务、凭据策略、应用服务与桌面写点已迁移和编译，见 [R3 记录](android-r3-appcore-2026-11-27.md)；回归后置，G1 待验。
-- [ ] W06：coreipc 控制、宿主接口、实际 app-core 和依赖门禁已构建，见 [R4/R5 记录](android-r4-r5-control-2026-11-27.md)；订阅/关停保存及回归待补。
-- [ ] W07：Android 进程宿主、内存存储与最小调试页已接线并构建，见 [W07 记录](android-w07-host-2026-11-27.md)；协议故障、双会话和设备门禁 G2 待验。
-- [ ] W08：TUN 事务、IPv4 Device 与 Manager TCP/UDP handler 已接线并构建，见 [W08 记录](android-w08-tun-2026-11-27.md)；仅手动 IP 资源接管，包级和设备故障矩阵待验。
-- [ ] W09：双协议映射 DNS、保护清单和应用选择已接线并构建，见 [W09 记录](android-w09-dns-2026-11-27.md)；双协议实网/包级/设备门禁 G3 待验。
-- [ ] W10：Keystore 作用域密文、保存策略和备份排除已接入，见 [W10 记录](android-w10-vault-2026-11-27.md)；锁屏/损坏/失效/明文扫描及 G4 待验。
-- [ ] W11：单一恢复协调、显式意图、有限重试、自动资源更新和安全关停已接入，见 [W11 记录](android-w11-recovery-2026-11-27.md)；自动化与设备恢复矩阵、G4 待验。
-- [ ] W12：接入点 CRUD、资源/应用、路由预览、选择器及诊断已接入，见 [W12 记录](android-w12-ui-2026-11-27.md)；认证/设备矩阵 G5 待验，外部回调仍为实验入口。
-- [ ] W13：发行构建、CI 和集中回归/设备验收。
+- [x] W00：固定构建输入、探针 APK 和原生程序；Android 14 安装后 exec/Worker EOF 有证据，见 [A0 追加记录](android-a0-evidence-2026-11-27.md)。
+- [x] W01：fd/关闭/FGS 探针及 Android 实际依赖审计；真实 fd 拒绝与取消宿主测试已运行，当前 TUN fd 计数断言待设备。
+- [x] W02–W04：上行及会话存储迁移、桌面适配；见 [R1](android-r1-underlay-2026-11-27.md)、[R2](android-r2-session-state-2026-11-27.md) 和 W13 结果。
+- [x] W05：配置事务、凭据策略、应用服务和桌面写点迁移，见 [R3](android-r3-appcore-2026-11-27.md)。
+- [x] W06：coreipc、宿主接口、app-core 和依赖门禁，见 [R4/R5](android-r4-r5-control-2026-11-27.md)；配置/关闭/重试/IPC 边界已有定向证据。
+- [x] W07：Android 进程宿主、内存存储和控制页，见 [W07](android-w07-host-2026-11-27.md)；无 VPN 的真实核心十轮启停已有证据。
+- [x] W08：TUN 事务、IPv4 Device、Manager TCP/UDP handler，见 [W08](android-w08-tun-2026-11-27.md)。
+- [x] W09：双协议映射 DNS、保护清单和应用选择，见 [W09](android-w09-dns-2026-11-27.md)；历史 FQDN 保护修复见 W13。
+- [x] W10：Keystore 作用域密文、保存策略和备份排除，见 [W10](android-w10-vault-2026-11-27.md)；nonce/scope/缺 key 等局部设备证据见 W13。
+- [x] W11：恢复协调、显式意图、有限重试、资源更新和安全关停，见 [W11](android-w11-recovery-2026-11-27.md)。
+- [x] W12：接入点 CRUD、资源/应用、路由预览、选择器及安全诊断，见 [W12](android-w12-ui-2026-11-27.md)；外部认证回调仍为实验入口。
+- [x] W13 实现部分：debug/unsigned release 打包、收据、CI 和边界用例，见 [W13](android-w13-delivery-2026-11-28.md)。
+- [ ] W14：基于已有静态测量形成 R8–R10 评估记录；运行资源测量继续后置，不改网络栈/桌面常驻模型。
+
+| 门禁 | 当前仍缺的证据 |
+|---|---|
+| G0 | Android 10、16 KiB、当前 TUN fd 断言及通知/FGS/撤销等完整目标设备矩阵 |
+| G1 | 已有共享核心/桌面/Worker 回归；Windows 仅交叉编译，支持平台运行及故障覆盖仍不完整 |
+| G2 | 无 VPN 核心十轮已运行；双会话、强杀/父子生命周期及 UI 重接完整矩阵待验 |
+| G3 | 两协议实网、并发网关、包级 TCP/支持的 UDP/DNS、更新/撤销/泄漏与出口侧证据 |
+| G4 | 网络/休眠/进程/密钥/存储完整故障、后台认证、Always-on/lockdown 与冷启动 |
+| G5 | 协议 × 认证 × 网关 × 设备矩阵、UI 重建/导出/共享 UID 与工作资料 |
+| G6 | 最终干净来源/内核可获取、CI 实跑、测试签名/升级回退、完整资源曲线及前述门禁 |
+
+用户当前只具备 EasyConnect 账号；aTrust 与两个并发接入点不可因账号缺失视作通过。本轮暂停新增验证，不能以 G6 未完成为由自动开展 R8–R10 大改。
 
 ## 13. 平台依据
 

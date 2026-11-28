@@ -148,3 +148,30 @@ func TestExternalWorkerOverrideRejectedBeforeBuild(t *testing.T) {
 		t.Fatalf("override error: %v", err)
 	}
 }
+
+func TestAndroidLockRequiresPinnedTestDependencies(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "packaging", "build-inputs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lock inputs
+	if err := json.Unmarshal(data, &lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAndroidInputs(lock.Android); err != nil {
+		t.Fatal(err)
+	}
+	for _, dependency := range []string{"runner", "junit"} {
+		t.Run(dependency, func(t *testing.T) {
+			missing := *lock.Android
+			if dependency == "runner" {
+				missing.TestRunner = ""
+			} else {
+				missing.TestJUnit = ""
+			}
+			if validateAndroidInputs(&missing) == nil {
+				t.Fatal("unlocked Android test dependency accepted")
+			}
+		})
+	}
+}

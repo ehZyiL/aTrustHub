@@ -28,6 +28,8 @@ type androidInputs struct {
 	Activity     string `json:"activity"`
 	Core         string `json:"core"`
 	Coroutines   string `json:"coroutines"`
+	TestRunner   string `json:"test_runner"`
+	TestJUnit    string `json:"test_junit"`
 }
 
 func validateProfile(o options) error {
@@ -50,7 +52,7 @@ func validateProfile(o options) error {
 func validateAndroidInputs(lock *androidInputs) error {
 	if lock == nil || lock.MinSDK != 29 || lock.CompileSDK < lock.TargetSDK || lock.TargetSDK < lock.MinSDK ||
 		lock.JDK != 17 || lock.BuildTools == "" || lock.Gradle == "" || len(lock.GradleSHA256) != 64 ||
-		lock.AGP == "" || lock.Kotlin == "" || lock.ComposeBOM == "" || lock.Activity == "" || lock.Core == "" || lock.Coroutines == "" {
+		lock.AGP == "" || lock.Kotlin == "" || lock.ComposeBOM == "" || lock.Activity == "" || lock.Core == "" || lock.Coroutines == "" || lock.TestRunner == "" || lock.TestJUnit == "" {
 		return errors.New("Android build inputs must pin SDK, JDK, Gradle/checksum and application dependencies")
 	}
 	checksum, err := hex.DecodeString(lock.GradleSHA256)

@@ -53,9 +53,13 @@ func (d *mobileDNS) exchange(ctx context.Context, packet []byte) ([]byte, error)
 	if !d.current() {
 		return fail(dns.RcodeServerFailure)
 	}
+	name, err := routing.NormalizeHost(query.Question[0].Name)
+	if err != nil {
+		return fail(dns.RcodeRefused)
+	}
 	decision := d.manager.PreviewDNS(query.Question[0].Name, "")
 	if decision.Action != "vpn" {
-		guarded := slices.ContainsFunc(d.domains, func(domain string) bool { return routing.DomainSpecificity(domain, query.Question[0].Name) > 0 })
+		guarded := slices.ContainsFunc(d.domains, func(domain string) bool { return routing.DomainSpecificity(domain, name) > 0 })
 		if len(decision.Owners) > 0 || decision.GatewayID != "" || guarded {
 			return fail(dns.RcodeServerFailure)
 		}

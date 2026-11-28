@@ -1,10 +1,10 @@
 # Android 支持方案与实施计划
 
-创建：2026-11-26。复核：2026-11-27。
+创建：2026-11-26。方案复核：2026-11-27；实施进度更新：2026-11-28。
 
-状态：**方案已复核，A0 平台探针正在实施**。`android/`、`cmd/android-probe` 及 `internal/androidcore` 的 fd 适配已创建，并已构建 debug 探针 APK；尚不具备真实网关连接功能或 Android 真机验收结果。`cmd/app-core`、`internal/appcore`、`internal/coreipc`、`mobile/` 仍为拟定路径。进度与构建证据见 [A0 记录](android-a0-evidence-2026-11-27.md)。
+状态：**W00–W12 功能已接入，W13 候选打包/收据/CI 已实现；完整验收尚未完成**。`android/`、`cmd/android-probe`、`cmd/app-core`、`internal/androidcore`、`internal/appcore`、`internal/coreipc` 已存在；`mobile/` 仅为 AAR 备选路径，未创建。Android 14 的 7 项基础设备用例与部分回归有证据，真实网关、双会话、Android 10/16 KiB、故障/恢复矩阵与测试签名仍待验，G0–G6 均未整体通过。进度以 [详细方案 §12](android-core-implementation-2026-11-27.md#12-mvp-后的重构边界与开工清单) 和 [W13 记录](android-w13-delivery-2026-11-28.md) 为准；用户本轮暂停新增测试，继续实现收尾。
 
-本次交付是技术分析与实施规划。具体执行顺序、R1–R5 接口与调用点迁移、W00–W14 工作包、门禁和回退，见 [最小重构与 Android 详细实施方案](android-core-implementation-2026-11-27.md)。两个参考项目源码分析、桌面端也可采用的优化及重构优先级，见 [参考项目分析](android-reference-projects-2026-11-27.md)。既有 P2/P4/P5/P6 状态以 [组件边界计划](component-boundaries-2026-11-26.md) 为准。
+本文主体保留初次分析的基线、目标与接口草案，不将其中“拟定”当作当前未实现。具体执行顺序、R1–R5 调用点迁移、W00–W14 工作包、门禁和回退，见 [最小重构与 Android 详细实施方案](android-core-implementation-2026-11-27.md)。两个参考项目源码分析、桌面端也可采用的优化及重构优先级，见 [参考项目分析](android-reference-projects-2026-11-27.md)。既有 P2/P4/P5/P6 状态以 [组件边界计划](component-boundaries-2026-11-26.md) 为准。
 
 ## 1. 建议与交付范围
 

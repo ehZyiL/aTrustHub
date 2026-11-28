@@ -1,10 +1,11 @@
-name: Android core compile
+name: Android core and APK candidate
 
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - "cmd/app-core/**"
+      - "android/**"
       - "cmd/android-probe/**"
       - "internal/**"
       - "third_party/zju-connect"
@@ -32,9 +33,11 @@ jobs:
           python - <<'PY'
           import json, os
           with open('packaging/build-inputs.json', encoding='utf-8') as f:
-              version = json.load(f)['go']
+              inputs = json.load(f)
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
-              print(f'go={version}', file=f)
+              print(f'go={inputs["go"]}', file=f)
+              for key in ('jdk', 'compile_sdk', 'build_tools'):
+                  print(f'{key}={inputs["android"][key]}', file=f)
           PY
       - uses: actions/setup-go@v5
         with:
@@ -42,11 +45,29 @@ jobs:
           cache-dependency-path: |
             go.sum
             third_party/zju-connect/go.sum
+      - name: Test shared contracts and Android control boundaries
+        run: |
+          go run ./internal/workeripc/cmd/protogen -check -src third_party/zju-connect/internal/desktop/protocol.go -out ./internal/workeripc/protocol.go
+          go test -mod=readonly -race ./internal/appcore/... ./internal/coreipc/... ./internal/androidcore/... ./internal/vpn/... ./internal/store ./internal/dnsmapping ./internal/netpolicy ./internal/packetstack ./internal/components ./internal/workeripc ./internal/routing ./internal/proxy ./scripts/buildtool ./tests/e2e
+          go -C third_party/zju-connect test -mod=readonly ./underlay ./client/atrust/... ./internal/desktop
       - name: Compile real Android entry and audit selected dependencies
         run: go run ./scripts/buildtool -os android -arch arm64 -profile android-core -out build/android/core
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: ${{ steps.inputs.outputs.jdk }}
+      - uses: android-actions/setup-android@v3
+      - name: Install locked SDK packages
+        run: sdkmanager "platforms;android-${{ steps.inputs.outputs.compile_sdk }}" "build-tools;${{ steps.inputs.outputs.build_tools }}"
+      - name: Package debug and unsigned release candidates
+        run: ./android/gradlew -p android :app:probeReceipt :app:releaseReceipt :app:assembleDebugAndroidTest :app:lintDebug :app:lintRelease --console=plain
       - uses: actions/upload-artifact@v4
         with:
-          name: android-core-compile-evidence
+          name: android-candidates-and-evidence
           path: |
             build/android/core/build-manifest.json
             build/android/core/android-dependencies.json
+            build/android/core/apk*-receipt.json
+            android/app/build/outputs/apk/**/*.apk
+            android/app/build/reports/lint-results-*.html
+          if-no-files-found: error

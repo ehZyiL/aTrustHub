@@ -78,10 +78,10 @@ docs/
 | [review/lan-relay-sharing-remediation-e888e47-2026-11-24.md](review/lan-relay-sharing-remediation-e888e47-2026-11-24.md) | 上述 10 项的处理方案、约束与验收用例 |
 | [roadmap.md](roadmap.md) | 哪些"未完成"是代码可判定的、哪些只能等实机 |
 | [plans/component-boundaries-2026-11-26.md](plans/component-boundaries-2026-11-26.md) | 从分享分支推进结构重构的阶段、组件边界、资源预算和验收方式（P0/P1 已有实现，后续待实施） |
-| [plans/android-support-2026-11-26.md](plans/android-support-2026-11-26.md) | Android 原生壳与独立 Go 核心方案、A0–A5 依赖/估算/验收、当前构建证据与未验证边界；A0 探针实现中 |
+| [plans/android-support-2026-11-26.md](plans/android-support-2026-11-26.md) | Android 原生壳与独立 Go 核心方案、A0–A5 依赖/估算/验收；W00–W12 已接入、W13 候选构建已实现，门禁未整体通过 |
 | [plans/android-reference-projects-2026-11-27.md](plans/android-reference-projects-2026-11-27.md) | Cedar17/zju-connect-android 与 PureConnect 固定源码分析、可借鉴机制、不能照搬的部分及 10 项优化/重构优先级 |
 | [plans/android-core-implementation-2026-11-27.md](plans/android-core-implementation-2026-11-27.md) | A0 实证 → R1–R5 最小重构 → Android MVP 的详细接口、调用点迁移、W00–W14 提交工作包、工期、验证与回退 |
-| [plans/android-a0-evidence-2026-11-27.md](plans/android-a0-evidence-2026-11-27.md) | W00/W01 探针 APK、fd 适配、构建环境和设备/回归未测清单；G0 待验 |
+| [plans/android-a0-evidence-2026-11-27.md](plans/android-a0-evidence-2026-11-27.md) | W00/W01 探针 APK、fd 适配及历史构建；已追加 Android 14 局部设备证据，G0 仍待验 |
 | [plans/android-r1-underlay-2026-11-27.md](plans/android-r1-underlay-2026-11-27.md) | W02/W03 上行注入、认证/在线/证书探测与 Worker 平台参数；已编译，回归与设备待验 |
 | [plans/android-r2-session-state-2026-11-27.md](plans/android-r2-session-state-2026-11-27.md) | W04 会话存储、作用域与保存代次，桌面兼容适配和全部调用点迁移；回归待验 |
 | [plans/android-r3-appcore-2026-11-27.md](plans/android-r3-appcore-2026-11-27.md) | W05 配置事务、共享凭据策略、无头应用服务、只读状态和桌面写点迁移；回归待验 |
@@ -92,6 +92,7 @@ docs/
 | [plans/android-w10-vault-2026-11-27.md](plans/android-w10-vault-2026-11-27.md) | W10 设备密钥、作用域密文、保存策略和备份排除；构建检查，设备与回归待验 |
 | [plans/android-w11-recovery-2026-11-27.md](plans/android-w11-recovery-2026-11-27.md) | W11 网络/核心恢复、显式意图、有限重试、自动接管更新和共享关闭期限；构建完成，G4 待验 |
 | [plans/android-w12-ui-2026-11-27.md](plans/android-w12-ui-2026-11-27.md) | W12 接入点 CRUD、资源和应用开关、路由预览、应用选择及安全诊断；设备认证矩阵 G5 待验 |
+| [plans/android-w13-delivery-2026-11-28.md](plans/android-w13-delivery-2026-11-28.md) | W13 debug/未签名 release、来源收据、CI、边界修复及已有回归/设备结果；完整验收与测试签名待补，本轮暂停新增测试 |
 | [plans/p0-baseline-2026-11-26.md](plans/p0-baseline-2026-11-26.md) | 统一构建入口、固定来源、首次内存对照、生命周期反馈与后续预算（阶段性证据） |
 | [plans/p1-lifecycle-2026-11-26.md](plans/p1-lifecycle-2026-11-26.md) | 按需启停、取消与任务退出、十轮回归、P1 内存复测及平台限制 |
 | [plans/p5-relay-process-2026-11-27.md](plans/p5-relay-process-2026-11-27.md) | Relay 子进程边界、授权数据通道、按需发现生命周期与自动验证结果 |

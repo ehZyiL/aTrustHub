@@ -12,7 +12,7 @@ func TestDNSFailoverGroupUIAndPersistence(t *testing.T) {
 	a := testApp(t)
 	_, err := a.store.Update(func(cfg *model.Config) error {
 		for _, id := range []string{"A", "B"} {
-			cfg.Points = append(cfg.Points, model.AccessPoint{ID: id, Name: id})
+			cfg.Points = append(cfg.Points, model.AccessPoint{ID: id, Name: id, Server: "vpn.example", Username: "test", InPool: true})
 		}
 		return nil
 	})

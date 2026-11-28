@@ -142,11 +142,66 @@ func decodeBounded(data []byte, target any, limit int) error {
 		return ErrProtocol
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
+	if err := uniqueJSON(decoder, 0); err != nil {
+		return ErrProtocol
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return ErrProtocol
+	}
+	decoder = json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		return ErrProtocol
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
+		return ErrProtocol
+	}
+	return nil
+}
+
+// Validate every nested object before json.Unmarshal can silently replace
+// duplicate identity fields. Match the Android host's bounded JSON grammar.
+func uniqueJSON(decoder *json.Decoder, depth int) error {
+	if depth > 64 {
+		return ErrProtocol
+	}
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, container := token.(json.Delim)
+	if !container {
+		return nil
+	}
+	switch delimiter {
+	case '{':
+		keys := make(map[string]bool)
+		for decoder.More() {
+			key, err := decoder.Token()
+			name, valid := key.(string)
+			if err != nil || !valid || keys[name] {
+				return ErrProtocol
+			}
+			keys[name] = true
+			if err := uniqueJSON(decoder, depth+1); err != nil {
+				return err
+			}
+		}
+		end, err := decoder.Token()
+		if err != nil || end != json.Delim('}') {
+			return ErrProtocol
+		}
+	case '[':
+		for decoder.More() {
+			if err := uniqueJSON(decoder, depth+1); err != nil {
+				return err
+			}
+		}
+		end, err := decoder.Token()
+		if err != nil || end != json.Delim(']') {
+			return ErrProtocol
+		}
+	default:
 		return ErrProtocol
 	}
 	return nil

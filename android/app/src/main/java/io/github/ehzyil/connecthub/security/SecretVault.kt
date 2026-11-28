@@ -30,7 +30,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 // The key remains in AndroidKeyStore. Go receives only requested plaintext
 // over private IPC; it never receives key bytes, aliases or encrypted files.
-internal class SecretVault(context: Context) {
+internal class SecretVault(context: Context, private val keyAlias: String = "connect-hub.vault.aes-gcm.v1") {
     private val context = context.applicationContext
     private val directory = File(context.noBackupFilesDir, "secret-vault")
     private val identity = AtomicFile(File(directory, "installation.bin"))
@@ -62,13 +62,12 @@ internal class SecretVault(context: Context) {
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val alias = "connect-hub.vault.aes-gcm.v1"
-        val current = store.getKey(alias, null)
+        val current = store.getKey(keyAlias, null)
         if (current is SecretKey) return current
         // Never rotate a missing key over ciphertext and call it an empty store.
         requireCore(directory.listFiles()?.none { it.name.matches(Regex("[a-f0-9]{64}\\.(password|totp|auth|resource)\\.bin(\\.(bak|new))?")) } == true, "storage_key_invalidated")
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        generator.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        generator.init(KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true).build())
         return generator.generateKey()

@@ -4,6 +4,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -30,7 +32,7 @@ internal fun RoutePreview(state: CoreSnapshot, enabled: Boolean) {
     Row {
         for (kind in listOf("tcp", "udp", "dns")) TextButton(enabled = enabled, onClick = { network = kind }) { Text(if (network == kind) "✓ $kind" else kind) }
     }
-    OutlinedTextField(address, { address = it.take(512) }, label = { Text(if (network == "dns") "域名" else "主机:端口") }, enabled = enabled)
+    OutlinedTextField(address, { address = it.take(512) }, modifier = Modifier.fillMaxWidth(), label = { Text(if (network == "dns") "域名" else "主机:端口") }, enabled = enabled)
     Button(enabled = enabled && address.isNotBlank(), onClick = { CoreStatus.preview(network, address.trim()) }) { Text("查询归属与冲突") }
     if (state.preview.isNotEmpty()) Text(state.preview)
 }
@@ -57,7 +59,7 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
     if (!expanded) return
     Column {
         Text("仅记录操作名与稳定结果码；不包含原始协议日志、认证材料、配置、账号或资源。")
-        OutlinedTextField(filter, { filter = it.take(128) }, label = { Text("过滤操作或结果码") })
+        OutlinedTextField(filter, { filter = it.take(128) }, modifier = Modifier.fillMaxWidth(), label = { Text("过滤操作或结果码") })
         state.diagnostics.filter { it.operation.contains(filter, true) || it.code.contains(filter, true) }.takeLast(40).forEach {
             Text("${it.time} · ${it.operation} · ${it.code}")
         }

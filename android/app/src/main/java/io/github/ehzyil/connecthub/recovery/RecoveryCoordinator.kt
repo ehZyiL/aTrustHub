@@ -112,9 +112,9 @@ internal class RecoveryCoordinator(
     private fun remember(code: String) { if (firstFailure.isEmpty()) firstFailure = code }
 
     @Synchronized
-    private fun status(state: String, detail: String, attempt: Int = 0) {
+    private fun status(state: String, detail: String, attempt: Int = 0, nextRetryAt: Long = 0) {
         if (closed.get() && state != "stopped") return
-        CoreStatus.recovery(state, detail, firstFailure, attempt, intent.enabled, owner)
+        CoreStatus.recovery(state, detail, firstFailure, attempt, intent.enabled, owner, nextRetryAt)
         waitingForUnlock = state == "waitingForUnlock"
         publish(detail, pendingAuthentication)
     }
@@ -130,8 +130,9 @@ internal class RecoveryCoordinator(
                 awaitCancellation()
             }
             if (retry > 0) {
-                status("backoff", "正在等待第 $retry 次核心恢复；当前接口保留", retry)
-                delay(backoff[retry - 1] + Random.nextLong(0, 251))
+                val waitMS = backoff[retry - 1] + Random.nextLong(0, 251)
+                status("backoff", "正在等待第 $retry 次核心恢复；当前接口保留", retry, System.currentTimeMillis() + waitMS)
+                delay(waitMS)
             }
             val failed = CompletableDeferred<String>()
             var started = false

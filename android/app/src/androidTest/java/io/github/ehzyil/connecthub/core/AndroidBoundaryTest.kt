@@ -6,6 +6,11 @@ import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ehzyil.connecthub.security.SecretVault
+import io.github.ehzyil.connecthub.network.PhysicalNetwork
+import io.github.ehzyil.connecthub.recovery.RecoveryIntent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -16,6 +21,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class AndroidBoundaryTest {
@@ -138,6 +145,61 @@ class AndroidBoundaryTest {
                     assertEquals("running", read("snapshot.get").getString("state"))
                 }
                 assertTrue("unexpected core failure in round $round: $failures", failures.isEmpty())
+            }
+        }
+    }
+
+    @Test fun realCapturePreparationAcceptsHostGuardManifest() {
+        val receipt = NativeReceipt.verify(context)
+        MemoryHost().use { host ->
+            CoreProcess(receipt, File(directory, "capture-core"), 1, listOf("192.0.2.53"), host) { }.use { core ->
+                val configObject = core.request("config.get").getJSONObject("payload").getJSONObject("object")
+                val config = parseJSON(core.readObject(ObjectDescriptor.from(configObject)), MAX_OBJECT) as JSONObject
+                val guards = GuardManifest(context)
+                val prepare = guards.prepare(listOf("192.168.1.2/24"), ApplicationSelection())
+                val uploaded = core.upload(prepare.toString().toByteArray())
+                val reply = core.request("vpn.prepare", JSONObject().put("objectId", uploaded.id),
+                    CoreScope(revision = config.getLong("revision"), networkEpoch = 1)).getJSONObject("payload")
+                val plan = TunPlan.from(parseJSON(core.readObject(ObjectDescriptor.from(reply.getJSONObject("object"))), MAX_OBJECT) as JSONObject)
+                assertEquals(ApplicationSelection(), plan.applications)
+                assertEquals("inactive", (parseJSON(core.readObject(ObjectDescriptor.from(core.request("snapshot.get")
+                    .getJSONObject("payload").getJSONObject("object"))), MAX_OBJECT) as JSONObject).getJSONObject("tun").getString("state"))
+                core.request("vpn.abort", JSONObject().put("planId", plan.id).put("established", false))
+            }
+        }
+    }
+
+    @Test fun authenticationRequestWaitsForBusyControllerInsteadOfDisappearing() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        MemoryHost().use { host ->
+            val controller = CoreController(context, host, GuardManifest(context), RecoveryIntent(context), establish = {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                throw CoreFailure("fixture_establish")
+            }, authenticationChanged = {}, failed = {})
+            try {
+                controller.start(PhysicalNetwork(1, 1, listOf("192.0.2.53"), listOf("192.168.1.7/24"), emptyList(), null))
+                val establishedBefore = CoreStatus.state.value.diagnostics.count { it.operation == "vpn.establish" }
+                controller.capture("all", emptyList())
+                assertTrue("capture did not acquire the command mutex", entered.await(5, TimeUnit.SECONDS))
+                val pending = AuthenticationStatus(newID(), "point", newID(), 1, "captcha", System.currentTimeMillis() + 30000)
+                controller.details(pending)
+                assertEquals(pending.id, CoreStatus.state.value.authenticationLoadingID)
+                release.countDown()
+                withTimeout(5000) {
+                    while (CoreStatus.state.value.authenticationFailureID != pending.id) delay(20)
+                }
+                // This synthetic challenge is absent from the real core. A
+                // scoped failure proves the queued request actually ran.
+                assertEquals(pending.id, CoreStatus.state.value.authenticationFailureID)
+                assertTrue(CoreStatus.state.value.authenticationFailure.isNotEmpty())
+                assertEquals("", CoreStatus.state.value.authenticationLoadingID)
+                withTimeout(5000) { while (CoreStatus.state.value.busy) delay(20) }
+                assertEquals(establishedBefore + 1, CoreStatus.state.value.diagnostics.count { it.operation == "vpn.establish" })
+            } finally {
+                release.countDown()
+                controller.close()
             }
         }
     }

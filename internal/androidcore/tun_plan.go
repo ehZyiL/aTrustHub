@@ -71,6 +71,18 @@ func versions(gateways []routing.Gateway) []GatewayVersion {
 	return result
 }
 
+// The host uses this opaque version for synchronization and bounded retries.
+// Point display status omits history and exclusion changes, so it cannot be
+// used as the identity of the desired interface policy.
+func captureVersion(revision uint64, gateways []GatewayVersion) string {
+	data, _ := json.Marshal(struct {
+		Revision uint64           `json:"revision"`
+		Gateways []GatewayVersion `json:"gateways"`
+	}{revision, gateways})
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:])
+}
+
 func resourceGuards(history []netpolicy.Range, gateways []routing.Gateway) ([]netpolicy.Range, error) {
 	ranges := slices.Clone(history)
 	for _, gateway := range gateways {

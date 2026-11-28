@@ -19,10 +19,11 @@ import (
 )
 
 type TUNStatus struct {
-	State    string `json:"state"`
-	TUNEpoch uint64 `json:"tunEpoch"`
-	PlanHash string `json:"planHash,omitempty"`
-	Failure  string `json:"failure,omitempty"`
+	State          string `json:"state"`
+	TUNEpoch       uint64 `json:"tunEpoch"`
+	PlanHash       string `json:"planHash,omitempty"`
+	Failure        string `json:"failure,omitempty"`
+	DesiredVersion string `json:"desiredVersion,omitempty"`
 }
 
 type CommitTUN struct {
@@ -102,7 +103,12 @@ func (c *TUNController) Prepare(revision uint64, request PrepareTUN) (RoutePlan,
 	}
 	domains := append(append(slices.Clone(plan.GuardDomains), c.domains...), request.GuardDomains...)
 	for _, domain := range domains {
-		if _, err := routing.NormalizeHost(strings.TrimPrefix(domain, "*.")); err != nil {
+		// Gateway DNS names can contain underscores and either wildcard form.
+		// Keep their original attribution even when strict dialing cannot use
+		// them. Validation here must not turn one such name into a failure of
+		// every route; it grants no DNS or connection authorization.
+		name := strings.TrimPrefix(strings.TrimPrefix(domain, "*."), ".")
+		if _, err := routing.NormalizeHost(strings.ReplaceAll(name, "_", "a")); err != nil {
 			return RoutePlan{}, coreipc.ErrProtocol
 		}
 	}
@@ -281,9 +287,12 @@ func (c *TUNController) remember(plan RoutePlan) {
 func (c *TUNController) Snapshot() TUNStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	revision := c.revision()
+	gateways := versions(c.manager.ResourceGateways())
+	c.status.DesiredVersion = captureVersion(revision, gateways)
 	if c.data != nil && c.data.failed.Load() {
 		c.status.State, c.status.Failure = "failed_protected", "data_plane_failed"
-	} else if c.data != nil && c.current != nil && (c.current.plan.ConfigRevision != c.revision() || !slices.Equal(c.current.plan.Gateways, versions(c.manager.ResourceGateways()))) {
+	} else if c.data != nil && c.current != nil && (c.current.plan.ConfigRevision != revision || !slices.Equal(c.current.plan.Gateways, gateways)) {
 		c.status.State = "needs_update"
 	}
 	return c.status

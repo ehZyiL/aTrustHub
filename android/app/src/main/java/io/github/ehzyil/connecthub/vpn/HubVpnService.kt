@@ -13,11 +13,13 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import io.github.ehzyil.connecthub.MainActivity
+import io.github.ehzyil.connecthub.R
 import io.github.ehzyil.connecthub.core.ProbeProcess
 import io.github.ehzyil.connecthub.core.ProbeStatus
 import io.github.ehzyil.connecthub.core.probeWorkerEOF
 import io.github.ehzyil.connecthub.core.CoreFailure
 import io.github.ehzyil.connecthub.core.CoreStatus
+import io.github.ehzyil.connecthub.core.CoreSnapshot
 import io.github.ehzyil.connecthub.core.ProtectedInterface
 import io.github.ehzyil.connecthub.core.requireCore
 import io.github.ehzyil.connecthub.network.UnderlayMonitor
@@ -38,7 +40,7 @@ class HubVpnService : VpnService() {
     private var job: Job? = null
     private var tun: ParcelFileDescriptor? = null
     private var probe: ProbeProcess? = null
-    private var recovery: RecoveryCoordinator? = null
+    @Volatile private var recovery: RecoveryCoordinator? = null
     private var recoveryIntent: RecoveryIntent? = null
     private var monitor: UnderlayMonitor? = null
     private var lastTUNepoch = 0L
@@ -47,6 +49,9 @@ class HubVpnService : VpnService() {
     private val resourceLock = Any()
     private val epoch = AtomicLong()
     @Volatile private var failure: String? = null
+    @Volatile private var foregroundStarted = false
+    private val notificationLock = Any()
+    private var notificationKey = ""
     private val unlocked = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_USER_UNLOCKED || intent.action == Intent.ACTION_USER_PRESENT) recovery?.onUnlocked()
@@ -59,6 +64,9 @@ class HubVpnService : VpnService() {
             addAction(Intent.ACTION_USER_UNLOCKED)
             addAction(Intent.ACTION_USER_PRESENT)
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        scope.launch {
+            CoreStatus.state.collect { if (foregroundStarted) startNotification() }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -67,20 +75,31 @@ class HubVpnService : VpnService() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startNotification()
+        if (intent?.action == DISCONNECT || intent?.action == RECONNECT) {
+            val state = CoreStatus.state.value
+            val point = state.points.firstOrNull { it.id == intent.getStringExtra(POINT_ID) }
+            if (foregroundStarted && recovery != null && state.ready && point != null) {
+                if (intent.action == DISCONNECT) CoreStatus.disconnect(point.id)
+                else if (state.captureConfigured && point.passwordAvailable && point.state !in setOf("online", "connecting", "authenticating", "reconnecting")) {
+                    CoreStatus.connect(point.id, "", "", point.saveCredentials, point.saveSessions)
+                }
+            }
+            if (!foregroundStarted) stopSelf(startId)
+            return if (foregroundStarted) START_STICKY else START_NOT_STICKY
+        }
         if (intent?.action == RETRY) {
-            recovery?.retry()
-            return START_STICKY
+            recovery?.let { it.retry(); return START_STICKY }
         }
         val systemEntry = intent?.action == null || intent.action == SERVICE_INTERFACE
-        if (intent?.action != START && intent?.action != START_CORE && !systemEntry) {
-            stopSelf()
-            return START_NOT_STICKY
+        if (intent?.action != START && intent?.action != START_CORE && intent?.action != RETRY && !systemEntry) {
+            if (!foregroundStarted) stopSelf(startId)
+            return if (foregroundStarted) START_STICKY else START_NOT_STICKY
         }
+        startNotification(initial = true)
         if (job?.isActive == true || recovery != null || tun != null) return START_STICKY
         val current = epoch.incrementAndGet()
         failure = null
-        if (systemEntry || intent?.action == START_CORE) {
+        if (systemEntry || intent?.action == START_CORE || intent?.action == RETRY) {
             job = scope.launch { startCore(current, systemEntry) }
             return START_STICKY
         }
@@ -196,22 +215,69 @@ class HubVpnService : VpnService() {
         }
     }
 
-    private fun startNotification(detail: String = "核心或平台探针运行中；从界面查看接管状态") {
+    private fun notificationText(state: CoreSnapshot, fallback: String): String = when {
+        state.authentication.isNotEmpty() -> "等待身份验证，打开应用继续"
+        state.recoveryState == "waitingForUnlock" -> "等待解锁手机以恢复连接"
+        state.recoveryState == "waitingForNetwork" -> "等待可用的 Wi-Fi 或移动网络"
+        state.recoveryState == "backoff" -> "连接中断，正在等待重试"
+        state.recoveryState == "failedProtected" -> "连接恢复需要处理，打开应用重试"
+        state.active && !state.ready -> "正在准备连接"
+        state.points.any { it.state == "online" } && state.tunState == "running" -> "内网接管已启用 · ${state.points.count { it.state == "online" }} 个网关在线"
+        state.points.any { it.state == "online" } -> "网关已连接，内网接管需要处理"
+        state.points.any { it.state in setOf("connecting", "authenticating", "reconnecting") } -> "正在连接网关"
+        state.ready -> "尚未连接网关，打开应用选择接入点"
+        else -> fallback
+    }
+
+    private fun startNotification(detail: String = "正在准备连接", initial: Boolean = false) = synchronized(notificationLock) {
+        if (!initial && !foregroundStarted) return@synchronized
+        val state = CoreStatus.state.value
+        val key = "${state.ready}/${state.recoveryState}/${state.tunState}/${state.authentication.size}/${state.captureConfigured}/" +
+            state.points.joinToString { "${it.id}:${it.state}:${it.hasError}:${it.passwordAvailable}" } + notificationText(state, detail)
+        if (foregroundStarted && notificationKey == key) return@synchronized
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "VPN 连接", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, HubVpnService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_warning)
+        val builder = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_vpn_status)
             .setContentTitle("Connect Hub VPN")
-            .setContentText(detail)
+            .setContentText(notificationText(state, detail))
             .setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "停止", stop).build()).build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(1, notification)
+            .setOnlyAlertOnce(true)
+        if (state.authentication.isNotEmpty()) builder.addAction(Notification.Action.Builder(null, "继续验证", open).build())
+        else if (state.points.count { it.state == "online" } == 1) {
+            val id = state.points.first { it.state == "online" }.id
+            val disconnect = PendingIntent.getService(this, 2, Intent(this, HubVpnService::class.java).setAction(DISCONNECT).putExtra(POINT_ID, id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            builder.addAction(Notification.Action.Builder(null, "断开连接", disconnect).build())
+        } else if (state.ready && state.captureConfigured && state.points.none { it.state in setOf("online", "connecting", "authenticating", "reconnecting") }) {
+            val point = state.points.firstOrNull { it.passwordAvailable }
+            if (point != null) {
+                val reconnect = PendingIntent.getService(this, 3, Intent(this, HubVpnService::class.java).setAction(RECONNECT).putExtra(POINT_ID, point.id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                builder.addAction(Notification.Action.Builder(null, "重新连接", reconnect).build())
+            }
+        } else if (state.recoveryState == "failedProtected") {
+            val retry = PendingIntent.getService(this, 4, Intent(this, HubVpnService::class.java).setAction(RETRY), PendingIntent.FLAG_IMMUTABLE)
+            builder.addAction(Notification.Action.Builder(null, "重试恢复", retry).build())
+        }
+        val notification = builder.addAction(Notification.Action.Builder(null, "停止全部", stop).build()).build()
+        if (foregroundStarted) manager.notify(1, notification)
+        else {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(1, notification)
+            foregroundStarted = true
+        }
+        notificationKey = key
     }
 
     private fun requestShutdown(clearIntent: Boolean = false) {
+        synchronized(notificationLock) {
+            foregroundStarted = false
+            notificationKey = ""
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
         epoch.incrementAndGet()
         job?.cancel()
         val released = synchronized(resourceLock) {
@@ -261,6 +327,9 @@ class HubVpnService : VpnService() {
         const val START_CORE = "io.github.ehzyil.connecthub.CORE_START"
         const val STOP = "io.github.ehzyil.connecthub.PROBE_STOP"
         const val RETRY = "io.github.ehzyil.connecthub.CORE_RETRY"
+        private const val DISCONNECT = "io.github.ehzyil.connecthub.DISCONNECT"
+        private const val RECONNECT = "io.github.ehzyil.connecthub.RECONNECT"
+        private const val POINT_ID = "pointId"
         private const val CHANNEL = "vpn"
     }
 }

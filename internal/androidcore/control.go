@@ -201,7 +201,7 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 			defer func() { <-slots }()
 			operation, cancel := context.WithTimeout(work, budget)
 			defer cancel()
-			payload, operationErr, _ := controlCommand(operation, request, st, service, authentication, objects, tunnel)
+			payload, operationErr, _ := controlCommand(operation, request, st, service, authentication, objects, tunnel, options)
 			if err := connection.Reply(request, payload, controlFault(operationErr)); err != nil {
 				connection.Close(err)
 			}
@@ -251,11 +251,43 @@ func offered(objects *coreipc.Objects, value any) (any, error) {
 	}{object}, nil
 }
 
-func controlCommand(ctx context.Context, request coreipc.Message, st *store.Store, service *appcore.Service, authentication *appcore.Authentication, objects *coreipc.Objects, tunnel *TUNController) (any, error, bool) {
+func controlCommand(ctx context.Context, request coreipc.Message, st *store.Store, service *appcore.Service, authentication *appcore.Authentication, objects *coreipc.Objects, tunnel *TUNController, options ...ControlOptions) (any, error, bool) {
 	if err := ctx.Err(); err != nil {
 		return nil, err, false
 	}
 	switch request.Operation {
+	case "gateway.inspect":
+		if len(options) != 1 {
+			return nil, coreipc.ErrProtocol, false
+		}
+		value, err := inspectGateway(ctx, request, options[0])
+		return value, err, false
+	case "service.probe":
+		status := service.Snapshot().Config
+		if status.State != "applied" || request.ConfigRevision != status.DesiredRevision || request.ConfigRevision != status.AppliedRevision {
+			return nil, coreipc.ErrStale, false
+		}
+		value, err := probeService(ctx, service, request)
+		_, revision := st.ConfigSnapshot()
+		if revision != request.ConfigRevision {
+			return nil, coreipc.ErrStale, false
+		}
+		return value, err, false
+	case "access.parse":
+		var input struct {
+			Address string `json:"address"`
+		}
+		if err := coreipc.Decode(request.Payload, &input); err != nil || len(input.Address) > 2048 {
+			return nil, coreipc.ErrProtocol, false
+		}
+		host, port, err := model.ParseAccessAddress(input.Address)
+		if err != nil {
+			return nil, coreipc.ErrProtocol, false
+		}
+		return struct {
+			Server string `json:"server"`
+			Port   int    `json:"port"`
+		}{host, port}, nil, false
 	case "route.preview":
 		status := service.Snapshot().Config
 		if status.State != "applied" || request.ConfigRevision != status.DesiredRevision || request.ConfigRevision != status.AppliedRevision {

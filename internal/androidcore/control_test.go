@@ -1,10 +1,13 @@
 package androidcore
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"net"
+	"slices"
 	"testing"
 
 	"github.com/ehzyil/connect-hub/internal/coreipc"
@@ -59,6 +62,96 @@ func TestRoutePlanRejectsPhysicalOverlapAndKeepsHistory(t *testing.T) {
 	}
 }
 
+func TestPrepareKeepsGatewayUnderscoreNamesWithoutBlockingCapture(t *testing.T) {
+	manager := vpn.NewManagerWithOptions(nil, nil, nil, nil, vpn.ManagerOptions{DeferredStart: true, SessionStates: vpn.NewMemorySessionStates()})
+	defer manager.Close()
+	c := NewTUNController(context.Background(), manager, NetworkPolicy{Epoch: 1}, func() uint64 { return 1 })
+	defer c.Close()
+	resourcePlan, _, err := buildRoutePlan(RoutePlan{}, []string{"192.168.1.7/24"}, nil,
+		[]routing.Gateway{{ID: "point", Current: &workeripc.ResourceSnapshot{
+			DomainRules: []workeripc.DomainRule{{Domain: "service_name.corp.test"}},
+		}}})
+	if err != nil || !slices.Contains(resourcePlan.GuardDomains, "service_name.corp.test") {
+		t.Fatal("gateway attribution missing from route plan")
+	}
+	for _, mode := range []string{"all", "include"} {
+		request := PrepareTUN{PhysicalPrefixes: []string{"192.168.1.7/24"}, ApplicationMode: mode,
+			GuardDomains: append(slices.Clone(resourcePlan.GuardDomains), ".apps.corp.test", "*.other.corp.test")}
+		if mode == "include" {
+			request.Packages = []string{"example.app"}
+		}
+		plan, err := c.Prepare(1, request)
+		if err != nil {
+			t.Fatalf("%s capture blocked by a gateway DNS name: %v", mode, err)
+		}
+		if !slices.Contains(plan.GuardDomains, "service_name.corp.test") || len(plan.GuardDomains) != 3 {
+			t.Fatal("gateway attribution was discarded")
+		}
+		if _, err := c.Abort(AbortTUN{PlanID: plan.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, domain := range []string{"", ".", "*", "*corp.test", "a..test", "bad/name.test", "bad\nname.test", "*."} {
+		if _, err := c.Prepare(1, PrepareTUN{PhysicalPrefixes: []string{"192.168.1.7/24"}, ApplicationMode: "all", GuardDomains: []string{domain}}); err == nil {
+			t.Fatal("malformed guard accepted")
+		}
+	}
+}
+
+func TestCaptureVersionIncludesHistoryAndRouteIdentity(t *testing.T) {
+	gateway := routing.Gateway{ID: "point", Generation: 1, Version: "current", Online: true,
+		Known: &workeripc.ResourceSnapshot{DomainRules: []workeripc.DomainRule{{Domain: "old.corp.test"}}}}
+	before := captureVersion(1, versions([]routing.Gateway{gateway}))
+	for _, change := range []func(*routing.Gateway){
+		func(g *routing.Gateway) { g.ID = "other" },
+		func(g *routing.Gateway) { g.Generation++ },
+		func(g *routing.Gateway) { g.Version = "new" },
+		func(g *routing.Gateway) { g.Online = false },
+		func(g *routing.Gateway) { g.Excluded = true },
+		func(g *routing.Gateway) { g.Known = nil },
+	} {
+		changed := gateway
+		change(&changed)
+		if captureVersion(1, versions([]routing.Gateway{changed})) == before {
+			t.Fatal("route identity change did not invalidate capture version")
+		}
+	}
+}
+
+func TestTUNSnapshotVersionIncludesConfigurationAndExcludedGateways(t *testing.T) {
+	manager := vpn.NewManagerWithOptions(nil, nil, nil, nil, vpn.ManagerOptions{DeferredStart: true, SessionStates: vpn.NewMemorySessionStates()})
+	defer manager.Close()
+	cfg := model.Config{Settings: model.DefaultSettings(), Points: []model.AccessPoint{{ID: "point", InPool: true}}}
+	manager.Apply(cfg)
+	revision := uint64(1)
+	c := NewTUNController(context.Background(), manager, NetworkPolicy{Epoch: 1}, func() uint64 { return revision })
+	defer c.Close()
+	before, _ := json.Marshal(c.Snapshot())
+	if !bytes.Equal(before, mustJSON(t, c.Snapshot())) {
+		t.Fatal("unchanged policy changed its capture version")
+	}
+	// This policy change is absent from the old Android point signature.
+	cfg.Points[0].InPool = false
+	manager.Apply(cfg)
+	after := mustJSON(t, c.Snapshot())
+	if bytes.Equal(before, after) {
+		t.Fatal("excluded gateway change is invisible to Android capture synchronization")
+	}
+	revision++
+	if bytes.Equal(after, mustJSON(t, c.Snapshot())) {
+		t.Fatal("configuration change is invisible to Android capture synchronization")
+	}
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 type forbiddenUnderlay struct{ calls int }
 
 func (f *forbiddenUnderlay) DialContext(context.Context, string, string) (net.Conn, error) {
@@ -74,15 +167,20 @@ func TestHistoricalAndStaleDNSNeverFallsBackToPublic(t *testing.T) {
 	for _, current := range []bool{true, false} {
 		original := &forbiddenUnderlay{}
 		engine := mobileDNS{manager: manager, original: original, domains: []string{"internal.example"}, servers: []string{"192.0.2.53"}, slots: make(chan struct{}, 1), current: func() bool { return current }}
-		query := new(dns.Msg).SetQuestion("service.internal.example.", dns.TypeA)
-		packet, _ := query.Pack()
-		answer, err := engine.exchange(context.Background(), packet)
-		if err != nil {
-			t.Fatal(err)
-		}
-		response := new(dns.Msg)
-		if response.Unpack(answer) != nil || response.Rcode != dns.RcodeServerFailure || original.calls != 0 {
-			t.Fatalf("public fallback: calls=%d answer=%v", original.calls, response)
+		for name, code := range map[string]int{"service.internal.example.": dns.RcodeServerFailure, "service_name.internal.example.": dns.RcodeRefused} {
+			if !current {
+				code = dns.RcodeServerFailure
+			}
+			query := new(dns.Msg).SetQuestion(name, dns.TypeA)
+			packet, _ := query.Pack()
+			answer, err := engine.exchange(context.Background(), packet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := new(dns.Msg)
+			if response.Unpack(answer) != nil || response.Rcode != code || original.calls != 0 {
+				t.Fatalf("public fallback: calls=%d answer=%v", original.calls, response)
+			}
 		}
 	}
 }

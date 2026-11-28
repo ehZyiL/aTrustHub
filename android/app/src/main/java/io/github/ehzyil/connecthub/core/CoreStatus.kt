@@ -10,6 +10,7 @@ data class PointStatus(
     val saveCredentials: Boolean = false, val saveSessions: Boolean = false,
     val storageFailure: String = "",
     val failureCode: String = "", val recoveryState: String = "", val recoveryAttempt: Int = 0, val firstFailure: String = "",
+    val passwordAvailable: Boolean = false,
 )
 data class AuthenticationStatus(
     val id: String, val pointID: String, val attemptID: String, val generation: Long,
@@ -18,8 +19,18 @@ data class AuthenticationStatus(
 data class AuthenticationDetails(
     val pending: AuthenticationStatus, val tip: String, val url: String, val image: ByteArray?,
 )
-data class ResourceRow(val label: String, val applicationID: String = "", val disabled: Boolean = false)
-data class ResourcePage(val pointID: String, val generation: Long, val version: String, val rows: List<ResourceRow>, val next: Int, val total: Int)
+data class ResourceRow(val label: String, val applicationID: String = "", val disabled: Boolean = false,
+    val type: String = "", val description: String = "", val url: String = "", val addresses: List<String> = emptyList(),
+    val addressCount: Int = addresses.size, val metadataTruncated: Boolean = false)
+data class ResourcePage(val pointID: String, val generation: Long, val version: String, val rows: List<ResourceRow>, val next: Int, val total: Int,
+    val revision: Long = 0)
+data class CommandResult(val id: String, val operation: String, val pointID: String, val state: String = "pending", val code: String = "", val generation: Long = 0)
+data class GatewayMethod(val type: String, val domain: String, val name: String)
+data class GatewayInspection(val operationID: String, val address: String, val kind: String, val methods: List<GatewayMethod> = emptyList(),
+    val fingerprint: String = "", val subject: String = "", val issuer: String = "", val notBefore: Long = 0, val notAfter: Long = 0)
+data class ServiceProbeTarget(val address: String, val connected: Boolean, val milliseconds: Long)
+data class ServiceProbeStatus(val pointID: String, val generation: Long, val version: String, val applicationID: String, val targets: List<ServiceProbeTarget>,
+    val operationID: String = "", val revision: Long = 0)
 data class SafeDiagnostic(val time: Long, val operation: String, val code: String)
 data class CoreSnapshot(
     val active: Boolean = false,
@@ -32,6 +43,9 @@ data class CoreSnapshot(
     val points: List<PointStatus> = emptyList(),
     val authentication: List<AuthenticationStatus> = emptyList(),
     val details: AuthenticationDetails? = null,
+    val authenticationLoadingID: String = "",
+    val authenticationFailureID: String = "",
+    val authenticationFailure: String = "",
     val tunState: String = "inactive",
     val tunFailure: String = "",
     val recoveryState: String = "stopped",
@@ -42,10 +56,20 @@ data class CoreSnapshot(
     val preview: String = "",
     val diagnostics: List<SafeDiagnostic> = emptyList(),
     val applicationMode: String = "all", val packages: List<String> = emptyList(),
+    val captureConfigured: Boolean = false,
+    val appliedApplicationMode: String = "", val appliedPackages: List<String> = emptyList(),
+    val operations: List<CommandResult> = emptyList(),
+    val servicePages: Map<String, ResourcePage> = emptyMap(),
+    val preparationFailure: String = "",
+    val inspection: GatewayInspection? = null,
+    val serviceProbe: ServiceProbeStatus? = null,
+    val captureFailure: String = "",
+    val nextRetryAt: Long = 0,
 )
 
 // Only the service attaches a command target. Activities observe immutable
-// display data and never create, restore or automatically connect a core.
+// display data and ask the Service to initialize on entry. Recovery and login
+// remain owned by the Service and Manager.
 object CoreStatus {
     private val mutable = MutableStateFlow(CoreSnapshot())
     val state = mutable.asStateFlow()
@@ -59,7 +83,10 @@ object CoreStatus {
     internal fun attach(controller: CoreController) {
         target = WeakReference(controller)
         mutable.value = mutable.value.copy(active = true, ready = false, busy = false, points = emptyList(),
-            authentication = emptyList(), details = null, detail = "正在校验并启动应用核心")
+            authentication = emptyList(), details = null, authenticationLoadingID = "", authenticationFailureID = "",
+            authenticationFailure = "", operations = emptyList(), servicePages = emptyMap(), resources = null,
+            appliedApplicationMode = "", appliedPackages = emptyList(), preparationFailure = "", captureFailure = "",
+            inspection = null, serviceProbe = null, tunState = "inactive", tunFailure = "", detail = "正在准备连接")
     }
 
     @Synchronized
@@ -71,34 +98,52 @@ object CoreStatus {
     internal fun detach(controller: CoreController) {
         if (target?.get() !== controller) return
         target = null
-        mutable.value = mutable.value.copy(ready = false, busy = false, points = emptyList(), authentication = emptyList(), details = null)
+        mutable.value = mutable.value.copy(ready = false, busy = false, points = emptyList(), authentication = emptyList(), details = null,
+            authenticationLoadingID = "", authenticationFailureID = "", authenticationFailure = "", operations = emptyList(),
+            servicePages = emptyMap(), resources = null, inspection = null, serviceProbe = null, preview = "",
+            appliedApplicationMode = "", appliedPackages = emptyList(), captureFailure = "", tunState = "inactive", tunFailure = "")
     }
 
     @Synchronized
-    internal fun recovery(state: String, detail: String, firstFailure: String, attempt: Int, enabled: Boolean, owner: String? = null) {
+    internal fun recovery(state: String, detail: String, firstFailure: String, attempt: Int, enabled: Boolean, owner: String? = null, nextRetryAt: Long = 0) {
         if (owner != null && recoveryOwner != owner) return
         mutable.value = mutable.value.copy(active = state != "stopped", recoveryState = state, detail = detail,
-            firstFailure = firstFailure, recoveryAttempt = attempt, recoveryEnabled = enabled,
+            firstFailure = firstFailure, recoveryAttempt = attempt, recoveryEnabled = enabled, nextRetryAt = nextRetryAt,
             ready = mutable.value.ready && state == "running")
     }
 
     @Synchronized
     private fun controller() = target?.get()
 
+    @Synchronized
+    fun preparationFailure(code: String) { mutable.value = mutable.value.copy(preparationFailure = code) }
+
     fun updateConfig(config: String) { controller()?.updateConfig(config) }
-    fun connect(pointID: String, password: String, totp: String, saveCredentials: Boolean, saveSessions: Boolean) {
-        controller()?.point("connect", pointID, password, totp, saveCredentials, saveSessions)
+    private fun unavailable(operation: String, pointID: String): String {
+        val result = CommandResult(newID(), operation, pointID, "failed", "core_unavailable")
+        synchronized(this) { mutable.value = mutable.value.copy(operations = (mutable.value.operations + result).takeLast(32)) }
+        return result.id
     }
-    fun disconnect(pointID: String) { controller()?.point("disconnect", pointID) }
-    fun logout(pointID: String) { controller()?.point("logout", pointID) }
+
+    fun connect(pointID: String, password: String, totp: String, saveCredentials: Boolean, saveSessions: Boolean, confirmCapture: Boolean = false): String {
+        return controller()?.point("connect", pointID, password, totp, saveCredentials, saveSessions, confirmCapture)
+            ?: unavailable("point.connect", pointID)
+    }
+    fun disconnect(pointID: String): String = controller()?.point("disconnect", pointID) ?: unavailable("point.disconnect", pointID)
+    fun logout(pointID: String): String = controller()?.point("logout", pointID) ?: unavailable("point.logout", pointID)
     fun details(authentication: AuthenticationStatus) { controller()?.details(authentication) }
     fun answer(authentication: AuthenticationStatus, value: String, canceled: Boolean) { controller()?.answer(authentication, value, canceled) }
     fun dismissDetails() { controller()?.dismissDetails() }
-    fun capture(mode: String, packages: List<String>) { controller()?.capture(mode, packages) }
+    fun capture(mode: String, packages: List<String>): String = controller()?.capture(mode, packages) ?: unavailable("vpn.capture", "")
     fun saveRecoveryIntent(enabled: Boolean) { controller()?.recovery(enabled) }
-    fun savePoint(point: String) { controller()?.savePoint(point) }
-    fun deletePoint(id: String) { controller()?.deletePoint(id) }
+    fun savePoint(point: String): String = savePoint(point, "")
+    fun savePoint(point: String, address: String): String = controller()?.savePoint(point, address) ?: unavailable("point.save", "")
+    fun deletePoint(id: String): String = controller()?.deletePoint(id) ?: unavailable("point.delete", id)
     fun resources(id: String, offset: Int = 0) { controller()?.resources(id, offset) }
-    fun disableApplication(id: String, appID: String, disabled: Boolean) { controller()?.disableApplication(id, appID, disabled) }
+    fun services(id: String, offset: Int = 0) { controller()?.resources(id, offset, true) }
+    fun inspectGateway(address: String, protocol: String, kind: String): String = controller()?.inspectGateway(address, protocol, kind)
+        ?: unavailable("gateway.inspect", "")
+    fun probeService(id: String, appID: String): String = controller()?.probeService(id, appID) ?: unavailable("service.probe", id)
+    fun disableApplication(id: String, appID: String, disabled: Boolean): String = controller()?.disableApplication(id, appID, disabled) ?: unavailable("application.toggle", id)
     fun preview(network: String, address: String) { controller()?.preview(network, address) }
 }

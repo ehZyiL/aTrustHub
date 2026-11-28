@@ -87,6 +87,18 @@ internal class MemoryHost(private val vault: SecretVault? = null) : Closeable {
     @Synchronized
     fun storageFailure(pointID: String): String = failures.entries.firstOrNull { it.key.scope.pointID == pointID }?.value ?: ""
 
+    @Synchronized
+    fun passwordAvailable(pointID: String): Boolean {
+        val scope = scopes[pointID] ?: return false
+        val key = RecordKey(scope, "password")
+        if (secrets[key]?.isNotEmpty() == true) return true
+        return try {
+            val bytes = load(scope, "password", secrets)
+            if (secrets.values.sumOf { it.size } + bytes.size > 1024 * 1024) { bytes.fill(0); false }
+            else { secrets[key] = bytes; bytes.isNotEmpty() }
+        } catch (_: CoreFailure) { false }
+    }
+
     private fun persist(scope: SessionKey, kind: String, bytes: ByteArray): String? {
         if (vault?.allows(scope, kind) != true) return null
         return try {

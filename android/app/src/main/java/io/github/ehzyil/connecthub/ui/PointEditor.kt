@@ -1,69 +1,171 @@
 package io.github.ehzyil.connecthub.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.ehzyil.connecthub.core.CoreStatus
+import io.github.ehzyil.connecthub.core.CoreSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
 @Composable
-internal fun PointEditor(source: String?, enabled: Boolean, dismiss: () -> Unit) {
-    val point = remember(source) { source?.let { JSONObject(it) } ?: JSONObject().put("id", UUID.randomUUID().toString()) }
-    var name by remember { mutableStateOf(point.optString("name")) }
-    var server by remember { mutableStateOf(point.optString("server")) }
-    var username by remember { mutableStateOf(point.optString("username")) }
-    var port by remember { mutableStateOf(point.optInt("port", 443).toString()) }
-    var protocol by remember { mutableStateOf(point.optString("protocol", "atrust")) }
-    var auth by remember { mutableStateOf(point.optString("authMode", "psw")) }
-    var domain by remember { mutableStateOf(point.optString("loginDomain")) }
-    var domains by remember { mutableStateOf(point.optJSONArray("internalDomains")?.let { list -> (0 until list.length()).joinToString("\n") { list.getString(it) } } ?: "") }
-    var inPool by remember { mutableStateOf(point.optBoolean("inPool", true)) }
-    AlertDialog(onDismissRequest = dismiss, title = { Text(if (source == null) "添加接入点" else "编辑接入点") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(name, { name = it.take(256) }, label = { Text("名称") }, enabled = enabled)
-            OutlinedTextField(server, { server = it.take(253) }, label = { Text("服务器主机名或 IPv4") }, enabled = enabled)
-            OutlinedTextField(port, { port = it.take(5) }, label = { Text("端口") }, enabled = enabled)
-            OutlinedTextField(username, { username = it.take(1024) }, label = { Text("账号") }, enabled = enabled)
-            OutlinedTextField(domain, { domain = it.take(1024) }, label = { Text("认证域") }, enabled = enabled)
-            Row {
-                for ((value, label) in listOf("atrust" to "aTrust", "easyconnect" to "EasyConnect")) {
-                    TextButton(enabled = enabled, onClick = { protocol = value; auth = "psw" }) { Text(if (protocol == value) "✓ $label" else label) }
+internal fun PointEditor(source: String?, enabled: Boolean, dismiss: () -> Unit, save: (String, String) -> String = CoreStatus::savePoint,
+                         state: CoreSnapshot = CoreSnapshot(), saved: (String, Boolean) -> Unit = { _, _ -> dismiss() }) {
+    val draftID = rememberSaveable { source?.let { JSONObject(it).getString("id") } ?: UUID.randomUUID().toString() }
+    val point = remember(source) { source?.let { JSONObject(it) } ?: JSONObject().put("id", draftID) }
+    var name by rememberSaveable(draftID) { mutableStateOf(point.optString("name")) }
+    var server by rememberSaveable(draftID) { mutableStateOf(point.optString("server").let {
+        if (it.isEmpty()) "" else "${if (':' in it) "[$it]" else it}:${point.optInt("port", 443)}"
+    }) }
+    var username by rememberSaveable(draftID) { mutableStateOf(point.optString("username")) }
+    var protocol by rememberSaveable(draftID) { mutableStateOf(point.optString("protocol", "easyconnect")) }
+    var auth by rememberSaveable(draftID) { mutableStateOf(point.optString("authMode", "psw")) }
+    var domain by rememberSaveable(draftID) { mutableStateOf(point.optString("loginDomain")) }
+    var domains by rememberSaveable(draftID) { mutableStateOf(point.optJSONArray("internalDomains")?.let { list -> (0 until list.length()).joinToString("\n") { list.getString(it) } }.orEmpty()) }
+    var remoteDNS by rememberSaveable(draftID) { mutableStateOf(point.optString("remoteDNS")) }
+    var pin by rememberSaveable(draftID) { mutableStateOf(point.optString("certificateSHA256")) }
+    var health by rememberSaveable(draftID) { mutableStateOf(point.optString("healthTarget")) }
+    var inPool by rememberSaveable(draftID) { mutableStateOf(point.optBoolean("inPool", true)) }
+    var advanced by rememberSaveable(draftID) { mutableStateOf(false) }
+    var operation by rememberSaveable(draftID) { mutableStateOf("") }
+    var connectAfterSave by rememberSaveable(draftID) { mutableStateOf(false) }
+    var inspectionOperation by remember { mutableStateOf("") }
+    var requestedInspection by remember { mutableStateOf("") }
+    val inspectionResult = state.operations.firstOrNull { it.id == inspectionOperation }
+    val inspection = state.inspection?.takeIf { it.operationID == inspectionOperation && it.address == server.trim() && it.kind == requestedInspection && inspectionResult?.state == "accepted" }
+    val result = state.operations.firstOrNull { it.id == operation }
+    val submitting = result?.state == "pending"
+    LaunchedEffect(result) {
+        if (result?.state == "accepted") saved(point.getString("id"), connectAfterSave)
+    }
+    val pinValue = pin.trim().replace(":", "").lowercase()
+    val serverError = server.isNotEmpty() && (server.any { it.isWhitespace() || it.code < 32 } || server.length > 2048)
+    val dnsError = remoteDNS.isNotBlank() && !validIPv4(remoteDNS.trim())
+    val pinError = pinValue.isNotEmpty() && !pinValue.matches(Regex("[a-f0-9]{64}"))
+    val domainsValue = domains.split('\n', ',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    val domainsError = domainsValue.any { it.any { c -> c.isWhitespace() || c in "/:*?\\" } || validIPv4(it) }
+    val valid = name.isNotBlank() && server.isNotBlank() && !serverError && !dnsError && !pinError && !domainsError
+    fun submit(connect: Boolean) {
+        val next = JSONObject(point.toString()).put("name", name.trim())
+            .put("username", if (auth in listOf("psw", "auto")) username else "").put("loginDomain", domain).put("protocol", protocol).put("authMode", auth)
+            .put("internalDomains", JSONArray(domainsValue)).put("remoteDNS", remoteDNS.trim())
+            .put("certificateSHA256", pinValue).put("healthTarget", health.trim())
+            .put("socksPort", 0).put("autoConnect", false).put("inPool", inPool)
+        connectAfterSave = connect
+        operation = save(next.toString(), server.trim())
+    }
+    FormPage(if (source == null) "添加接入点" else "编辑接入点", dismiss, footer = {
+        Button(modifier = Modifier.fillMaxWidth().testTag("save-point"), enabled = enabled && valid && !submitting,
+            onClick = { submit(source == null) }) { Text(if (submitting) "正在保存…" else if (source == null) "保存并连接" else "保存修改") }
+        if (source == null) TextButton(onClick = { submit(false) }, enabled = enabled && valid && !submitting, modifier = Modifier.fillMaxWidth()) { Text("仅保存，稍后连接") }
+    }) {
+        if (result?.state == "failed") Text(failureMessage(result.code), color = MaterialTheme.colorScheme.error)
+        SectionCard("基本信息", "填写网关地址和账号，下一步完成登录与内网访问。") {
+            Field(name, { name = it.take(256) }, "接入点名称", enabled, tag = "point-name")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf("easyconnect" to "EasyConnect", "atrust" to "aTrust").forEach { (value, label) ->
+                    FilterChip(protocol == value, { protocol = value; auth = "psw"; inspectionOperation = "" }, { Text(label) }, enabled = enabled)
                 }
             }
-            Text("认证方式")
-            Row {
-                val modes = if (protocol == "easyconnect") listOf("psw" to "密码") else listOf("psw" to "密码", "sso" to "SSO", "wecom" to "企业微信")
-                for ((value, label) in modes) TextButton(enabled = enabled, onClick = { auth = value }) { Text(if (auth == value) "✓ $label" else label) }
-            }
-            if (auth != "psw") Text("外部认证为实验入口，仅支持浏览器后手动返回结果；移动回调兼容性未验收。")
-            OutlinedTextField(domains, { domains = it.take(16384) }, label = { Text("内部域名后缀，每行一个") }, enabled = enabled)
-            Row { Checkbox(inPool, { inPool = it }, enabled = enabled); Text("参与统一资源路由") }
-            Text("修改协议、服务器、账号或认证域将使旧保存材料失效。")
         }
-    }, confirmButton = {
-        TextButton(enabled = enabled && name.isNotBlank() && server.isNotBlank() && port.toIntOrNull() in 1..65535, onClick = {
-            val next = JSONObject(point.toString()).put("name", name.trim()).put("server", server.trim()).put("port", port.toInt())
-                .put("username", username).put("loginDomain", domain).put("protocol", protocol).put("authMode", auth)
-                .put("internalDomains", JSONArray(domains.lines().map { it.trim() }.filter { it.isNotEmpty() }))
-                .put("socksPort", 0).put("autoConnect", false).put("inPool", inPool)
-            CoreStatus.savePoint(next.toString())
-            dismiss()
-        }) { Text("保存") }
-    }, dismissButton = { TextButton(onClick = dismiss) { Text("取消") } })
+        SectionCard("服务器") {
+            Field(server, { server = it.take(2048); pin = ""; inspectionOperation = "" }, "接入地址", enabled, "可粘贴 https://vpn.example.com:443 或主机名:端口，默认端口 443；更改地址后需重新确认证书", serverError, tag = "point-server")
+        }
+        SectionCard("登录账号") {
+            if (protocol == "atrust") {
+                Text("认证方式", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("psw" to "密码", "sso" to "SSO", "wecom" to "企业微信").forEach { (value, label) ->
+                        FilterChip(auth == value, { auth = value }, { Text(label) }, enabled = enabled)
+                    }
+                }
+                if (auth != "psw") Text("外部认证目前支持浏览器完成后手动回填结果。", style = MaterialTheme.typography.bodySmall)
+                TextButton(enabled = enabled && server.isNotBlank() && !serverError, onClick = {
+                    requestedInspection = "methods"
+                    inspectionOperation = CoreStatus.inspectGateway(server.trim(), protocol, "methods")
+                }) { Text(if (inspectionResult?.state == "pending") "正在检测…" else "检测网关认证方式") }
+                inspection?.methods?.forEach { method ->
+                    val mode = when (method.type) {
+                        "auth/psw" -> "psw"
+                        "auth/qywechat" -> "wecom"
+                        "auth/httpsOauth2", "auth/cas" -> "sso"
+                        else -> null
+                    }
+                    TextButton(enabled = enabled && mode != null, onClick = {
+                        auth = mode ?: return@TextButton
+                        domain = method.domain
+                    }) { Text("${method.name.ifEmpty { method.type }}${if (method.domain.isEmpty()) "" else " · ${method.domain}"}${if (mode == null) " · 暂不支持" else ""}") }
+                }
+                if (requestedInspection == "methods" && inspectionResult?.state == "failed") Text(failureMessage(inspectionResult.code), color = MaterialTheme.colorScheme.error)
+            }
+            if (protocol == "easyconnect" || auth in listOf("psw", "auto")) Field(username, { username = it.take(1024) }, "账号", enabled, tag = "point-username")
+            if (protocol == "atrust") Field(domain, { domain = it.take(1024) }, "认证域（选填）", enabled)
+        }
+        TextButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (advanced) "收起高级设置" else "展开高级设置 · DNS / 证书 / 路由")
+        }
+        if (advanced) {
+            SectionCard("网络与资源") {
+                Field(remoteDNS, { remoteDNS = it.take(15) }, "VPN DNS（选填）", enabled,
+                    if (dnsError) "请输入有效的 IPv4 地址" else "留空时使用网关下发的 DNS", dnsError, KeyboardType.Ascii)
+                OutlinedTextField(domains, { domains = it.take(16384) }, modifier = Modifier.fillMaxWidth(), enabled = enabled,
+                    label = { Text("内部域名后缀（选填）") }, minLines = 3, maxLines = 6, isError = domainsError,
+                    supportingText = { Text(if (domainsError) "请填写域名后缀，不含协议、路径或 IP" else "每行一个，也可用逗号分隔") })
+                ToggleRow("参与统一资源路由", "允许此接入点提供内网资源", inPool, enabled) { inPool = it }
+                Field(health, { health = it.take(512) }, "连通性测试目标（选填）", enabled)
+            }
+            SectionCard("服务器证书") {
+                Field(pin, { pin = it.take(95) }, "证书 SHA-256（选填）", enabled,
+                    if (pinError) "请输入 64 位十六进制指纹" else if (protocol == "easyconnect") "验证 EasyConnect 网关证书；已有指纹会完整保留" else "aTrust 当前尚不校验此指纹", pinError)
+                if (protocol == "easyconnect") {
+                    TextButton(enabled = enabled && server.isNotBlank() && !serverError, onClick = {
+                        requestedInspection = "certificate"
+                        inspectionOperation = CoreStatus.inspectGateway(server.trim(), protocol, "certificate")
+                    }) { Text(if (inspectionResult?.state == "pending") "正在读取证书…" else "读取网关证书") }
+                    if (requestedInspection == "certificate" && inspectionResult?.state == "failed") Text(failureMessage(inspectionResult.code), color = MaterialTheme.colorScheme.error)
+                    inspection?.takeIf { it.fingerprint.isNotEmpty() }?.let { certificate ->
+                        Text("颁发给：${certificate.subject}")
+                        Text("颁发者：${certificate.issuer}")
+                        Text("有效期：${java.time.Instant.ofEpochSecond(certificate.notBefore)} 至 ${java.time.Instant.ofEpochSecond(certificate.notAfter)}")
+                        Text("SHA-256：${certificate.fingerprint}")
+                        Text("请通过可信渠道核对指纹。读取证书本身不表示可信；确认后只对此接入点生效。")
+                        TextButton(enabled = enabled, onClick = { pin = certificate.fingerprint }) { Text("确认此指纹并用于连接") }
+                    }
+                }
+            }
+        }
+        Text("修改服务器、协议、账号或认证域后，需要重新认证。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun Field(value: String, change: (String) -> Unit, label: String, enabled: Boolean, help: String = "", error: Boolean = false,
+                   keyboard: KeyboardType = KeyboardType.Text, tag: String = label) {
+    OutlinedTextField(value, change, modifier = Modifier.fillMaxWidth().testTag(tag), label = { Text(label) }, enabled = enabled,
+        singleLine = true, isError = error, keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        supportingText = if (help.isNotEmpty()) ({ Text(help) }) else null)
+}
+
+private fun validIPv4(value: String): Boolean {
+    val parts = value.split('.')
+    return parts.size == 4 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) && it.toIntOrNull() in 0..255 }
 }

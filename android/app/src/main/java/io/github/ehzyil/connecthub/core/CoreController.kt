@@ -19,6 +19,7 @@ import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import io.github.ehzyil.connecthub.recovery.RecoveryIntent
 
 internal class CoreController(
@@ -33,6 +34,7 @@ internal class CoreController(
     private val context = context.applicationContext
     private val lifetime = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val commands = Mutex()
+    private val scheduledCommands = AtomicInteger()
     private val closed = AtomicBoolean()
     private val accepting = AtomicBoolean(true)
     private val resourceLock = Any()
@@ -44,6 +46,7 @@ internal class CoreController(
     private var network: PhysicalNetwork? = null
     private var captureSignature = ""
     private var captureFailedAt = ""
+    private var desiredCaptureVersion = ""
     private var pendingCount = 0
 
     init { CoreStatus.attach(this) }
@@ -116,7 +119,7 @@ internal class CoreController(
         return (0 until list.length()).map { SessionKey.point(list.getJSONObject(it)) }
     }
 
-    private fun signature() = "$revision/" + points.joinToString(";") { "${it.id}:${it.generation}:${it.resourceVersion}:${it.state}" }
+    private fun signature() = desiredCaptureVersion
 
     private fun refreshSnapshot(updateCapture: Boolean = true) {
         val snapshot = readResponse("snapshot.get")
@@ -127,11 +130,12 @@ internal class CoreController(
         requireCore(list.length() <= 64)
         points = (0 until list.length()).map { index ->
             val point = list.getJSONObject(index)
+            val passwordAvailable = host.passwordAvailable(point.text("id"))
             PointStatus(point.text("id"), point.text("name"), point.text("protocol"), point.text("state"),
                 point.integer("generation"), point.text("resourceVersion", ""), point.getBoolean("hasError"),
                 host.policy(point.text("id")).first, host.policy(point.text("id")).second,
                 host.storageFailure(point.text("id")), point.text("failureCode", ""), point.text("recoveryState", ""),
-                point.integer("recoveryAttempt", 0).toInt(), point.text("firstFailure", ""))
+                point.integer("recoveryAttempt", 0).toInt(), point.text("firstFailure", ""), passwordAvailable)
         }
         val pending = snapshot.getJSONArray("pendingAuthentication")
         requireCore(pending.length() <= 8)
@@ -145,20 +149,27 @@ internal class CoreController(
             pendingCount = authentication.size
             authenticationChanged(pendingCount)
         }
+        val tun = snapshot.getJSONObject("tun")
+        desiredCaptureVersion = tun.text("desiredVersion")
+        requireCore(desiredCaptureVersion.matches(Regex("[a-f0-9]{64}")), "invalid_snapshot")
         CoreStatus.update(this) { current ->
             val selection = recovery.applications ?: ApplicationSelection()
             current.copy(points = points, authentication = authentication,
                 applicationMode = selection.mode, packages = selection.packages,
+                captureConfigured = recovery.applications != null,
+                serviceProbe = current.serviceProbe?.takeIf { probe -> probe.revision == revision && points.any { it.id == probe.pointID && it.state == "online" && it.generation == probe.generation && it.resourceVersion == probe.version } },
+                servicePages = current.servicePages.filter { (id, page) -> page.revision == revision && points.any { it.id == id && it.state == "online" && it.generation == page.generation && it.resourceVersion == page.version } },
                 details = current.details?.takeIf { it.pending in authentication },
-                resources = current.resources?.takeIf { page -> points.any { it.id == page.pointID && it.generation == page.generation && it.resourceVersion == page.version } },
-                tunState = snapshot.getJSONObject("tun").text("state"), tunFailure = snapshot.getJSONObject("tun").text("failure", ""))
+                resources = current.resources?.takeIf { page -> page.revision == revision && points.any { it.id == page.pointID && it.generation == page.generation && it.resourceVersion == page.version } },
+                tunState = tun.text("state"), tunFailure = tun.text("failure", ""))
         }
         val signature = signature()
         if (updateCapture && recovery.applications != null && signature != captureSignature && signature != captureFailedAt) {
             try { captureInternal(recovery.applications!!) } catch (failure: Throwable) {
                 captureFailedAt = signature
                 val code = (failure as? CoreFailure)?.code ?: "capture_failed"
-                CoreStatus.update(this) { it.copy(lastResult = "自动更新接管失败：$code；当前接口保留，需重试") }
+                diagnostic("vpn.capture.automatic", code)
+                CoreStatus.update(this) { it.copy(captureFailure = code, lastResult = "自动更新接管失败：$code；当前接口保留，需重试") }
             }
         }
     }
@@ -167,32 +178,90 @@ internal class CoreController(
         CoreStatus.update(this) { it.copy(diagnostics = (it.diagnostics + SafeDiagnostic(System.currentTimeMillis(), operation, code)).takeLast(200)) }
     }
 
-    private fun submit(operation: String = "command", action: () -> Unit) {
-        if (!accepting.get() || !commands.tryLock()) return
+    private fun submit(operation: String = "command", pointID: String = "", onFailure: (String) -> Unit = {}, id: String = newID(), action: () -> Unit): String {
+        fun result(state: String, code: String = "") {
+            val generation = points.firstOrNull { it.id == pointID }?.generation ?: 0
+            CoreStatus.update(this) { it.copy(operations = (it.operations.filterNot { value -> value.id == id } + CommandResult(id, operation, pointID, state, code, generation)).takeLast(32)) }
+        }
+        if (!accepting.get()) { result("failed", "core_stopped"); onFailure("core_stopped"); return id }
+        if (scheduledCommands.incrementAndGet() > 8) {
+            scheduledCommands.decrementAndGet()
+            result("failed", "busy")
+            onFailure("busy")
+            CoreStatus.update(this) { it.copy(lastResult = "操作较多，请稍后重试") }
+            return id
+        }
+        result("pending")
         CoreStatus.update(this) { it.copy(busy = true, lastResult = "") }
         lifetime.launch {
             try {
-                action()
-                refreshSnapshot()
-                diagnostic(operation, "accepted")
-                CoreStatus.update(this@CoreController) { it.copy(lastResult = "操作已提交；以会话状态为准") }
+                // A snapshot may own the mutex when the UI requests a captcha.
+                // Wait for it; tryLock silently discarded those user commands.
+                commands.withLock {
+                    requireCore(accepting.get() && !closed.get(), "core_stopped")
+                    try {
+                        action()
+                        CoreStatus.update(this@CoreController) { it.copy(lastResult = "操作已提交；以会话状态为准") }
+                        refreshSnapshot()
+                        diagnostic(operation, "accepted")
+                        result("accepted")
+                    } catch (failure: CancellationException) {
+                        throw failure
+                    } catch (failure: Throwable) {
+                        val code = (failure as? CoreFailure)?.code ?: "operation_failed"
+                        diagnostic(operation, code)
+                        onFailure(code)
+                        result("failed", code)
+                        CoreStatus.update(this@CoreController) { it.copy(lastResult = "操作失败：$code") }
+                        // Re-read authority after a possibly persisted write.
+                        runCatching { refreshConfig(); refreshSnapshot() }
+                    }
+                }
             } catch (_: CancellationException) {
-                // Service shutdown owns cancellation.
+                result("failed", "core_stopped")
             } catch (failure: Throwable) {
                 val code = (failure as? CoreFailure)?.code ?: "operation_failed"
-                diagnostic(operation, code)
-                CoreStatus.update(this@CoreController) { it.copy(lastResult = "操作失败：$code") }
-                // A config write can persist before its apply result is known.
-                // Re-read authority instead of restoring a cached UI copy.
-                runCatching { refreshConfig(); refreshSnapshot() }
+                onFailure(code)
+                result("failed", code)
             } finally {
-                CoreStatus.update(this@CoreController) { it.copy(busy = false) }
-                commands.unlock()
+                val busy = scheduledCommands.decrementAndGet() > 0
+                CoreStatus.update(this@CoreController) { it.copy(busy = busy) }
             }
         }
+        return id
     }
 
     fun updateConfig(text: String) = submit("config.update") { commitConfiguration(text) }
+
+    fun inspectGateway(address: String, protocol: String, kind: String): String {
+        val inspectionID = newID()
+        return submit("gateway.inspect", id = inspectionID) {
+            val response = core().request("gateway.inspect", JSONObject().put("address", address).put("protocol", protocol).put("kind", kind), timeoutMS = 18000).getJSONObject("payload")
+            val certificate = response.optJSONObject("certificate")
+            val methods = response.optJSONArray("methods") ?: JSONArray()
+            requireCore(methods.length() <= 32, "invalid_message")
+            val result = GatewayInspection(inspectionID, address, kind, (0 until methods.length()).map { index ->
+                methods.getJSONObject(index).let { GatewayMethod(it.text("type"), it.text("domain"), it.text("name")) }
+            }, certificate?.text("sha256").orEmpty(), certificate?.text("subject").orEmpty(), certificate?.text("issuer").orEmpty(),
+                certificate?.integer("notBefore") ?: 0, certificate?.integer("notAfter") ?: 0)
+            CoreStatus.update(this) { it.copy(inspection = result) }
+        }
+    }
+
+    fun probeService(id: String, appID: String): String {
+        val operationID = newID()
+        return submit("service.probe", id, id = operationID) {
+            val point = points.firstOrNull { it.id == id } ?: throw CoreFailure("not_found")
+            val response = core().request("service.probe", JSONObject().put("applicationId", appID),
+                CoreScope(pointID = id, generation = point.generation, revision = revision, resourceVersion = point.resourceVersion), timeoutMS = 6000).getJSONObject("payload")
+            val targets = response.getJSONArray("targets")
+            requireCore(response.text("applicationId") == appID && targets.length() <= 4, "invalid_message")
+            val result = ServiceProbeStatus(id, point.generation, point.resourceVersion, appID, (0 until targets.length()).map { index ->
+                targets.getJSONObject(index).let { ServiceProbeTarget(it.text("address"), it.getBoolean("connected"), it.integer("milliseconds")) }
+            }, operationID, revision)
+            CoreStatus.update(this) { it.copy(serviceProbe = result) }
+        }
+    }
 
     private fun commitConfiguration(text: String) {
         val data = text.toByteArray(Charsets.UTF_8)
@@ -210,9 +279,13 @@ internal class CoreController(
         refreshConfig()
     }
 
-    fun savePoint(text: String) = submit("point.save") {
+    fun savePoint(text: String, address: String = "") = submit("point.save") {
         val point = parseJSON(text.toByteArray(Charsets.UTF_8), 65536) as JSONObject
         requireCore(validID(point.text("id")), "invalid_request")
+        if (address.isNotEmpty()) {
+            val parsed = core().request("access.parse", JSONObject().put("address", address)).getJSONObject("payload")
+            point.put("server", parsed.text("server")).put("port", parsed.integer("port"))
+        }
         val next = JSONObject(configuration.toString())
         val list = next.getJSONArray("points")
         val index = (0 until list.length()).firstOrNull { list.getJSONObject(it).text("id") == point.text("id") }
@@ -220,7 +293,7 @@ internal class CoreController(
         commitConfiguration(next.toString())
     }
 
-    fun deletePoint(id: String) = submit("point.delete") {
+    fun deletePoint(id: String) = submit("point.delete", id) {
         val next = JSONObject(configuration.toString())
         val list = next.getJSONArray("points")
         val index = (0 until list.length()).firstOrNull { list.getJSONObject(it).text("id") == id } ?: throw CoreFailure("not_found")
@@ -228,10 +301,11 @@ internal class CoreController(
         commitConfiguration(next.toString())
     }
 
-    fun resources(id: String, offset: Int) = submit("resources.page") {
+    fun resources(id: String, offset: Int, applicationsOnly: Boolean = false) = submit("resources.page", id) {
         val point = points.firstOrNull { it.id == id } ?: throw CoreFailure("not_found")
         val scope = CoreScope(pointID = id, generation = point.generation, revision = revision, resourceVersion = point.resourceVersion)
-        val response = core().request("resources.page", JSONObject().put("offset", offset).put("limit", 32), scope).getJSONObject("payload")
+        val response = core().request("resources.page", JSONObject().put("offset", offset).put("limit", 32)
+            .put("kind", if (applicationsOnly) "applications" else ""), scope).getJSONObject("payload")
         val value = parseJSON(core().readObject(ObjectDescriptor.from(response.getJSONObject("object")), scope), MAX_OBJECT) as JSONObject
         requireCore(value.text("pointId") == id && value.integer("gatewayGeneration") == point.generation && value.text("resourceVersion") == point.resourceVersion, "stale")
         val entries = value.getJSONArray("entries")
@@ -243,14 +317,38 @@ internal class CoreController(
                 "domain" -> entry.getJSONObject("domain").let { ResourceRow("域名 ${it.text("domain")} · ${it.text("protocol")} ${it.integer("portMin")}–${it.integer("portMax")}") }
                 "dns" -> entry.getJSONObject("dns").let { ResourceRow("DNS ${it.text("name")} → ${it.getJSONArray("addresses")}") }
                 "suffix" -> ResourceRow("内部后缀 ${entry.text("suffix")}")
-                "application" -> entry.getJSONObject("application").let { ResourceRow(it.text("name"), it.text("id"), it.getBoolean("disabled")) }
+                "application" -> entry.getJSONObject("application").let {
+                    val addresses = it.optJSONArray("addresses") ?: JSONArray()
+                    requireCore(addresses.length() <= 16, "invalid_message")
+                    ResourceRow(it.text("name"), it.text("id"), it.getBoolean("disabled"), it.text("type", ""), it.text("description", ""),
+                        it.text("url", ""), (0 until addresses.length()).map(addresses::getString),
+                        it.integer("addressCount", addresses.length().toLong()).toInt(), it.optBoolean("metadataTruncated"))
+                }
                 else -> throw CoreFailure("invalid_message")
             }
         }
-        CoreStatus.update(this) { it.copy(resources = ResourcePage(id, point.generation, point.resourceVersion, rows, value.integer("nextOffset").toInt(), value.integer("total").toInt())) }
+        CoreStatus.update(this) { current ->
+            val old = current.servicePages[id]
+            val combined = if (applicationsOnly && offset > 0) {
+                requireCore(old != null && old.revision == revision && old.generation == point.generation && old.version == point.resourceVersion && old.next == offset, "stale")
+                old!!.rows + rows
+            } else rows
+            val next = value.integer("nextOffset").toInt()
+            val total = value.integer("total").toInt()
+            requireCore(total >= offset + rows.size && (next == -1 && offset + rows.size == total || next == offset + rows.size && next > offset && next < total), "invalid_message")
+            val page = ResourcePage(id, point.generation, point.resourceVersion, combined, next, total, revision)
+            requireCore(!applicationsOnly || combined.size <= 4096 && current.servicePages.filterKeys { it != id }.values.sumOf { it.rows.size } + combined.size <= 16384, "resources_too_large")
+            if (applicationsOnly) {
+                fun characters(rows: List<ResourceRow>): Long = rows.sumOf { row ->
+                    row.label.length.toLong() + row.applicationID.length + row.type.length + row.description.length + row.url.length + row.addresses.sumOf { it.length }
+                }
+                requireCore(characters(combined) + current.servicePages.filterKeys { it != id }.values.sumOf { characters(it.rows) } <= 4L * 1024 * 1024, "resources_too_large")
+            }
+            if (applicationsOnly) current.copy(servicePages = current.servicePages + (id to page)) else current.copy(resources = page)
+        }
     }
 
-    fun disableApplication(id: String, appID: String, disabled: Boolean) = submit("application.toggle") {
+    fun disableApplication(id: String, appID: String, disabled: Boolean) = submit("application.toggle", id) {
         requireCore(appID.isNotEmpty() && appID.length <= 1024, "invalid_request")
         val next = JSONObject(configuration.toString())
         val list = next.getJSONArray("points")
@@ -268,18 +366,22 @@ internal class CoreController(
         CoreStatus.update(this) { it.copy(preview = "${value.text("action")} · ${value.text("target")}\n${value.text("reason")}\n归属：$owners\n这是策略预览；实际接管还取决于路由、历史保护与已确认映射。") }
     }
 
-    fun point(operation: String, id: String, password: String = "", totp: String = "", saveCredentials: Boolean = false, saveSessions: Boolean = false) = submit("point.$operation") {
+    fun point(operation: String, id: String, password: String = "", totp: String = "", saveCredentials: Boolean = false, saveSessions: Boolean = false,
+              confirmCapture: Boolean = false) = submit("point.$operation", id) {
         val point = points.firstOrNull { it.id == id } ?: throw CoreFailure("not_found")
         requireCore(operation in setOf("connect", "disconnect", "logout"))
         if (operation == "connect") {
+            requireCore(points.none { it.id == id && it.state in setOf("connecting", "authenticating", "reconnecting") }, "busy")
             host.policy(id, saveCredentials, saveSessions)
             // Empty inputs reuse memory or explicitly saved values.
             if (password.isNotEmpty()) host.setSecret(id, "password", password)
             if (totp.isNotEmpty()) host.setSecret(id, "totp", totp)
+            if (confirmCapture && recovery.applications == null) recovery.capture(ApplicationSelection())
         }
         val scope = configuredScopes().firstOrNull { it.pointID == id } ?: throw CoreFailure("scope_mismatch")
-        recovery.point(scope, operation == "connect")
+        if (operation != "connect") recovery.point(scope, false)
         core().request("point.$operation", scope = CoreScope(pointID = id, generation = point.generation, revision = revision))
+        if (operation == "connect") recovery.point(scope, true)
         if (operation == "logout") {
             host.forget(id)
         }
@@ -287,19 +389,27 @@ internal class CoreController(
 
     private fun AuthenticationStatus.scope() = CoreScope(pointID, attemptID, generation)
 
-    fun details(pending: AuthenticationStatus) = submit {
-        val response = core().request("auth.get", JSONObject().put("id", pending.id), pending.scope()).getJSONObject("payload")
-        val details = response.getJSONObject("details")
-        requireCore(details.text("id") == pending.id, "stale")
-        val image = response.optJSONObject("image")?.let {
-            val objectID = ObjectDescriptor.from(it)
-            requireCore(objectID.bytes <= 512 * 1024)
-            core().readObject(objectID, pending.scope())
+    fun details(pending: AuthenticationStatus) {
+        CoreStatus.update(this) { it.copy(authenticationLoadingID = pending.id, authenticationFailureID = "", authenticationFailure = "") }
+        submit("auth.get", onFailure = { code ->
+            CoreStatus.update(this) { it.copy(authenticationLoadingID = "", authenticationFailureID = pending.id, authenticationFailure = code) }
+        }) {
+            val response = core().request("auth.get", JSONObject().put("id", pending.id), pending.scope()).getJSONObject("payload")
+            val details = response.getJSONObject("details")
+            requireCore(details.text("id") == pending.id, "stale")
+            val image = response.optJSONObject("image")?.let {
+                val objectID = ObjectDescriptor.from(it)
+                requireCore(objectID.bytes <= 512 * 1024)
+                core().readObject(objectID, pending.scope())
+            }
+            CoreStatus.update(this) { it.copy(details = AuthenticationDetails(pending, details.text("tip", ""), details.text("url", ""), image),
+                authenticationLoadingID = "", authenticationFailureID = "", authenticationFailure = "") }
         }
-        CoreStatus.update(this) { it.copy(details = AuthenticationDetails(pending, details.text("tip", ""), details.text("url", ""), image)) }
     }
 
-    fun answer(pending: AuthenticationStatus, value: String, canceled: Boolean) = submit {
+    fun answer(pending: AuthenticationStatus, value: String, canceled: Boolean) = submit(if (canceled) "auth.cancel" else "auth.answer", onFailure = { code ->
+        CoreStatus.update(this) { it.copy(authenticationFailureID = pending.id, authenticationFailure = code) }
+    }) {
         requireCore(value.toByteArray(Charsets.UTF_8).size <= 16384, "answer_too_large")
         core().request(if (canceled) "auth.cancel" else "auth.answer", JSONObject().put("id", pending.id).put("value", value), pending.scope())
         dismissDetails()
@@ -307,46 +417,59 @@ internal class CoreController(
 
     fun dismissDetails() { CoreStatus.update(this) { it.copy(details = null) } }
 
-    fun recovery(enabled: Boolean) = submit {
+    fun recovery(enabled: Boolean) = submit("recovery.intent") {
         recovery.enable(enabled)
         CoreStatus.update(this) { it.copy(recoveryEnabled = enabled) }
     }
 
-    fun capture(mode: String, packages: List<String>) = submit {
+    fun capture(mode: String, packages: List<String>) = submit("vpn.capture") {
         val applications = ApplicationSelection(mode, packages).validate(context.packageName)
         recovery.capture(applications)
         captureFailedAt = ""
-        captureInternal(applications)
+        CoreStatus.update(this) { it.copy(captureFailure = "") }
+        try { captureInternal(applications) } catch (failure: Throwable) {
+            captureFailedAt = signature()
+            CoreStatus.update(this) { it.copy(captureFailure = (failure as? CoreFailure)?.code ?: "capture_failed") }
+            throw failure
+        }
     }
 
     private fun captureInternal(applications: ApplicationSelection) {
         val policy = network ?: throw CoreFailure("network_unavailable")
         val prepare = guards.prepare(policy.addresses, applications)
-        val objectID = core().upload(prepare.toString().toByteArray(Charsets.UTF_8))
+        val objectID = captureStep("vpn.upload") { core().upload(prepare.toString().toByteArray(Charsets.UTF_8)) }
         val response = try {
-            core().request("vpn.prepare", JSONObject().put("objectId", objectID.id),
-                CoreScope(revision = revision, networkEpoch = policy.epoch)).getJSONObject("payload")
+            captureStep("vpn.prepare") {
+                core().request("vpn.prepare", JSONObject().put("objectId", objectID.id),
+                    CoreScope(revision = revision, networkEpoch = policy.epoch)).getJSONObject("payload")
+            }
         } finally {
             runCatching { core().request("object.release", JSONObject().put("id", objectID.id), timeoutMS = 1000) }
         }
         val raw = parseJSON(core().readObject(ObjectDescriptor.from(response.getJSONObject("object"))), MAX_OBJECT) as JSONObject
-        val plan = TunPlan.from(raw)
+        val plan = captureStep("vpn.plan") { TunPlan.from(raw) }
         var established = false
         try {
             requireCore(plan.revision == revision && plan.networkEpoch == policy.epoch, "stale")
             requireCore(plan.applications == applications, "stale")
-            guards.record(plan)
-            val file = establish(plan)
+            captureStep("vpn.guard") { guards.record(plan) }
+            val file = captureStep("vpn.establish") { establish(plan) }
             established = true
-            core().attach(plan, file)
+            captureStep("vpn.attach") { core().attach(plan, file) }
             captureSignature = signature()
             captureFailedAt = ""
+            CoreStatus.update(this) { it.copy(appliedApplicationMode = applications.mode, appliedPackages = applications.packages, captureFailure = "") }
         } catch (failure: Throwable) {
             runCatching {
                 core().request("vpn.abort", JSONObject().put("planId", plan.id).put("established", established), timeoutMS = 2000)
             }
             throw failure
         }
+    }
+
+    private fun <T> captureStep(operation: String, action: () -> T): T = try { action() } catch (failure: Throwable) {
+        diagnostic(operation, (failure as? CoreFailure)?.code ?: "operation_failed")
+        throw failure
     }
 
     fun fail(code: String) {

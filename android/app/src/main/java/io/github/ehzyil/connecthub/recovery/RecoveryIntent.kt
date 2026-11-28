@@ -74,7 +74,7 @@ internal class RecoveryIntent(context: Context) {
 
     // Manual stop and revoked permission revoke future system restoration too.
     @Synchronized
-    fun freeze() { frozen = true; enabled = false; points = emptyMap(); applications = null }
+    fun freeze() { frozen = true; enabled = false; points = emptyMap() }
 
     @Synchronized
     fun stop() { freeze(); persist() }
@@ -93,7 +93,9 @@ internal class RecoveryIntent(context: Context) {
     private fun persist() {
         val saved = JSONObject()
         if (enabled) points.forEach { (id, hash) -> saved.put(id, hash) }
-        val selection = if (enabled) applications?.let { JSONObject().put("mode", it.mode).put("packages", JSONArray(it.packages)) } else null
+        // App scope is a saved user preference independent of permission to
+        // restore connections. System entry still requires enabled=true.
+        val selection = applications?.let { JSONObject().put("mode", it.mode).put("packages", JSONArray(it.packages)) }
         val data = JSONObject().put("schema", 1).put("enabled", enabled).put("points", saved)
             .put("applications", selection ?: JSONObject.NULL).toString().toByteArray(Charsets.UTF_8)
         requireCore(data.size <= 65536, "recovery_intent_full")

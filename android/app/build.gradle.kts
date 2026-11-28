@@ -68,6 +68,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -109,10 +110,16 @@ dependencies {
     implementation("androidx.activity:activity-compose:${mobile["activity"]}")
     implementation(platform("androidx.compose:compose-bom:${mobile["compose_bom"]}"))
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:${mobile["coroutines"]}")
     androidTestImplementation("androidx.test:runner:${mobile["test_runner"]}")
     androidTestImplementation("androidx.test.ext:junit:${mobile["test_junit"]}")
+    androidTestImplementation(platform("androidx.compose:compose-bom:${mobile["compose_bom"]}"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.robolectric:robolectric:${mobile["robolectric"]}")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
 fun registerReceipt(taskName: String, variant: String) = tasks.register(taskName) {

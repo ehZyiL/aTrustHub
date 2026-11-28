@@ -8,20 +8,33 @@
 
 [W14 评估记录](../docs/plans/android-w14-refactor-evaluation-2026-11-28.md) 已整理已有静态体积/依赖/符号数据。当前保留两套栈、aTrust/EC 进程分工和桌面退出模型；完整运行资源测量与替代试验另行开展。
 
-构建输入由 [单一版本锁](../packaging/build-inputs.json) 维护。要求 JDK 17、Android SDK platform 36 / build-tools 36.0.0、固定 Go 工具链及已初始化的内核子模块；不使用全局最新版本替代锁定值。
+构建输入由 [单一版本锁](../packaging/build-inputs.json) 维护。要求 Python 3.9+、JDK 17、Android SDK platform 36 / build-tools 36.0.0、固定 Go 工具链及已初始化的内核子模块；不使用全局最新版本替代锁定值。
 
 在产品根目录执行打包：
 
 ```bash
 git submodule update --init --recursive
-GOWORK=off go run ./scripts/buildtool -os android -arch arm64 \
-  -profile android-core -out build/android/core
-./android/gradlew -p android :app:probeReceipt
+export JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk
+# 如果默认 Go 不匹配版本锁，另设 GO=/absolute/path/to/locked/go。
+./scripts/android.sh check
+./scripts/android.sh build
 # 未签名 release 候选，不能直接安装；不会自动签名或发布。
-./android/gradlew -p android :app:releaseReceipt
+./scripts/android.sh build --variant release
+# 一次构建两种候选、本地测试、lint 和测试 APK，并校验包内组件。
+./scripts/android.sh test --variant all
+# 已有 APK 和收据的独立校验，不需要构建工具链。
+./scripts/android.sh verify --variant all
 ```
 
-需要在未提交源码上开发构建时，Go 命令增加 `-development`，Gradle 增加 `-PdevelopmentNative=true`；收据会记录脏树，不能用作干净源码发布证据。SDK 放本地 `ANDROID_HOME` 或未跟踪的 `android/local.properties`，密钥与生成二进制不提交。
+需要在未提交源码上开发构建时，脚本增加 `--development`；收据会记录脏树，不能用作干净源码发布证据。脚本要求 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`，Gradle 原有 `android/local.properties` 入口仍保留。PowerShell 7 使用 `./scripts/android.ps1`，参数相同；本轮 Windows 包装入口尚未运行。密钥与生成二进制不提交。
+
+`./scripts/android.sh clean` 清理中间文件和项目缓存，保留 APK、测试报告、原生库及收据；`clean --all` 才删除上述 Android 构建输出。两种清理均不操作 SDK、全局缓存、签名材料、用户配置或手机。清理路径是固定列表，拒绝仓库外的符号链接。
+
+设备安装使用 `./scripts/android.sh install --development`；设备测试使用 `./scripts/android.sh device-test --development`，多设备时加 `--serial SERIAL`。脚本先完整构建和校验，再用 `adb install -r -t` 替换安装，签名不匹配时直接失败，不卸载重装。测试前把现有私有文件备份至仓库外权限受限目录，并用直接 `am instrument` 运行边界、认证 UI、连接 UI 三类测试。已有 Hub VPN 运行时拒绝设备测试；逐项统计通过/跳过，零通过始终失败，部分跳过默认也返回失败；仅用于收集部分证据时可加 `--allow-skips`，输出仍明确保留跳过数量。不要对保存用户数据的手机使用 Gradle `connectedDebugAndroidTest`：其测试清理会卸载目标应用，Keystore 密钥不能靠文件备份恢复。
+
+真实 TUN 专项使用 `./scripts/android.sh device-test --development --class io.github.ehzyil.connecthub.core.AndroidVPNTest --platform-vpn`，需要设备解锁、系统 VPN 授权且没有已有会话或保存的恢复意图。授权通过 debug 专用空白 Activity，不启动首页和已配置的核心；不自动清除用户恢复意图来强跑测试。
+
+2026-11-29 增加 Gradle 和最终 APK 两层原生完整性检查；缺少探针、核心、Worker 或匹配收据时拒绝打包/安装。平台启动失败进入诊断并显示稳定结果码。审查与数据恢复边界见[本轮记录](../docs/review/android-usability-review-2026-11-29.md)。
 
 外部测试签名入口已实现，本轮 Gradle 编译和默认 unsigned 路径通过；实际外部签名尚未执行。通过秘密管理工具注入以下全部环境变量后，`:app:releaseReceipt -PrequireReleaseSigning=true` 将要求输出签名候选；缺项/空值拒绝，全部未设置则默认输出 unsigned。入口只使用仓库外的现有签名材料，不创建密钥。
 

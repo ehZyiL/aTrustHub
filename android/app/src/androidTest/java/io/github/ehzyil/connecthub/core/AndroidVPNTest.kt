@@ -13,7 +13,7 @@ import android.system.Os
 import android.view.WindowManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import io.github.ehzyil.connecthub.MainActivity
+import io.github.ehzyil.connecthub.VpnConsentTestActivity
 import io.github.ehzyil.connecthub.network.UnderlayMonitor
 import io.github.ehzyil.connecthub.recovery.RecoveryIntent
 import io.github.ehzyil.connecthub.vpn.HubVpnService
@@ -60,7 +60,7 @@ class AndroidVPNTest {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         fun hasVPN() = connectivity.allNetworks.any { connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
         assumeFalse("keep the existing system VPN", hasVPN())
-        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as Activity
+        val activity = instrumentation.startActivitySync(Intent(context, VpnConsentTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as Activity
         instrumentation.runOnMainSync { activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         var owned = false
         try {

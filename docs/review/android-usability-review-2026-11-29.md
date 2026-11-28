@@ -20,6 +20,25 @@
 - EasyConnect 旧配置没有 `authMode` 时，编辑保存仍保留账号；切换协议时清除旧证书指纹，避免将一个协议的确认沿用到另一个协议。
 - 本地 Android 22 项通过，无失败/跳过。Go `internal/vpn`、`scripts/buildtool` 通过。锁定 Go 1.27.4 / JDK 17 下从当前源码构建 debug 与测试 APK 成功，包含完整原生组件。
 
+## 第二轮
+
+### Standards
+
+- P2：失效凭据重置成功，但首次新密码写盘失败后，重复提交会试图重置刚生成的健康密钥。修复为编辑器持有稳定的一次性重置请求 ID，MemoryHost 完成重置后消费该 ID，失败重试只重复写入。新增密钥已生成但首写失败的回归。
+- P2：设备脚本只检查 `OK`，把零项执行和锁屏跳过也认作通过。修复为逐项解析 instrumentation 状态，零通过拒绝、跳过明确计数且默认失败。只有显式 `--allow-skips` 才允许部分通过，仍不等于完整验收。
+
+### Spec
+
+- P1：真实 TUN 测试用 MainActivity 承载授权，首页自动启动真实配置的核心，使探针无法启动。改为 debug 专用授权 Activity，不读配置或启动核心。
+- P2：跳过误判与 Standards 相同；脚本另补 `--platform-vpn` 显式参数，支持专项调用，不擅自清除原有恢复意图。
+
+### 验证
+
+- 12 项脚本回归通过，包含缺收据/缺任意原生组件/哈希不匹配/重复 ZIP 条目、跳过/零项/ADB 成功但仪器失败、运行中会话保护、清理路径与数据保留。
+- 实际 Gradle 原生校验负例：临时移走 probe 被 `Missing native component` 拒绝；放入错误内容被 `Native checksum mismatch` 拒绝；原文件已恢复。
+- 共用核心 `androidcore/appcore/coreipc/vpn/netpolicy/routing/buildtool` 的 `go test -race` 全部通过。
+- Android 本地测试在第二轮修复后通过；真实 TUN 授权 Activity 另有不启动 Service 的本地回归，最终总数以下一轮汇总为准。
+
 ## 数据与设备边界
 
 前序使用 Gradle `connectedDebugAndroidTest` 时，运行器在清理阶段卸载了目标应用，造成 Android Keystore 原密钥无法随文件备份恢复。已重新安装并从本地备份还原配置和密文；文件一致不能证明密码可解密。需要用户重新输入密码时，必须如实说明。本轮不会用文件还原冒充密钥恢复。

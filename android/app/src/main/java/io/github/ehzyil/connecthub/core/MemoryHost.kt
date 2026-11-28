@@ -9,7 +9,7 @@ import io.github.ehzyil.connecthub.security.SecretVault
 
 // A transient command argument, never part of a snapshot, config or Bundle.
 internal class CredentialUpdate(val password: String, val totp: String, val saveCredentials: Boolean, val saveSessions: Boolean,
-                                val resetInvalidated: Boolean = false)
+                                val resetRequest: String = "")
 
 internal data class SessionKey(
     val pointID: String,
@@ -76,6 +76,7 @@ internal class MemoryHost(private val vault: SecretVault? = null) : Closeable {
     private val records = mutableMapOf<RecordKey, ByteArray>()
     private val transfers = mutableMapOf<String, Transfer>()
     private val failures = mutableMapOf<RecordKey, String>()
+    private var completedReset = ""
 
     @Synchronized
     fun bind(id: String) {
@@ -172,9 +173,11 @@ internal class MemoryHost(private val vault: SecretVault? = null) : Closeable {
     @Synchronized
     fun updateCredentials(pointID: String, update: CredentialUpdate) {
         requireCore(update.password.toByteArray(Charsets.UTF_8).size <= 16384 && update.totp.toByteArray(Charsets.UTF_8).size <= 16384, "secret_too_large")
-        if (update.resetInvalidated) {
+        if (update.resetRequest.isNotEmpty() && update.resetRequest != completedReset) {
+            requireCore(validID(update.resetRequest), "invalid_request")
             requireCore(scopes.containsKey(pointID), "scope_mismatch")
             vault?.resetInvalidated() ?: throw CoreFailure("storage_unavailable")
+            completedReset = update.resetRequest
             eraseWhere(secrets) { true }
             eraseWhere(records) { true }
             dropTransfers { true }

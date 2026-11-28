@@ -55,6 +55,7 @@ internal fun PointEditor(source: String?, enabled: Boolean, dismiss: () -> Unit,
     var saveCredentials by rememberSaveable(draftID) { mutableStateOf(status?.saveCredentials ?: false) }
     var saveSessions by rememberSaveable(draftID) { mutableStateOf(status?.saveSessions ?: false) }
     var resetInvalidated by remember(draftID) { mutableStateOf(false) }
+    val resetRequest = remember(draftID) { UUID.randomUUID().toString() }
     var domains by rememberSaveable(draftID) { mutableStateOf(point.optJSONArray("internalDomains")?.let { list -> (0 until list.length()).joinToString("\n") { list.getString(it) } }.orEmpty()) }
     var remoteDNS by rememberSaveable(draftID) { mutableStateOf(point.optString("remoteDNS")) }
     var pin by rememberSaveable(draftID) { mutableStateOf(point.optString("certificateSHA256")) }
@@ -99,7 +100,7 @@ internal fun PointEditor(source: String?, enabled: Boolean, dismiss: () -> Unit,
             .put("certificateSHA256", pinValue).put("healthTarget", health.trim())
             .put("socksPort", 0).put("autoConnect", false).put("inPool", inPool)
         connectAfterSave = connect
-        operation = save(next.toString(), server.trim(), CredentialUpdate(if (passwordLogin) password else "", if (passwordLogin) totp else "", saveCredentials, saveSessions, resetInvalidated))
+        operation = save(next.toString(), server.trim(), CredentialUpdate(if (passwordLogin) password else "", if (passwordLogin) totp else "", saveCredentials, saveSessions, if (resetInvalidated) resetRequest else ""))
     }
     FormPage(if (source == null) "添加接入点" else "编辑接入点", dismiss, footer = {
         val connect = source == null || connectOnSave

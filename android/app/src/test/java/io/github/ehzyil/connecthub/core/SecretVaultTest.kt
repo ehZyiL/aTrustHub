@@ -23,8 +23,13 @@ import javax.crypto.SecretKey
 class SecretVaultTest {
     private class TestKeys : VaultKeys {
         var value: SecretKey? = null
+        var failCreation = false
         override fun current() = value
-        override fun create(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { value = it }
+        override fun create(): SecretKey {
+            value = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            if (failCreation) { failCreation = false; throw java.io.IOException("fixture") }
+            return value!!
+        }
         override fun delete() { value = null }
     }
     private lateinit var directory: File
@@ -63,7 +68,7 @@ class SecretVaultTest {
             assertFalse(host.passwordAvailable("one"))
             failure("storage_key_invalidated") { host.updateCredentials("one", CredentialUpdate("new-one", "", true, true)) }
             for ((name, bytes) in ciphertext) assertArrayEquals(bytes, File(directory, "secret-vault/$name").readBytes())
-            host.updateCredentials("one", CredentialUpdate("new-one", "", true, true, resetInvalidated = true))
+            host.updateCredentials("one", CredentialUpdate("new-one", "", true, true, resetRequest = "confirmed-reset"))
             assertArrayEquals("new-one".toByteArray(), vault.load(scope(0), "password"))
             assertFalse(host.passwordAvailable("two"))
             assertEquals(false to false, host.policy("two"))
@@ -79,6 +84,21 @@ class SecretVaultTest {
         vault.save(scope(0), "password", "healthy".toByteArray())
         failure("invalid_request") { vault.resetInvalidated() }
         assertArrayEquals("healthy".toByteArray(), vault.load(scope(0), "password"))
+    }
+
+    @Test fun completedResetIsNotRepeatedWhenFirstWriteFailsAndTheEditorRetries() {
+        val vault = SecretVault(context, keys = keys)
+        vault.policy(scope(0), true, true)
+        vault.save(scope(0), "password", "old".toByteArray())
+        keys.delete()
+        MemoryHost(vault).use { host ->
+            host.updateScopes(config)
+            keys.failCreation = true
+            val update = CredentialUpdate("replacement", "", true, true, resetRequest = "confirmed-reset")
+            failure("not_persisted") { host.updateCredentials("one", update) }
+            host.updateCredentials("one", update)
+            assertArrayEquals("replacement".toByteArray(), vault.load(scope(0), "password"))
+        }
     }
 
     @Test fun blankEditorFieldsPreserveEncryptedPasswordAndTotp() {

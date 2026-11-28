@@ -10,6 +10,8 @@ on:
       - "internal/**"
       - "third_party/zju-connect"
       - "scripts/buildtool/**"
+      - "scripts/android.*"
+      - "scripts/test_android.py"
       - "packaging/build-inputs.json"
       - "go.mod"
       - "go.sum"
@@ -50,8 +52,8 @@ jobs:
           go run ./internal/workeripc/cmd/protogen -check -src third_party/zju-connect/internal/desktop/protocol.go -out ./internal/workeripc/protocol.go
           go test -mod=readonly -race ./internal/appcore/... ./internal/coreipc/... ./internal/androidcore/... ./internal/vpn/... ./internal/store ./internal/dnsmapping ./internal/netpolicy ./internal/packetstack ./internal/components ./internal/workeripc ./internal/routing ./internal/proxy ./scripts/buildtool ./tests/e2e
           go -C third_party/zju-connect test -mod=readonly ./underlay ./client/atrust/... ./internal/desktop
-      - name: Compile real Android entry and audit selected dependencies
-        run: go run ./scripts/buildtool -os android -arch arm64 -profile android-core -out build/android/core
+      - name: Test Android packaging and safe device automation
+        run: python3 -m unittest discover -s scripts -p test_android.py -v
       - uses: actions/setup-java@v4
         with:
           distribution: zulu
@@ -60,7 +62,7 @@ jobs:
       - name: Install locked SDK packages
         run: sdkmanager "platforms;android-${{ steps.inputs.outputs.compile_sdk }}" "build-tools;${{ steps.inputs.outputs.build_tools }}"
       - name: Package debug and unsigned release candidates
-        run: ./android/gradlew -p android :app:probeReceipt :app:releaseReceipt :app:assembleDebugAndroidTest :app:lintDebug :app:lintRelease --console=plain
+        run: ./scripts/android.sh test --variant all
       - uses: actions/upload-artifact@v4
         with:
           name: android-candidates-and-evidence

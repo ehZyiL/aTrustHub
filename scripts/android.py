@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 
@@ -141,18 +142,51 @@ def device(args, env):
 
 
 def backup(command):
-    installed = run([*command, "shell", "pm", "path", PACKAGE], capture=True).strip()
-    if not installed:
+    installed = run([*command, "shell", "pm", "list", "packages", PACKAGE], capture=True).splitlines()
+    if f"package:{PACKAGE}" not in installed:
         return
     # Back up outside the repository; never print private data. run-as fails
     # closed for a non-debuggable installation. Keystore keys are not exported.
     folder = Path(tempfile.mkdtemp(prefix="connect-hub-device-backup-"))
     folder.chmod(0o700)
     target = folder / "private-data.tar"
-    with target.open("xb") as output:
-        target.chmod(0o600)
-        run([*command, "exec-out", "run-as", PACKAGE, "tar", "-cf", "-", "."], stdout=output)
+    try:
+        with target.open("xb") as output:
+            target.chmod(0o600)
+            # Shell v2 propagates the run-as/tar exit status. exec-out does not.
+            run([*command, "shell", "-T", "run-as", PACKAGE, "tar", "-cf", "-", "."], stdout=output)
+        validate_backup(target)
+    except Exception:
+        target.unlink(missing_ok=True)
+        folder.rmdir()
+        raise
     print(f"Private backup (keep locally): {target}", flush=True)
+
+
+def validate_backup(target):
+    if target.stat().st_size not in range(1024, 512 * 1024 * 1024 + 1):
+        raise RuntimeError("Private backup is empty or exceeds size limit")
+    try:
+        count = 0
+        total = 0
+        with tarfile.open(target, mode="r:") as archive:
+            for entry in archive:
+                count += 1
+                if entry.isfile():
+                    total += entry.size
+                    if total > 512 * 1024 * 1024:
+                        raise RuntimeError("Private backup exceeds size limit")
+                    with archive.extractfile(entry) as source:
+                        remaining = entry.size
+                        while remaining:
+                            chunk = source.read(min(remaining, 65536))
+                            if not chunk:
+                                raise RuntimeError("Private backup is truncated")
+                            remaining -= len(chunk)
+        if not count:
+            raise RuntimeError("Private backup contains no entries")
+    except (tarfile.TarError, EOFError) as error:
+        raise RuntimeError("Private backup is unreadable or truncated") from error
 
 
 def require_idle(command):

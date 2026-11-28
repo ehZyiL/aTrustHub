@@ -8,8 +8,8 @@ class CoreStatusTest {
     @Test fun recoveryFailuresBeforeControllerAttachAppearInDiagnosticsOnce() {
         CoreStatus.recovery("stopped", "", "", 0, false)
         val before = CoreStatus.state.value.diagnostics.size
-        CoreStatus.recovery("failedProtected", "startup", "receipt_missing", 0, true)
-        CoreStatus.recovery("failedProtected", "startup", "receipt_missing", 0, true)
+        CoreStatus.recovery("failedProtected", "startup", "receipt_missing", 0, true, failure = "receipt_missing")
+        CoreStatus.recovery("failedProtected", "startup", "receipt_missing", 0, true, failure = "receipt_missing")
         val records = CoreStatus.state.value.diagnostics
         assertEquals(before + 1, records.size)
         assertEquals("core.recovery", records.last().operation)
@@ -21,6 +21,20 @@ class CoreStatusTest {
         CoreStatus.recordDiagnostic("platform.probe", "native_missing")
         assertEquals("platform.probe", CoreStatus.state.value.diagnostics.last().operation)
         assertEquals("native_missing", CoreStatus.state.value.diagnostics.last().code)
+    }
+
+    @Test fun latestRecoveryFailureIsIndependentOfHistoricalFirstCause() {
+        CoreStatus.recovery("stopped", "", "", 0, false)
+        CoreStatus.recovery("failedProtected", "first", "receipt_missing", 0, true, failure = "receipt_missing")
+        val before = CoreStatus.state.value.diagnostics.size
+        CoreStatus.recovery("running", "recovered", "receipt_missing", 0, true)
+        assertEquals("", CoreStatus.state.value.recoveryFailure)
+        assertEquals(before, CoreStatus.state.value.diagnostics.size)
+        CoreStatus.recovery("failedProtected", "new failure", "receipt_missing", 0, true, failure = "storage_corrupt")
+        assertEquals("receipt_missing", CoreStatus.state.value.firstFailure)
+        assertEquals("storage_corrupt", CoreStatus.state.value.recoveryFailure)
+        assertEquals("storage_corrupt", CoreStatus.state.value.diagnostics.last().code)
+        CoreStatus.recovery("stopped", "", "", 0, false)
     }
 
     @Test fun pointFailuresAreLoggedOncePerStateTransition() {

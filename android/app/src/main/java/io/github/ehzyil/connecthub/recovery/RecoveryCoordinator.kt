@@ -60,6 +60,7 @@ internal class RecoveryCoordinator(
     private var work: Job? = null
     private var observation: Job? = null
     private var firstFailure = ""
+    private var currentFailure = ""
     private val crashes = ArrayDeque<Long>()
     private var pendingAuthentication = 0
     @Volatile private var waitingForUnlock = false
@@ -109,12 +110,16 @@ internal class RecoveryCoordinator(
     fun accepts(token: Long) = !closed.get() && activeRun == token
 
     @Synchronized
-    private fun remember(code: String) { if (firstFailure.isEmpty()) firstFailure = code }
+    private fun remember(code: String) {
+        if (firstFailure.isEmpty()) firstFailure = code
+        currentFailure = code
+    }
 
     @Synchronized
     private fun status(state: String, detail: String, attempt: Int = 0, nextRetryAt: Long = 0) {
         if (closed.get() && state != "stopped") return
-        CoreStatus.recovery(state, detail, firstFailure, attempt, intent.enabled, owner, nextRetryAt)
+        if (state in setOf("starting", "running", "stopped")) currentFailure = ""
+        CoreStatus.recovery(state, detail, firstFailure, attempt, intent.enabled, owner, nextRetryAt, failure = currentFailure)
         waitingForUnlock = state == "waitingForUnlock"
         publish(detail, pendingAuthentication)
     }

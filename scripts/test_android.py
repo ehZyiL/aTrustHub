@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import tarfile
 import unittest
 import warnings
 from unittest.mock import patch
@@ -143,6 +144,42 @@ class AndroidBuildTest(unittest.TestCase):
             self.assertEqual(2, run.call_count)
             for call in run.call_args_list:
                 self.assertEqual(["install", "-r", "-t"], call.args[0][3:6])
+
+    def test_failed_or_empty_backup_stops_without_claiming_success(self):
+        for remote_failure in (False, True):
+            folder = self.root / str(remote_failure)
+            folder.mkdir()
+            calls = []
+
+            def fake_run(command, **kwargs):
+                calls.append(command)
+                if kwargs.get("capture"):
+                    return f"package:{android.PACKAGE}\n"
+                self.assertEqual(["shell", "-T", "run-as"], command[1:4])
+                if remote_failure:
+                    raise RuntimeError("remote tar failure")
+                kwargs["stdout"].write(b"not a tar")
+
+            with patch.object(android, "run", side_effect=fake_run), \
+                    patch.object(android.tempfile, "mkdtemp", return_value=str(folder)), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                with self.assertRaises(RuntimeError):
+                    android.backup(["adb"])
+                self.assertNotIn("Private backup", output.getvalue())
+                self.assertFalse(folder.exists())
+                self.assertEqual(2, len(calls))
+
+    def test_backup_reads_all_payload_and_rejects_truncation(self):
+        target = self.root / "backup.tar"
+        payload = b"fixture-private-data" * 100
+        with tarfile.open(target, "w") as archive:
+            info = tarfile.TarInfo("./no_backup/app-core/config.json")
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+        android.validate_backup(target)
+        target.write_bytes(target.read_bytes()[:1024])
+        with self.assertRaises(RuntimeError):
+            android.validate_backup(target)
 
 
 if __name__ == "__main__":

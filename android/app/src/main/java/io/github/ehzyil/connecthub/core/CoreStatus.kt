@@ -61,6 +61,7 @@ data class CoreSnapshot(
     val tunFailure: String = "",
     val recoveryState: String = "stopped",
     val firstFailure: String = "",
+    val recoveryFailure: String = "",
     val recoveryAttempt: Int = 0,
     val recoveryEnabled: Boolean = false,
     val resources: ResourcePage? = null,
@@ -116,13 +117,15 @@ object CoreStatus {
     }
 
     @Synchronized
-    internal fun recovery(state: String, detail: String, firstFailure: String, attempt: Int, enabled: Boolean, owner: String? = null, nextRetryAt: Long = 0) {
+    internal fun recovery(state: String, detail: String, firstFailure: String, attempt: Int, enabled: Boolean, owner: String? = null, nextRetryAt: Long = 0,
+                          failure: String = "") {
         if (owner != null && recoveryOwner != owner) return
-        if (firstFailure.isNotEmpty() && (mutable.value.firstFailure != firstFailure || mutable.value.recoveryState != state || mutable.value.recoveryAttempt != attempt)) {
-            recordDiagnostic("core.recovery", firstFailure)
+        val currentFailure = if (state in setOf("running", "stopped")) "" else failure
+        if (currentFailure.isNotEmpty() && mutable.value.recoveryFailure != currentFailure) {
+            recordDiagnostic("core.recovery", currentFailure)
         }
         mutable.value = mutable.value.copy(active = state != "stopped", recoveryState = state, detail = detail,
-            firstFailure = firstFailure, recoveryAttempt = attempt, recoveryEnabled = enabled, nextRetryAt = nextRetryAt,
+            firstFailure = firstFailure, recoveryFailure = currentFailure, recoveryAttempt = attempt, recoveryEnabled = enabled, nextRetryAt = nextRetryAt,
             ready = mutable.value.ready && state == "running")
     }
 

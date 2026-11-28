@@ -15,6 +15,7 @@ internal fun failureMessage(code: String): String = when (code) {
     "not_persisted", "storage_unavailable" -> "登录信息未能保存到设备，请检查存储设置后重试。"
     "no_credentials", "credentials_required", "not_found" -> "缺少可用的登录信息，请补充账号或密码。"
     "authentication_failed", "auth_failed", "invalid_credentials" -> "身份验证未通过，请检查登录信息后重试。"
+    "action_required" -> "连接需要处理。请在编辑接入点中检查登录信息，再重试连接。"
     "gateway_certificate" -> "网关证书校验失败。请核对证书指纹后再连接。"
     "receipt_missing", "receipt_invalid", "native_missing", "native_checksum" -> "安装包的连接组件缺失或校验失败，请安装完整构建的版本。已有接入点保留。"
     "probe_failed" -> "平台探针未通过，请在诊断中查看结果码并检查安装包。"

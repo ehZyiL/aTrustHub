@@ -44,7 +44,7 @@ internal fun HubSettingsPage(state: CoreSnapshot, probe: ProbeSnapshot, enabled:
             Text(recoveryLabel(state.recoveryState))
             if (state.recoveryAttempt > 0) Text("当前恢复尝试：${state.recoveryAttempt}")
             if (state.recoveryState == "backoff") Text(if (remaining > 0) "约 $remaining 秒后重试" else "正在准备下一次重试")
-            if (state.firstFailure.isNotEmpty()) Text(failureMessage(state.firstFailure), color = MaterialTheme.colorScheme.error)
+            if (state.recoveryFailure.isNotEmpty()) Text(failureMessage(state.recoveryFailure), color = MaterialTheme.colorScheme.error)
             if (!state.active && !probe.running) OutlinedButton(onClick = start, modifier = Modifier.fillMaxWidth()) { Text("准备连接") }
             if (state.active && !state.ready) OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text("重试恢复") }
             if (state.active || probe.running) OutlinedButton(onClick = { confirmingStop = true }, modifier = Modifier.fillMaxWidth()) { Text("停止全部连接") }
@@ -58,6 +58,7 @@ internal fun HubSettingsPage(state: CoreSnapshot, probe: ProbeSnapshot, enabled:
         if (tools) {
             SectionCard("平台与核心状态") {
                 Text(state.detail)
+                if (state.firstFailure.isNotEmpty()) Text("首次恢复错误（历史）：${state.firstFailure}")
                 Text("配置版本 ${state.revision}")
                 Text(probe.detail)
                 OutlinedButton(enabled = !state.active && !probe.running, onClick = startProbe) { Text("启动平台探针") }

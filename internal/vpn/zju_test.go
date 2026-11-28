@@ -77,6 +77,12 @@ func TestRecoveryFailureCodeRecognizesGatewayCertificate(t *testing.T) {
 	}
 }
 
+func TestRecoveryFailureCodeAuthenticationRejectionNeedsUserAction(t *testing.T) {
+	if got := RecoveryFailureCode(errors.New("网关拒绝认证，错误码 1，请检查密码或验证码")); got != "action_required" {
+		t.Fatalf("authentication rejection code = %q", got)
+	}
+}
+
 func TestConnectToClosedPortFails(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

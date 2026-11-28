@@ -4,6 +4,8 @@
 
 2026-11-28 用户要求先实现后续任务、暂停测试；以下命令是后续复现入口，本轮不执行构建、测试、安装或 VPN 操作。
 
+[W14 评估记录](../docs/plans/android-w14-refactor-evaluation-2026-11-28.md) 已整理已有静态体积/依赖/符号数据。当前保留两套栈、aTrust/EC 进程分工和桌面退出模型；完整运行资源测量与替代试验另行开展。
+
 构建输入由 [单一版本锁](../packaging/build-inputs.json) 维护。要求 JDK 17、Android SDK platform 36 / build-tools 36.0.0、固定 Go 工具链及已初始化的内核子模块；不使用全局最新版本替代锁定值。
 
 在产品根目录执行打包：

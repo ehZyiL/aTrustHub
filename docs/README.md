@@ -93,6 +93,7 @@ docs/
 | [plans/android-w11-recovery-2026-11-27.md](plans/android-w11-recovery-2026-11-27.md) | W11 网络/核心恢复、显式意图、有限重试、自动接管更新和共享关闭期限；构建完成，G4 待验 |
 | [plans/android-w12-ui-2026-11-27.md](plans/android-w12-ui-2026-11-27.md) | W12 接入点 CRUD、资源和应用开关、路由预览、应用选择及安全诊断；设备认证矩阵 G5 待验 |
 | [plans/android-w13-delivery-2026-11-28.md](plans/android-w13-delivery-2026-11-28.md) | W13 debug/未签名 release、来源收据、CI、边界修复及已有回归/设备结果；完整验收与测试签名待补，本轮暂停新增测试 |
+| [plans/android-w14-refactor-evaluation-2026-11-28.md](plans/android-w14-refactor-evaluation-2026-11-28.md) | W14 两套 gVisor 的已有依赖/文件/符号采样，R8–R10 保留决策和后续立项条件；运行资源测量及替代试验未完成 |
 | [plans/p0-baseline-2026-11-26.md](plans/p0-baseline-2026-11-26.md) | 统一构建入口、固定来源、首次内存对照、生命周期反馈与后续预算（阶段性证据） |
 | [plans/p1-lifecycle-2026-11-26.md](plans/p1-lifecycle-2026-11-26.md) | 按需启停、取消与任务退出、十轮回归、P1 内存复测及平台限制 |
 | [plans/p5-relay-process-2026-11-27.md](plans/p5-relay-process-2026-11-27.md) | Relay 子进程边界、授权数据通道、按需发现生命周期与自动验证结果 |

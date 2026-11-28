@@ -71,6 +71,12 @@ func TestFriendlyConnectError(t *testing.T) {
 	}
 }
 
+func TestRecoveryFailureCodeRecognizesGatewayCertificate(t *testing.T) {
+	if got := RecoveryFailureCode(errors.New("网关证书指纹不匹配")); got != "gateway_certificate" {
+		t.Fatalf("certificate failure code = %q", got)
+	}
+}
+
 func TestConnectToClosedPortFails(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

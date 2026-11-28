@@ -89,6 +89,34 @@ class AndroidBoundaryTest {
         assertArrayEquals(original, target.readBytes())
     }
 
+    @Test fun editorCredentialUpdateEncryptsSecretsAndBlankFieldsPreserveThem() {
+        assumeFalse("unlock the device to exercise Keystore", context.getSystemService(KeyguardManager::class.java).isDeviceLocked)
+        val vault = SecretVault(context, alias)
+        val host = MemoryHost(vault)
+        val config = JSONObject().put("points", JSONArray().put(JSONObject().put("id", "point").put("name", "Fixture")
+            .put("protocol", "easyconnect").put("server", "vpn.example").put("port", 443).put("username", "fixture")))
+        try {
+            host.updateScopes(config)
+            val key = SessionKey.point(config.getJSONArray("points").getJSONObject(0))
+            host.updateCredentials("point", CredentialUpdate("fixture-secret", "fixture-totp", true, true))
+            assertArrayEquals("fixture-secret".toByteArray(), vault.load(key, "password"))
+            assertArrayEquals("fixture-totp".toByteArray(), vault.load(key, "totp"))
+            host.updateCredentials("point", CredentialUpdate("", "", true, true))
+            assertArrayEquals("fixture-secret".toByteArray(), vault.load(key, "password"))
+            assertArrayEquals("fixture-totp".toByteArray(), vault.load(key, "totp"))
+            host.updateCredentials("point", CredentialUpdate("", "", false, false))
+            assertFalse(vault.allows(key, "password"))
+            assertFalse(vault.allows(key, "auth"))
+            val restarted = MemoryHost(vault)
+            restarted.use {
+                it.updateScopes(config)
+                assertFalse(it.passwordAvailable("point"))
+            }
+        } finally {
+            host.close()
+        }
+    }
+
     @Test fun strictParserRejectsDuplicateNestedFieldsAndBadUtf8() {
         for (data in listOf("{\"x\":1,\"x\":2}".toByteArray(), "{\"x\":{\"s\":1,\"s\":2}}".toByteArray(), byteArrayOf(123,34,0xc3.toByte(),34,58,49,125))) {
             assertTrue(runCatching { parseJSON(data) }.isFailure)

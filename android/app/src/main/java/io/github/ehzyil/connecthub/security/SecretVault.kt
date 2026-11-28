@@ -30,7 +30,27 @@ import javax.crypto.spec.GCMParameterSpec
 
 // The key remains in AndroidKeyStore. Go receives only requested plaintext
 // over private IPC; it never receives key bytes, aliases or encrypted files.
-internal class SecretVault(context: Context, private val keyAlias: String = "connect-hub.vault.aes-gcm.v1") {
+internal interface VaultKeys {
+    fun current(): SecretKey?
+    fun create(): SecretKey
+    fun delete()
+}
+
+private class AndroidVaultKeys(private val alias: String) : VaultKeys {
+    private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    override fun current() = store().getKey(alias, null) as? SecretKey
+    override fun delete() { store().deleteEntry(alias) }
+    override fun create(): SecretKey {
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true).build())
+        return generator.generateKey()
+    }
+}
+
+internal class SecretVault(context: Context, keyAlias: String = "connect-hub.vault.aes-gcm.v1",
+                           private val keys: VaultKeys = AndroidVaultKeys(keyAlias)) {
     private val context = context.applicationContext
     private val directory = File(context.noBackupFilesDir, "secret-vault")
     private val identity = AtomicFile(File(directory, "installation.bin"))
@@ -61,16 +81,34 @@ internal class SecretVault(context: Context, private val keyAlias: String = "con
     }
 
     private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val current = store.getKey(keyAlias, null)
-        if (current is SecretKey) return current
+        keys.current()?.let { return it }
         // Never rotate a missing key over ciphertext and call it an empty store.
         requireCore(directory.listFiles()?.none { it.name.matches(Regex("[a-f0-9]{64}\\.(password|totp|auth|resource)\\.bin(\\.(bak|new))?")) } == true, "storage_key_invalidated")
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        generator.init(KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true).build())
-        return generator.generateKey()
+        return keys.create()
+    }
+
+    // Called only after the editor explicitly confirms the device-wide reset.
+    // A healthy key must never be removed as a way to repair unrelated errors.
+    @Synchronized
+    fun resetInvalidated() = operation {
+        val invalidated = try {
+            val current = keys.current()
+            if (current == null) true else {
+                Cipher.getInstance("AES/GCM/NoPadding").init(Cipher.ENCRYPT_MODE, current)
+                false
+            }
+        } catch (_: KeyPermanentlyInvalidatedException) { true
+        } catch (_: UnrecoverableKeyException) { true }
+        requireCore(invalidated, "invalid_request")
+        val files = directory.listFiles() ?: throw CoreFailure("storage_unavailable")
+        for (file in files) {
+            if (file.name.matches(Regex("[a-f0-9]{64}\\.(password|totp|auth|resource)\\.bin(\\.(bak|new))?"))) {
+                requireCore(file.delete(), "not_persisted")
+            }
+        }
+        writeAtomic(policies, "{}".toByteArray(Charsets.UTF_8))
+        policy = JSONObject()
+        keys.delete()
     }
 
     private fun scopeBytes(scope: SessionKey): ByteArray {

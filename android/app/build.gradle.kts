@@ -36,7 +36,7 @@ check(providers.gradleProperty("requireReleaseSigning").orNull != "true" || exte
 val buildProbeNative by tasks.registering(Exec::class) {
     workingDir(repositoryRoot)
     val arguments = mutableListOf(
-        "go", "run", "./scripts/buildtool", "-os", "android", "-arch", "arm64",
+        providers.environmentVariable("GO").orElse("go").get(), "run", "./scripts/buildtool", "-os", "android", "-arch", "arm64",
         "-profile", "android-core", "-out", nativeOutput.absolutePath,
     )
     if (providers.gradleProperty("developmentNative").orNull == "true") arguments.add("-development")
@@ -47,8 +47,27 @@ val buildProbeNative by tasks.registering(Exec::class) {
     outputs.upToDateWhen { false }
 }
 
-val probeAssets by tasks.registering(Sync::class) {
+val verifyNativeBundle by tasks.registering {
     dependsOn(buildProbeNative)
+    doLast {
+        val receipt = nativeOutput.resolve("build-manifest.json")
+        check(receipt.isFile && receipt.length() in 1..65536) { "Missing or invalid native build receipt; build the android-core profile first" }
+        val manifest = JsonSlurper().parse(receipt) as Map<*, *>
+        check(manifest["schema"] == 2 && manifest["target"] == "android/arm64") { "Incompatible native build receipt" }
+        fun digest(file: File) = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        check(manifest["inputs_sha256"] == digest(repositoryRoot.resolve("packaging/build-inputs.json"))) { "Native inputs changed; rebuild the android-core profile" }
+        val hashes = manifest["sha256"] as? Map<*, *> ?: error("Native receipt has no hashes")
+        for (name in listOf("libandroid_probe.so", "libapp_core.so", "libconnect_hub_worker.so")) {
+            val path = "jniLibs/arm64-v8a/$name"
+            val binary = nativeOutput.resolve(path)
+            check(binary.isFile && binary.length() in 1..(128L shl 20)) { "Missing native component: $name" }
+            check(hashes[path] == digest(binary)) { "Native checksum mismatch: $name" }
+        }
+    }
+}
+
+val probeAssets by tasks.registering(Sync::class) {
+    dependsOn(verifyNativeBundle)
     from(nativeOutput) { include("build-manifest.json") }
     into(layout.buildDirectory.dir("generated/probeAssets"))
 }

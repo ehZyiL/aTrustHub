@@ -12,6 +12,8 @@ import (
 // errors require user action; no retry policy depends on localized log text.
 func RecoveryFailureCode(err error) string {
 	switch {
+	case err != nil && IsGatewayCertificateError(err.Error()):
+		return "gateway_certificate"
 	case errors.Is(err, contract.ErrSessionKeyInvalidated):
 		return "storage_key_invalidated"
 	case errors.Is(err, contract.ErrSessionLocked):

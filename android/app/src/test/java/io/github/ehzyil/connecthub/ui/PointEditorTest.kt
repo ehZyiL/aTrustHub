@@ -13,6 +13,8 @@ import androidx.compose.ui.test.performTextReplacement
 import org.json.JSONObject
 import io.github.ehzyil.connecthub.core.CommandResult
 import io.github.ehzyil.connecthub.core.CoreSnapshot
+import io.github.ehzyil.connecthub.core.CredentialUpdate
+import io.github.ehzyil.connecthub.core.PointStatus
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -36,18 +38,21 @@ class PointEditorTest {
         var address = ""
         var closed = false
         val state = mutableStateOf(CoreSnapshot())
-        compose.setContent { HubTheme { PointEditor(source.toString(), true, { closed = true }, { text, input ->
-            saved = JSONObject(text); address = input; "save"
+        var credentials: CredentialUpdate? = null
+        compose.setContent { HubTheme { PointEditor(source.toString(), true, { closed = true }, { text, input, update ->
+            saved = JSONObject(text); address = input; credentials = update; "save"
         }, state.value) } }
         compose.onNodeWithTag("point-name").assertIsDisplayed().performTextReplacement("新名称")
         compose.onNodeWithTag("save-point").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals("新名称", saved.getString("name"))
+            assertEquals("fixture", saved.getString("username"))
             assertEquals(source.getString("certificateSHA256"), saved.getString("certificateSHA256"))
             assertEquals("10.0.0.53", saved.getString("remoteDNS"))
             assertEquals(1234, saved.getInt("createdAt"))
             assertEquals("app", saved.getJSONArray("disabledApps").getString(0))
             assertEquals("vpn.example:443", address)
+            assertEquals("", credentials?.password)
             assertEquals(false, closed)
             state.value = state.value.copy(operations = listOf(CommandResult("save", "point.save", "point", "accepted")))
         }
@@ -65,13 +70,38 @@ class PointEditorTest {
     @Test fun failedSaveKeepsDraftAndAllowsRetry() {
         val state = mutableStateOf(CoreSnapshot())
         var closed = false
-        compose.setContent { HubTheme { PointEditor(source.toString(), true, { closed = true }, { _, _ -> "save" }, state.value) } }
+        compose.setContent { HubTheme { PointEditor(source.toString(), true, { closed = true }, { _, _, _ -> "save" }, state.value) } }
         compose.onNodeWithTag("point-name").performTextReplacement("尚未保存")
         compose.onNodeWithTag("save-point").performClick()
         compose.runOnIdle { state.value = state.value.copy(operations = listOf(CommandResult("save", "point.save", "point", "failed", "not_persisted"))) }
         compose.onNodeWithText(failureMessage("not_persisted")).assertIsDisplayed()
         compose.onNodeWithText("尚未保存").assertIsDisplayed()
         compose.runOnIdle { assertEquals(false, closed) }
+    }
+
+    @Test fun certificateRepairAutomaticallyReadsAndShowsCertificateSection() {
+        val requests = mutableListOf<Triple<String, String, String>>()
+        compose.setContent { HubTheme { PointEditor(source.toString(), true, {}, state = CoreSnapshot(),
+            readCertificateOnOpen = true, inspectGateway = { address, protocol, kind ->
+                requests += Triple(address, protocol, kind)
+                "inspection"
+            }) } }
+        compose.onNodeWithText("服务器证书").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(listOf(Triple("vpn.example:443", "easyconnect", "certificate")), requests)
+        }
+    }
+
+    @Test fun failedEasyConnectShowsCertificateProbeActionWithoutAssumingCause() {
+        var repairRequested = false
+        val point = PointStatus("point", "测试网关", "easyconnect", "error", 1, "", true,
+            failureCode = "action_required")
+        compose.setContent { HubTheme { ConnectionCard(CoreSnapshot(active = true, ready = true), point, true,
+            connect = {}, edit = {}, repairCertificate = { repairRequested = true }, delete = {}, capture = {}, pin = {}, pinned = false) } }
+
+        compose.onNodeWithText("若连接失败与证书有关，可读取证书并核对指纹。").assertIsDisplayed()
+        compose.onNodeWithText("读取网关证书").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(true, repairRequested) }
     }
 
     @Test fun recreationRestoresNonSecretEditorDraft() {

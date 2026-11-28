@@ -32,6 +32,17 @@ data class ServiceProbeTarget(val address: String, val connected: Boolean, val m
 data class ServiceProbeStatus(val pointID: String, val generation: Long, val version: String, val applicationID: String, val targets: List<ServiceProbeTarget>,
     val operationID: String = "", val revision: Long = 0)
 data class SafeDiagnostic(val time: Long, val operation: String, val code: String)
+
+internal fun pointFailureDiagnostics(previous: List<PointStatus>, current: List<PointStatus>, time: Long): List<SafeDiagnostic> {
+    val oldByID = previous.associateBy { it.id }
+    return current.mapNotNull { point ->
+        if (point.failureCode.isEmpty()) return@mapNotNull null
+        val old = oldByID[point.id]
+        if (old?.generation == point.generation && old.state == point.state && old.failureCode == point.failureCode) null
+        else SafeDiagnostic(time, "point.connect", point.failureCode)
+    }
+}
+
 data class CoreSnapshot(
     val active: Boolean = false,
     val ready: Boolean = false,
@@ -107,6 +118,9 @@ object CoreStatus {
     @Synchronized
     internal fun recovery(state: String, detail: String, firstFailure: String, attempt: Int, enabled: Boolean, owner: String? = null, nextRetryAt: Long = 0) {
         if (owner != null && recoveryOwner != owner) return
+        if (firstFailure.isNotEmpty() && (mutable.value.firstFailure != firstFailure || mutable.value.recoveryState != state || mutable.value.recoveryAttempt != attempt)) {
+            recordDiagnostic("core.recovery", firstFailure)
+        }
         mutable.value = mutable.value.copy(active = state != "stopped", recoveryState = state, detail = detail,
             firstFailure = firstFailure, recoveryAttempt = attempt, recoveryEnabled = enabled, nextRetryAt = nextRetryAt,
             ready = mutable.value.ready && state == "running")
@@ -116,12 +130,24 @@ object CoreStatus {
     private fun controller() = target?.get()
 
     @Synchronized
-    fun preparationFailure(code: String) { mutable.value = mutable.value.copy(preparationFailure = code) }
+    fun preparationFailure(code: String) {
+        if (code.isNotEmpty()) recordDiagnostic("vpn.prepare", code)
+        mutable.value = mutable.value.copy(preparationFailure = code)
+    }
+
+    @Synchronized
+    internal fun recordDiagnostic(operation: String, code: String) {
+        mutable.value = mutable.value.copy(diagnostics = (mutable.value.diagnostics + SafeDiagnostic(System.currentTimeMillis(), operation, code)).takeLast(200))
+    }
 
     fun updateConfig(config: String) { controller()?.updateConfig(config) }
     private fun unavailable(operation: String, pointID: String): String {
         val result = CommandResult(newID(), operation, pointID, "failed", "core_unavailable")
-        synchronized(this) { mutable.value = mutable.value.copy(operations = (mutable.value.operations + result).takeLast(32)) }
+        val event = SafeDiagnostic(System.currentTimeMillis(), operation, "core_unavailable")
+        synchronized(this) { mutable.value = mutable.value.copy(
+            operations = (mutable.value.operations + result).takeLast(32),
+            diagnostics = (mutable.value.diagnostics + event).takeLast(200),
+        ) }
         return result.id
     }
 
@@ -138,6 +164,8 @@ object CoreStatus {
     fun saveRecoveryIntent(enabled: Boolean) { controller()?.recovery(enabled) }
     fun savePoint(point: String): String = savePoint(point, "")
     fun savePoint(point: String, address: String): String = controller()?.savePoint(point, address) ?: unavailable("point.save", "")
+    internal fun savePoint(point: String, address: String, credentials: CredentialUpdate): String =
+        controller()?.savePoint(point, address, credentials) ?: unavailable("point.save", "")
     fun deletePoint(id: String): String = controller()?.deletePoint(id) ?: unavailable("point.delete", id)
     fun resources(id: String, offset: Int = 0) { controller()?.resources(id, offset) }
     fun services(id: String, offset: Int = 0) { controller()?.resources(id, offset, true) }

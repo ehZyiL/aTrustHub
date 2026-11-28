@@ -23,7 +23,9 @@ import java.util.concurrent.atomic.AtomicReference
 internal data class NativeReceipt(val core: File, val worker: File, val workerDigest: String) {
     companion object {
         fun verify(context: Context): NativeReceipt {
-            val receiptBytes = context.assets.open("build-manifest.json").use {
+            val receiptStream = try { context.assets.open("build-manifest.json") }
+                catch (_: java.io.FileNotFoundException) { throw CoreFailure("receipt_missing") }
+            val receiptBytes = receiptStream.use {
                 val result = ByteArrayOutputStream()
                 val buffer = ByteArray(4096)
                 while (true) {
@@ -56,6 +58,7 @@ internal data class NativeReceipt(val core: File, val worker: File, val workerDi
                 requireCore(actual == expected, "native_checksum")
                 return file to expected
             }
+            verifyFile("libandroid_probe.so")
             val core = verifyFile("libapp_core.so")
             val worker = verifyFile("libconnect_hub_worker.so")
             return NativeReceipt(core.first, worker.first, worker.second)

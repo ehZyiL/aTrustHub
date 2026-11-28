@@ -7,6 +7,10 @@ import java.io.Closeable
 import java.util.Locale
 import io.github.ehzyil.connecthub.security.SecretVault
 
+// A transient command argument, never part of a snapshot, config or Bundle.
+internal class CredentialUpdate(val password: String, val totp: String, val saveCredentials: Boolean, val saveSessions: Boolean,
+                                val resetInvalidated: Boolean = false)
+
 internal data class SessionKey(
     val pointID: String,
     val protocol: String,
@@ -159,9 +163,30 @@ internal class MemoryHost(private val vault: SecretVault? = null) : Closeable {
         val scope = scopes[pointID] ?: throw CoreFailure("scope_mismatch")
         if (vault == null) { requireCore(!credentials && !sessions, "not_persisted"); return }
         vault.policy(scope, credentials, sessions)
+        failures.keys.removeAll { it.scope == scope && if (it.kind in setOf("password", "totp")) !credentials else !sessions }
         // Enabling persistence explicitly saves existing in-memory material.
         for ((key, value) in secrets) if (key.scope == scope && credentials) persist(scope, key.kind, value)
         for ((key, value) in records) if (key.scope == scope && sessions) persist(scope, key.kind, value)
+    }
+
+    @Synchronized
+    fun updateCredentials(pointID: String, update: CredentialUpdate) {
+        requireCore(update.password.toByteArray(Charsets.UTF_8).size <= 16384 && update.totp.toByteArray(Charsets.UTF_8).size <= 16384, "secret_too_large")
+        if (update.resetInvalidated) {
+            requireCore(scopes.containsKey(pointID), "scope_mismatch")
+            vault?.resetInvalidated() ?: throw CoreFailure("storage_unavailable")
+            eraseWhere(secrets) { true }
+            eraseWhere(records) { true }
+            dropTransfers { true }
+            for (id in epochs.keys.toList()) epochs[id] = ++epoch
+            failures.clear()
+        }
+        policy(pointID, update.saveCredentials, update.saveSessions)
+        // Blank editor inputs preserve material for the current scope.
+        if (update.password.isNotEmpty()) setSecret(pointID, "password", update.password)
+        if (update.totp.isNotEmpty()) setSecret(pointID, "totp", update.totp)
+        val failure = storageFailure(pointID)
+        requireCore(failure.isEmpty(), failure)
     }
 
     private fun load(scope: SessionKey, kind: String, memory: Map<RecordKey, ByteArray>): ByteArray {

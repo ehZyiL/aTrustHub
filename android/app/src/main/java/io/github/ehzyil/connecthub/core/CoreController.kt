@@ -128,7 +128,7 @@ internal class CoreController(
         if (desired != revision) refreshConfig()
         val list = snapshot.getJSONArray("points")
         requireCore(list.length() <= 64)
-        points = (0 until list.length()).map { index ->
+        val nextPoints = (0 until list.length()).map { index ->
             val point = list.getJSONObject(index)
             val passwordAvailable = host.passwordAvailable(point.text("id"))
             PointStatus(point.text("id"), point.text("name"), point.text("protocol"), point.text("state"),
@@ -137,6 +137,8 @@ internal class CoreController(
                 host.storageFailure(point.text("id")), point.text("failureCode", ""), point.text("recoveryState", ""),
                 point.integer("recoveryAttempt", 0).toInt(), point.text("firstFailure", ""), passwordAvailable)
         }
+        pointFailureDiagnostics(points, nextPoints, System.currentTimeMillis()).forEach { diagnostic(it.operation, it.code) }
+        points = nextPoints
         val pending = snapshot.getJSONArray("pendingAuthentication")
         requireCore(pending.length() <= 8)
         val authentication = (0 until pending.length()).map { index ->
@@ -183,9 +185,15 @@ internal class CoreController(
             val generation = points.firstOrNull { it.id == pointID }?.generation ?: 0
             CoreStatus.update(this) { it.copy(operations = (it.operations.filterNot { value -> value.id == id } + CommandResult(id, operation, pointID, state, code, generation)).takeLast(32)) }
         }
-        if (!accepting.get()) { result("failed", "core_stopped"); onFailure("core_stopped"); return id }
+        if (!accepting.get()) {
+            diagnostic(operation, "core_stopped")
+            result("failed", "core_stopped")
+            onFailure("core_stopped")
+            return id
+        }
         if (scheduledCommands.incrementAndGet() > 8) {
             scheduledCommands.decrementAndGet()
+            diagnostic(operation, "busy")
             result("failed", "busy")
             onFailure("busy")
             CoreStatus.update(this) { it.copy(lastResult = "操作较多，请稍后重试") }
@@ -218,9 +226,11 @@ internal class CoreController(
                     }
                 }
             } catch (_: CancellationException) {
+                diagnostic(operation, "core_stopped")
                 result("failed", "core_stopped")
             } catch (failure: Throwable) {
                 val code = (failure as? CoreFailure)?.code ?: "operation_failed"
+                diagnostic(operation, code)
                 onFailure(code)
                 result("failed", code)
             } finally {
@@ -279,7 +289,7 @@ internal class CoreController(
         refreshConfig()
     }
 
-    fun savePoint(text: String, address: String = "") = submit("point.save") {
+    fun savePoint(text: String, address: String = "", credentials: CredentialUpdate? = null) = submit("point.save") {
         val point = parseJSON(text.toByteArray(Charsets.UTF_8), 65536) as JSONObject
         requireCore(validID(point.text("id")), "invalid_request")
         if (address.isNotEmpty()) {
@@ -291,6 +301,9 @@ internal class CoreController(
         val index = (0 until list.length()).firstOrNull { list.getJSONObject(it).text("id") == point.text("id") }
         if (index == null) list.put(point) else list.put(index, point)
         commitConfiguration(next.toString())
+        // Config validation establishes the canonical secret scope first.
+        // A secret write failure leaves the editor open for retry.
+        if (credentials != null) host.updateCredentials(point.text("id"), credentials)
     }
 
     fun deletePoint(id: String) = submit("point.delete", id) {

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.ehzyil.connecthub.core.CoreSnapshot
+import io.github.ehzyil.connecthub.core.CommandResult
 import io.github.ehzyil.connecthub.core.PointStatus
 import io.github.ehzyil.connecthub.core.ProbeSnapshot
 import org.json.JSONObject
@@ -64,37 +65,104 @@ class ConnectionFlowUiTest {
         compose.runOnIdle { assertEquals(0, starts) }
     }
 
-    @Test fun missingPasswordContinuesFromConnectionCardIntoLogin() {
+    @Test fun missingPasswordOpensTheConnectionEditor() {
         compose.setContent { HubTheme { HubScreen(CoreSnapshot(active = true, ready = true, config = configuration(), points = listOf(point)),
             ProbeSnapshot(), {}, {}, {}, {}, null) } }
         compose.onNodeWithTag("point-fixture").assertIsDisplayed().performClick()
-        compose.onNodeWithTag("connect-password").assertIsDisplayed()
-        compose.onNodeWithTag("connect-submit").assertIsDisplayed()
+        compose.onNodeWithTag("point-password").assertIsDisplayed()
+        compose.onNodeWithTag("save-point").assertIsDisplayed()
+        compose.onNodeWithText("登录信息").assertIsDisplayed()
     }
 
     @Test fun passwordIsClearedWhenPageStateIsRestored() {
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { HubTheme { ConnectPage(point, null, true, {}) } }
-        compose.onNodeWithTag("connect-password").performTextInput("fixture-password")
+        val source = JSONObject().put("id", point.id).put("name", point.name).put("server", "vpn.example")
+            .put("port", 443).put("protocol", point.protocol).put("username", "fixture").put("authMode", "psw")
+        restoration.setContent { HubTheme { PointEditor(source.toString(), true, {}) } }
+        compose.onNodeWithTag("point-password").performTextInput("fixture-password")
         // Password semantics expose the masked value on a real device.
-        assertTrue(compose.onNodeWithTag("connect-password").fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isNotEmpty())
+        assertTrue(compose.onNodeWithTag("point-password").fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isNotEmpty())
         restoration.emulateSavedInstanceStateRestore()
-        assertEquals("", compose.onNodeWithTag("connect-password").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        assertEquals("", compose.onNodeWithTag("point-password").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
     }
 
     @Test fun onlineGatewayWithoutTunDoesNotClaimCaptureIsEnabled() {
         val online = point.copy(state = "online")
         compose.setContent { HubTheme { ConnectionCard(CoreSnapshot(active = true, ready = true, tunState = "needs_update"), online, true,
-            {}, {}, {}, {}, {}, {}, {}, false) } }
+            {}, {}, {}, {}, {}, {}, false) } }
         compose.onNodeWithText("网关已登录，内网接管尚未就绪。").assertIsDisplayed()
         compose.onNodeWithText("网关已连接 · 正在同步接管").assertIsDisplayed()
+        compose.onNodeWithText("断开连接").assertIsDisplayed()
+        compose.onNodeWithText("接管哪些手机应用").assertDoesNotExist()
+        compose.onNodeWithText("退出登录并清除凭据").assertDoesNotExist()
+        compose.onNodeWithText("登录信息").assertDoesNotExist()
     }
 
     @Test fun passwordLoginRequiresAnAvailableOrEnteredPassword() {
-        compose.setContent { HubTheme { ConnectPage(point, null, true, {}) } }
-        compose.onNodeWithTag("connect-submit").assertIsNotEnabled()
-        compose.onNodeWithTag("connect-password").performTextInput("fixture-password")
-        compose.onNodeWithTag("connect-submit").assertIsEnabled()
+        val source = JSONObject().put("id", point.id).put("name", point.name).put("server", "vpn.example")
+            .put("port", 443).put("protocol", point.protocol).put("username", "fixture").put("authMode", "psw")
+        compose.setContent { HubTheme { PointEditor(source.toString(), true, {}, state = CoreSnapshot(), connectOnSave = true) } }
+        compose.onNodeWithTag("save-point").assertIsNotEnabled()
+        compose.onNodeWithTag("point-password").performTextInput("fixture-password")
+        compose.onNodeWithTag("save-point").assertIsEnabled()
+    }
+
+    @Test fun captureSettingsLiveUnderMoreMenuWhileCardShowsOnlyConnectionActions() {
+        var captureOpened = false
+        var edits = 0
+        val online = point.copy(state = "online")
+        compose.setContent { HubTheme { ConnectionCard(CoreSnapshot(active = true, ready = true, tunState = "running",
+            captureConfigured = true, appliedApplicationMode = "all"), online, true, {}, { edits++ }, {},
+            {}, { captureOpened = true }, {}, false) } }
+        compose.onNodeWithText("断开连接").assertIsDisplayed()
+        compose.onNodeWithText("连接").assertDoesNotExist()
+        compose.onNodeWithText("接管哪些手机应用").assertDoesNotExist()
+        compose.onNodeWithText("登录信息").assertDoesNotExist()
+        compose.onNodeWithTag("point-menu-fixture").performClick()
+        compose.onNodeWithText("接管哪些手机应用").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(captureOpened) }
+    }
+
+    @Test fun editingCredentialsKeepsSecretsOutOfSavedConfigAndPreservesBlankFields() {
+        val source = JSONObject().put("id", point.id).put("name", point.name).put("server", "vpn.example")
+            .put("port", 443).put("protocol", point.protocol).put("username", "fixture").put("authMode", "psw")
+        val state = CoreSnapshot(ready = true, points = listOf(point.copy(saveCredentials = true, saveSessions = true, passwordAvailable = true)))
+        var submitted = ""
+        var credentials: io.github.ehzyil.connecthub.core.CredentialUpdate? = null
+        compose.setContent { HubTheme { PointEditor(source.toString(), true, {}, save = { config, _, update ->
+            submitted = config; credentials = update; "save"
+        }, state = state) } }
+        compose.onNodeWithTag("save-point").performClick()
+        compose.runOnIdle {
+            assertTrue(!submitted.contains("password"))
+            assertTrue(!submitted.contains("totp"))
+            assertEquals("", credentials?.password)
+            assertEquals("", credentials?.totp)
+            assertEquals(true, credentials?.saveCredentials)
+            assertEquals(true, credentials?.saveSessions)
+        }
+    }
+
+    @Test fun newConnectionCollectsLoginCredentialsInTheEditor() {
+        var submitted = ""
+        var credentialUpdate: io.github.ehzyil.connecthub.core.CredentialUpdate? = null
+        var connectAfterSave: Boolean? = null
+        val state = mutableStateOf(CoreSnapshot())
+        compose.setContent { HubTheme { PointEditor(null, true, {}, save = { config, _, update ->
+            submitted = config; credentialUpdate = update; "save"
+        }, state = state.value, saved = { _, connect -> connectAfterSave = connect }, connectOnSave = true) } }
+        compose.onNodeWithTag("point-name").performTextInput("测试网关")
+        compose.onNodeWithTag("point-server").performTextInput("vpn.example:443")
+        compose.onNodeWithTag("point-username").performTextInput("fixture")
+        compose.onNodeWithTag("save-point").assertIsNotEnabled()
+        compose.onNodeWithTag("point-password").performTextInput("fixture-secret")
+        compose.onNodeWithTag("save-point").performClick()
+        compose.runOnIdle {
+            assertTrue(!submitted.contains("fixture-secret"))
+            assertEquals("fixture-secret", credentialUpdate?.password)
+            state.value = state.value.copy(operations = listOf(CommandResult("save", "point.save", "", "accepted")))
+        }
+        compose.runOnIdle { assertEquals(true, connectAfterSave) }
     }
 
     @Test fun offlineWebsiteContinuesToConnectionPage() {

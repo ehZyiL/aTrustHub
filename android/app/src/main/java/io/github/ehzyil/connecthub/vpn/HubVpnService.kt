@@ -18,6 +18,7 @@ import io.github.ehzyil.connecthub.core.ProbeProcess
 import io.github.ehzyil.connecthub.core.ProbeStatus
 import io.github.ehzyil.connecthub.core.probeWorkerEOF
 import io.github.ehzyil.connecthub.core.CoreFailure
+import io.github.ehzyil.connecthub.core.NativeReceipt
 import io.github.ehzyil.connecthub.core.CoreStatus
 import io.github.ehzyil.connecthub.core.CoreSnapshot
 import io.github.ehzyil.connecthub.core.ProtectedInterface
@@ -106,6 +107,7 @@ class HubVpnService : VpnService() {
         job = scope.launch {
             ProbeStatus.publish(true, "正在验证已安装的 Go 进程")
             runCatching {
+                NativeReceipt.verify(this@HubVpnService)
                 val process = ProbeProcess(applicationInfo.nativeLibraryDir)
                 synchronized(resourceLock) {
                     if (epoch.get() != current) {
@@ -130,7 +132,7 @@ class HubVpnService : VpnService() {
                         .setBlocking(false).addAddress("192.0.2.1", 32)
                         .addRoute("198.51.100.0", 24)
                         .addDisallowedApplication(packageName).establish()
-                        ?: error("VPN 授权已撤销")
+                        ?: throw CoreFailure("permission_revoked")
                     tun = created
                     created
                 }
@@ -142,7 +144,9 @@ class HubVpnService : VpnService() {
                 }
             }.onFailure {
                 if (it is CancellationException || epoch.get() != current) return@onFailure
-                failure = "平台探针失败：${it.javaClass.simpleName}：${it.message}"
+                val code = (it as? CoreFailure)?.code ?: "probe_failed"
+                CoreStatus.recordDiagnostic("platform.probe", code)
+                failure = "平台探针失败：$code；请在诊断中查看"
                 requestShutdown()
                 stopSelf()
             }

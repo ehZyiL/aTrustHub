@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.ehzyil.connecthub.core.CoreSnapshot
 import io.github.ehzyil.connecthub.core.CoreStatus
+import io.github.ehzyil.connecthub.core.CredentialUpdate
 import io.github.ehzyil.connecthub.core.PointStatus
 import io.github.ehzyil.connecthub.core.ProbeSnapshot
 import kotlinx.coroutines.Dispatchers
@@ -60,8 +61,12 @@ private enum class Destination(val label: String, val icon: ImageVector) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> Unit, stop: () -> Unit, retry: () -> Unit,
-              startProbe: () -> Unit, notifications: (() -> Unit)?) {
+internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> Unit, stop: () -> Unit, retry: () -> Unit,
+              startProbe: () -> Unit, notifications: (() -> Unit)?,
+              savePoint: (String, String, CredentialUpdate) -> String = { point, address, credentials -> CoreStatus.savePoint(point, address, credentials) },
+              connectPoint: (PointStatus, Boolean) -> Unit = { point, confirmed ->
+                  CoreStatus.connect(point.id, "", "", point.saveCredentials, point.saveSessions, confirmCapture = confirmed)
+              }) {
     val context = LocalContext.current
     val library = remember { SiteStore(context) }
     val scope = rememberCoroutineScope()
@@ -79,9 +84,12 @@ fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> Unit, stop
     val settingsScroll = rememberLazyListState()
     val pages = rememberSaveableStateHolder()
     var editingID by rememberSaveable { mutableStateOf<String?>(null) }
+    var certificateRepairID by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf(false) }
-    var connecting by rememberSaveable { mutableStateOf<String?>(null) }
+    var connectAfterEditing by rememberSaveable { mutableStateOf(false) }
+    var confirmConnection by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingAction by rememberSaveable { mutableStateOf("") }
+    var pendingCredentialsConfirmed by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<PointStatus?>(null) }
     var deleteOperation by remember { mutableStateOf("") }
     val deleteResult = state.operations.firstOrNull { it.id == deleteOperation }
@@ -121,16 +129,18 @@ fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> Unit, stop
         else -> previews
     }
     val sorted = displayed.sortedBy { if (it.id == pinned) 0 else 1 }
-    fun connect(point: PointStatus) {
-        if (!state.ready) { pendingAction = point.id; start(); return }
+    fun connect(point: PointStatus, credentialsConfirmed: Boolean = false) {
+        if (!state.ready) { pendingAction = point.id; pendingCredentialsConfirmed = credentialsConfirmed; start(); return }
         val auth = configuration[point.id]?.optString("authMode", "psw").orEmpty()
-        if (state.captureConfigured && (point.passwordAvailable || auth in listOf("sso", "wecom"))) {
-            CoreStatus.connect(point.id, "", "", point.saveCredentials, point.saveSessions)
-        } else connecting = point.id
+        val credentialsRejected = point.hasError && point.failureCode in setOf("authentication_failed", "auth_failed", "invalid_credentials", "no_credentials", "credentials_required")
+        if (!credentialsConfirmed && (!point.passwordAvailable || credentialsRejected) && auth !in listOf("sso", "wecom")) {
+            editingID = point.id; connectAfterEditing = true; editing = true
+        } else if (!state.captureConfigured) confirmConnection = point.id
+        else connectPoint(point, false)
     }
     fun add() {
         if (!state.ready) { pendingAction = "add"; start() }
-        else { editingID = null; editing = true }
+        else { editingID = null; connectAfterEditing = true; editing = true }
     }
     LaunchedEffect(siteReadAttempt) {
         sitesLoaded = false
@@ -142,9 +152,11 @@ fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> Unit, stop
     LaunchedEffect(state.ready, pendingAction) {
         if (!state.ready || pendingAction.isEmpty()) return@LaunchedEffect
         val next = pendingAction
+        val confirmed = pendingCredentialsConfirmed
         pendingAction = ""
-        if (next == "add") { editingID = null; editing = true }
-        else state.points.firstOrNull { it.id == next }?.let { connect(it) }
+        pendingCredentialsConfirmed = false
+        if (next == "add") { editingID = null; connectAfterEditing = true; editing = true }
+        else state.points.firstOrNull { it.id == next }?.let { connect(it, confirmed) }
     }
     LaunchedEffect(deleteResult?.state) { if (deleteResult?.state == "accepted") deleting = null }
     fun saveSites(next: List<SavedSite>, complete: (Boolean) -> Unit = {}) {
@@ -234,8 +246,14 @@ fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> Unit, stop
                             }
                             items(sorted, key = { it.id }) { point ->
                                 ConnectionCard(state, point, enabled, connect = { connect(point) },
-                                    edit = { editingID = point.id; editing = true }, delete = { deleteOperation = ""; deleting = point },
-                                    login = { connecting = point.id }, capture = { captureOpen = true }, resources = { destinationName = Destination.Services.name },
+                                    edit = { editingID = point.id; certificateRepairID = null; connectAfterEditing = false; editing = true },
+                                    repairCertificate = {
+                                        editingID = point.id
+                                        certificateRepairID = point.id
+                                        connectAfterEditing = true
+                                        editing = true
+                                    }, delete = { deleteOperation = ""; deleting = point },
+                                    capture = { captureOpen = true },
                                     pin = {
                                         scope.launch {
                                             val id = if (pinned == point.id) "" else point.id
@@ -269,12 +287,19 @@ fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> Unit, stop
         }
     }
     if (editing && state.ready && editingID?.let { configuration.containsKey(it) } != false) PointEditor(
-        editingID?.let { configuration[it]?.toString() }, enabled, { editing = false }, state = state, saved = { id, connect ->
+        editingID?.let { configuration[it]?.toString() }, enabled, { editing = false; certificateRepairID = null }, save = savePoint, state = state, saved = { id, connect ->
         editing = false
-        if (connect) connecting = id
-    })
-    connecting?.let { id -> state.points.firstOrNull { it.id == id }?.let { point ->
-        ConnectPage(point, configuration[id], enabled, { connecting = null }, state)
+        certificateRepairID = null
+        if (connect) { pendingCredentialsConfirmed = true; pendingAction = id }
+    }, connectOnSave = connectAfterEditing, readCertificateOnOpen = certificateRepairID == editingID)
+    confirmConnection?.let { id -> state.points.firstOrNull { it.id == id }?.let { point ->
+        AlertDialog(onDismissRequest = { confirmConnection = null }, title = { Text("启用内网访问") },
+            text = { Text("连接后接管全部手机应用的内网访问。可以在接入点的更多菜单中调整应用范围。") },
+            confirmButton = { TextButton(enabled = enabled, onClick = {
+                confirmConnection = null
+                connectPoint(point, true)
+            }) { Text("连接") } },
+            dismissButton = { TextButton(onClick = { confirmConnection = null; captureOpen = true }) { Text("设置应用范围") } })
     } }
     if (captureOpen) CapturePage(state, enabled) { captureOpen = false }
     deleting?.let { point -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除接入点？") },

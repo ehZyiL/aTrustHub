@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.Closeable
@@ -16,8 +17,10 @@ internal data class PhysicalNetwork(
 )
 internal data class UnderlayState(val policy: PhysicalNetwork? = null, val detail: String = "正在等待物理网络信息")
 
-// Tracks the application's default network. Once the app's UID is excluded
-// from its VPN, this must stay a physical network; VPN candidates are rejected.
+// Ask the system for its best physical Internet network. A default callback
+// can report our own VPN on some devices even when this UID is excluded.
+// This request observes the underlay; socket bypass still requires the VPN's
+// explicit own-UID exclusion and is not granted by selecting a Network here.
 internal class UnderlayMonitor(context: Context) : Closeable {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private val mutable = MutableStateFlow(UnderlayState())
@@ -66,7 +69,13 @@ internal class UnderlayMonitor(context: Context) : Closeable {
     }
     private var isBlocked = false
 
-    init { manager.registerDefaultNetworkCallback(callback) }
+    init {
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        manager.requestNetwork(request, callback)
+    }
 
     private fun publish() {
         val network = current
@@ -75,7 +84,7 @@ internal class UnderlayMonitor(context: Context) : Closeable {
         val reason = when {
             network == null -> "没有可用物理网络"
             caps == null || links == null -> "正在等待物理网络信息"
-            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) -> "默认网络仍是 VPN；请关闭其他 VPN 后重新启动"
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "正在等待非 VPN 的物理网络"
             !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) || isBlocked -> "物理网络不可用"
             links.isPrivateDnsActive -> "当前调试阶段尚未支持 Private DNS；请调整后重新启动"
             links.linkAddresses.none { it.address is Inet4Address } -> "当前调试阶段需要物理 IPv4 网络"

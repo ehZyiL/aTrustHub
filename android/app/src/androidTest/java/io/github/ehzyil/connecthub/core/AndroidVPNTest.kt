@@ -14,6 +14,7 @@ import android.view.WindowManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ehzyil.connecthub.MainActivity
+import io.github.ehzyil.connecthub.network.UnderlayMonitor
 import io.github.ehzyil.connecthub.recovery.RecoveryIntent
 import io.github.ehzyil.connecthub.vpn.HubVpnService
 import org.junit.Assert.assertEquals
@@ -64,7 +65,8 @@ class AndroidVPNTest {
         var owned = false
         try {
             VpnService.prepare(context)?.let { consent ->
-                context.startActivity(consent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                waitFor("foreground activity") { activity.hasWindowFocus() }
+                instrumentation.runOnMainSync { activity.startActivity(consent) }
                 waitFor("Android VPN consent", 90000) { VpnService.prepare(context) == null }
             }
             // Recheck after the consent window, before establishing an interface.
@@ -84,6 +86,14 @@ class AndroidVPNTest {
                 }
                 assertEquals("probe should retain one child", 1, nativeChildren(directory))
                 assertEquals("Service should retain its original TUN descriptor", 1, openTUNs())
+                if (round == 0) UnderlayMonitor(context).use { monitor ->
+                    waitFor("physical underlay while own VPN is active") { monitor.state.value.policy != null }
+                    val network = android.net.Network.fromNetworkHandle(monitor.state.value.policy!!.handle)
+                    val capabilities = connectivity.getNetworkCapabilities(network)
+                    assertTrue("underlay must exclude VPN transport", capabilities != null &&
+                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+                        !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+                }
                 context.startService(Intent(context, HubVpnService::class.java).setAction(HubVpnService.STOP))
                 waitFor("service and child cleanup in round $round") {
                     !ProbeStatus.state.value.running && !serviceRunning() && nativeChildren(directory) == 0 && openTUNs() == 0 && !hasVPN()

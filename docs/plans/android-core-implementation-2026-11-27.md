@@ -473,7 +473,7 @@ R8 先量两套 gVisor 对 APK/常驻堆/CPU/吞吐的贡献，再做独立替�
 - [x] W10：Keystore 作用域密文、保存策略和备份排除，见 [W10](android-w10-vault-2026-11-27.md)；nonce/scope/缺 key 等局部设备证据见 W13。
 - [x] W11：恢复协调、显式意图、有限重试、资源更新和安全关停，见 [W11](android-w11-recovery-2026-11-27.md)。
 - [x] W12：接入点 CRUD、资源/应用、路由预览、选择器及安全诊断，见 [W12](android-w12-ui-2026-11-27.md)；外部认证回调仍为实验入口。
-- [x] W13 实现部分：debug/unsigned release 打包、收据、CI 和边界用例，见 [W13](android-w13-delivery-2026-11-28.md)。
+- [x] W13 实现部分：debug/unsigned release 打包、外部测试签名配置/验证收据入口、CI 和边界用例，见 [W13](android-w13-delivery-2026-11-28.md)；新增签名入口未构建/运行验证，实际测试签名仍未交付。
 - [x] W14 记录：基于已有静态测量形成 [R8–R10 阶段评估](android-w14-refactor-evaluation-2026-11-28.md)，列明保留决策与后续条件；完整运行资源归因和独立试验未完成，不批准网络栈/桌面常驻模型大改。
 
 | 门禁 | 当前仍缺的证据 |

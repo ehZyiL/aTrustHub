@@ -2,7 +2,7 @@
 
 日期：2026-11-28。分支：`feature/android-support`。对应 [详细方案 W13](android-core-implementation-2026-11-27.md)。
 
-状态：**候选打包、来源收据和 CI 已实现；G0–G6 均未整体通过，尚非可发布版本**。用户最新要求为“先不进行测试，先实现后续任务”；以下测试、构建和设备数据均来自该要求之前的本地记录，本次收尾不再执行测试、构建、安装或实网验证。
+状态：**候选打包、外部测试签名入口、来源收据和 CI 已实现；G0–G6 均未整体通过，尚非可发布版本**。用户最新要求为“先不进行测试，先实现后续任务”；以下测试、构建和设备数据均来自该要求之前的本地记录，本次收尾不再执行测试、构建、安装或实网验证。外部签名入口和新增签名收据字段是在暂停后补齐的实现，尚未经构建或运行验证。
 
 ## 关联文件
 
@@ -18,7 +18,13 @@
 
 `:app:probeReceipt` 保留原调试入口，输出 `app-debug.apk` 和 `build/android/core/apk-receipt.json`。新增 `:app:releaseReceipt`，输出 `app-release-unsigned.apk` 和独立的 `apk-release-receipt.json`。两者记录 APK、合并 Manifest、版本锁、原生来源收据摘要及 JDK/Gradle 信息。
 
-调试签名标记为 `debug_only`，release 标记为 `unsigned_candidate`；`release_approved` 固定为 false，设备和网关字段均为 `not_performed`。这些字段表示打包任务没有进行或批准验收；不会自动把之后某次 instrumentation 的局部通过写成发行批准。未配置发行私钥、签名升级流程或发布操作，未签名 APK 不能直接安装。
+调试签名标记为 `debug_only`，未提供签名环境时 release 标记为 `unsigned_candidate`；`release_approved` 固定为 false，设备和网关字段均为 `not_performed`。这些字段表示打包任务没有进行或批准验收；不会自动把之后某次 instrumentation 的局部通过写成发行批准。未签名 APK 不能直接安装。
+
+外部签名沿用 Android `signingConfigs`，仅从四项环境变量读取仓库外现有 keystore、store 密码、alias 和 key 密码：`CONNECT_HUB_ANDROID_KEYSTORE`、`CONNECT_HUB_ANDROID_STORE_PASSWORD`、`CONNECT_HUB_ANDROID_KEY_ALIAS`、`CONNECT_HUB_ANDROID_KEY_PASSWORD`。全部未设置时继续生成 unsigned；只设置部分或值为空则拒绝，不能自动降级。keystore 必须是仓库外的绝对文件路径，规范化后的 symlink 也检查仓库边界。`-PrequireReleaseSigning=true` 可要求缺失配置时直接失败。没有创建、读取或传入实际签名私钥。
+
+四项配置齐备时生成 `app-release.apk`，收据标记为 `external_test_candidate`。对 debug 与外部签名 APK，收据代码使用锁定 build-tools 中的 `apksigner.jar` 执行验证，30 秒超时；仅当验证成功且存在唯一证书摘要时写入 `signature_verified=true` 和 `signer_certificate_sha256`，unsigned 则记录 false/null。验证进程不接收签名环境变量；收据不含 keystore 路径、alias 或密码，写入新收据前移除旧收据，避免失败时留下本次成功的假象。签名来源记录不等于发布批准，也不保证已有安装包可升级；同签名与格式兼容仍须后续验证。
+
+实现依据是 Android 官方的构建变体签名配置和 apksigner 验证接口；Context7 未索引 AGP 8.13.2 的独立文档，另外只读核对了本地 8.13.2 `SigningConfig`/`SdkComponents` API。没有据此宣称新 Gradle 脚本已编译。
 
 Android 测试 runner / JUnit 依赖增加到单一版本锁，buildtool 拒绝遗漏锁定值。CI 读取同一锁定 Go、JDK 主版本与 SDK 包，执行 Worker v7 生成一致性、Go 边界 race、内核定向测试、真实 Android 入口依赖审计、debug/release/test APK 打包及两种 lint，上传候选与收据。真机 instrumentation 需要独立授权设备，不在普通 CI 中自动创建 VPN。
 
@@ -33,6 +39,9 @@ GOWORK=off go run ./scripts/buildtool -os android -arch arm64 \
   -profile android-core -out build/android/core -development
 ./android/gradlew -p android :app:probeReceipt :app:releaseReceipt \
   -PdevelopmentNative=true --console=plain
+# 已由本地秘密管理工具注入四项签名环境后，要求必须输出签名候选：
+./android/gradlew -p android :app:releaseReceipt \
+  -PrequireReleaseSigning=true -PdevelopmentNative=true --console=plain
 ```
 
 ## 本阶段修复
@@ -85,7 +94,7 @@ Linux fd 测试发送真实 SCM_RIGHTS，覆盖零/多 fd、错误 token/epoch/p
 ## 尚未完成的交付门禁
 
 - 干净检出可获得固定内核；从最终提交重新生成配套 APK/原生收据，远端 CI 实际运行。
-- 外部测试签名、签名校验、相同签名升级/格式兼容和回退材料。当前 release 仅是未签名候选，debug 签名不能替代正式测试包签名管理。
+- 外部签名配置/验证收据代码的构建与运行、实际测试签名、相同签名升级/格式兼容和回退材料。现有 release 文件仍为旧的未签名候选；新增入口未执行，debug 签名不能替代正式测试包签名管理。
 - Android 10 与 16 KiB 环境、当前 TUN 用例 fd 断言、完整进程/故障/恢复/泄漏矩阵，以及整个应用明文与导出检查。
 - EasyConnect 实网先行；aTrust、两接入点并发、TCP/支持的 UDP/DNS、认证方式及出口侧证据另列。只有一种账号不能把另一协议记为通过。
 - 完整 App + core + Worker 进程树三轮资源曲线、十轮 fd/任务归还、恢复时间和电量趋势。

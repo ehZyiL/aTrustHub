@@ -1,5 +1,6 @@
 import groovy.json.JsonSlurper
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 plugins {
     id("com.android.application")
@@ -11,6 +12,26 @@ val repositoryRoot = rootDir.parentFile
 val lock = JsonSlurper().parse(repositoryRoot.resolve("packaging/build-inputs.json")) as Map<*, *>
 val mobile = lock["android"] as Map<*, *>
 val nativeOutput = repositoryRoot.resolve("build/android/core")
+val signingEnvironment = listOf(
+    "CONNECT_HUB_ANDROID_KEYSTORE", "CONNECT_HUB_ANDROID_STORE_PASSWORD",
+    "CONNECT_HUB_ANDROID_KEY_ALIAS", "CONNECT_HUB_ANDROID_KEY_PASSWORD",
+).associateWith { providers.environmentVariable(it).orNull }
+val externalSigning = signingEnvironment.values.any { it != null }
+val externalKeystore = if (externalSigning) {
+    check(signingEnvironment.values.all { !it.isNullOrBlank() }) {
+        "External Android signing requires all four CONNECT_HUB_ANDROID signing variables"
+    }
+    val candidate = File(signingEnvironment.getValue("CONNECT_HUB_ANDROID_KEYSTORE")!!)
+    check(candidate.isAbsolute && candidate.isFile) { "Android signing requires an existing absolute keystore path" }
+    candidate.canonicalFile.also {
+        check(!it.toPath().startsWith(repositoryRoot.canonicalFile.toPath())) {
+            "Android signing material must be stored outside the source repository"
+        }
+    }
+} else null
+check(providers.gradleProperty("requireReleaseSigning").orNull != "true" || externalSigning) {
+    "A signed Android candidate was requested without external signing configuration"
+}
 
 val buildProbeNative by tasks.registering(Exec::class) {
     workingDir(repositoryRoot)
@@ -61,10 +82,18 @@ android {
             keepDebugSymbols += "**/libconnect_hub_worker.so"
         }
     }
+    if (externalSigning) {
+        signingConfigs.create("externalTest") {
+            storeFile = externalKeystore
+            storePassword = signingEnvironment.getValue("CONNECT_HUB_ANDROID_STORE_PASSWORD")
+            keyAlias = signingEnvironment.getValue("CONNECT_HUB_ANDROID_KEY_ALIAS")
+            keyPassword = signingEnvironment.getValue("CONNECT_HUB_ANDROID_KEY_PASSWORD")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            // A release signing key is supplied externally at the release stage.
+            if (externalSigning) signingConfig = signingConfigs.getByName("externalTest")
         }
     }
 }
@@ -88,18 +117,49 @@ dependencies {
 
 fun registerReceipt(taskName: String, variant: String) = tasks.register(taskName) {
     val title = variant.replaceFirstChar { it.uppercase() }
+    val signed = variant == "debug" || externalSigning
     dependsOn("assemble$title")
     doLast {
         fun sha256(file: File) = MessageDigest.getInstance("SHA-256")
             .digest(file.readBytes()).joinToString("") { "%02x".format(it) }
-        val apkName = if (variant == "release") "app-release-unsigned.apk" else "app-debug.apk"
+        val apkName = if (variant == "debug") "app-debug.apk" else if (signed) "app-release.apk" else "app-release-unsigned.apk"
         val apk = layout.buildDirectory.file("outputs/apk/$variant/$apkName").get().asFile
         val manifest = layout.buildDirectory.file("intermediates/merged_manifests/$variant/process${title}Manifest/AndroidManifest.xml").get().asFile
         val nativeReceipt = nativeOutput.resolve("build-manifest.json")
+        val output = nativeOutput.resolve(if (variant == "release") "apk-release-receipt.json" else "apk-receipt.json")
+        check(!output.exists() || output.delete()) { "Cannot remove the previous APK receipt" }
+        val certificate = if (signed) {
+            val verifier = androidComponents.sdkComponents.sdkDirectory.get().asFile
+                .resolve("build-tools/${mobile["build_tools"]}/lib/apksigner.jar")
+            check(verifier.isFile) { "The locked Android build-tools must provide apksigner" }
+            val javaName = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
+            val verifierJava = File(System.getProperty("java.home"), "bin/$javaName")
+            val report = temporaryDir.resolve("signature.txt")
+            val process = ProcessBuilder(verifierJava.absolutePath, "-jar", verifier.absolutePath,
+                "verify", "--verbose", "--print-certs", apk.absolutePath)
+                .redirectErrorStream(true).redirectOutput(report).apply {
+                    environment().keys.removeAll { it.startsWith("CONNECT_HUB_ANDROID_") }
+                }.start()
+            try {
+                if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    error("APK signature verification timed out")
+                }
+                check(process.exitValue() == 0) { "APK signature verification failed" }
+                val fingerprints = Regex("(?m)^Signer #[0-9]+ certificate SHA-256 digest: ([a-fA-F0-9]{64})\\s*$")
+                    .findAll(report.readText()).map { it.groupValues[1].lowercase() }.toList()
+                check(fingerprints.size == 1) { "APK must have exactly one verified signing certificate" }
+                fingerprints.single()
+            } finally {
+                report.delete()
+            }
+        } else null
         val receipt = mapOf(
             "schema" to 1,
             "stage" to "android-core-$variant",
-            "signing" to if (variant == "release") "unsigned_candidate" else "debug_only",
+            "signing" to if (variant == "debug") "debug_only" else if (signed) "external_test_candidate" else "unsigned_candidate",
+            "signature_verified" to signed,
+            "signer_certificate_sha256" to certificate,
             "device_validation" to "not_performed",
             "gateway_validation" to "not_performed",
             "release_approved" to false,
@@ -113,8 +173,7 @@ fun registerReceipt(taskName: String, variant: String) = tasks.register(taskName
             "apk" to apk.name,
             "apk_sha256" to sha256(apk),
         )
-        val output = if (variant == "release") "apk-release-receipt.json" else "apk-receipt.json"
-        nativeOutput.resolve(output).writeText(
+        output.writeText(
             groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(receipt)) + "\n",
         )
     }

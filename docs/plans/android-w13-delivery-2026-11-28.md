@@ -2,7 +2,7 @@
 
 日期：2026-11-28。分支：`feature/android-support`。对应 [详细方案 W13](android-core-implementation-2026-11-27.md)。
 
-状态：**候选打包、外部测试签名入口、来源收据和 CI 已实现；G0–G6 均未整体通过，尚非可发布版本**。用户最新要求为“先不进行测试，先实现后续任务”；以下测试、构建和设备数据均来自该要求之前的本地记录，本次收尾不再执行测试、构建、安装或实网验证。外部签名入口和新增签名收据字段是在暂停后补齐的实现，尚未经构建或运行验证。
+状态：**候选打包、外部测试签名入口、来源收据和 CI 已实现；G0–G6 均未整体通过，尚非可发布版本**。本文保留早期暂停测试时的历史记录，随后用户已授权自动构建、安装与 ADB 测试；最新易用性版本的结果见下方“本轮易用性验证补记”。外部私钥签名和完整交付矩阵仍未验收。
 
 ## 关联文件
 
@@ -79,6 +79,14 @@ Linux fd 测试发送真实 SCM_RIGHTS，覆盖零/多 fd、错误 token/epoch/p
 
 用户目前仅有 EasyConnect 账号；没有接收密码，没有连接真实网关。aTrust、双会话、资源授权与泄漏抓包均未验收。Android 10、16 KiB、网络/进程恢复、系统撤销、Always-on/lockdown、UI 认证矩阵和升级仍待补。Service 整体死亡或授权撤销后的普通 VPN 不保证继续保护。
 
+### 2026-11-28 后续基线补记
+
+上文保留 W13 当时的历史结论。后续曾在 Android 14 / arm64 设备完成 15 项边界及验证码 UI 用例、无跳过；更早的 8 项设备用例已包含真实 TUN 十轮交接、fd 归还和物理上行选择。对应持久记录位于忽略的 `build/android/device-2026-11-28/device-tests-after-fix.txt` 和 `build/android/capture-*.txt`，不含在上述旧文件摘要中。
+
+用户已授权读取本机已有 EasyConnect 配置并在设备登录，真实图片验证码已显示且由用户提交。全部应用、仅 Chrome 两种接管范围曾进入 `running`，系统应用范围及目标路由检查与选择一致。用户目标曾收到 HTTP 200，最新复测两种模式均为 HTTP 403，缓存关闭且无浏览器网络错误。403 的产生环节尚未定位，不能声称稳定网站使用已验收；不在仓库记录目标地址、账号、网关或发布资源。
+
+这些结果属于随后[易用性重构](android-usability-2026-11-28.md)之前的基线。新版收藏、发布服务、连续连接、通知与恢复展示等代码尚需配套编译和回归，旧结果不得用于勾选新版通过。完整 aTrust/多接入点、Android 10/16 KiB、系统故障与升级矩阵仍待验收。
+
 ## 证据摘要与产物版本
 
 | 本地记录 | SHA-256 |
@@ -99,4 +107,37 @@ Linux fd 测试发送真实 SCM_RIGHTS，覆盖零/多 fd、错误 token/epoch/p
 - EasyConnect 实网先行；aTrust、两接入点并发、TCP/支持的 UDP/DNS、认证方式及出口侧证据另列。只有一种账号不能把另一协议记为通过。
 - 完整 App + core + Worker 进程树三轮资源曲线、十轮 fd/任务归还、恢复时间和电量趋势。
 
-上述工作保留为后续验收，不因本次暂停测试而勾选完成。回退前显式停止本应用 VPN/恢复意图；保留既有保护和密文格式，不能将降级改成明文或用旧 fd 冒充新接口保护。未安装 unsigned release，也未变更用户已有系统 VPN。
+上述早期未完成项以此处记录保留，后续有新增证据的项按下方补记更新，不能扩展为整组门禁通过。回退前显式停止本应用 VPN/恢复意图；保留既有保护和密文格式，不能将降级改成明文或用旧 fd 冒充新接口保护。未安装 unsigned release。
+
+## 2026-11-28 本轮易用性验证补记
+
+新版以 [易用性记录](android-usability-2026-11-28.md) 为准。按用户最新反馈，进入自动初始化并只读展示已有接入点，核心就绪后切换权威快照；不再要求先按“准备连接”。主页面保留各自滚动位置，服务搜索跨页保留。没有修改 Windows 桌面生产代码。
+
+| 验证 | 本轮结果 |
+|---|---|
+| 锁定工具链构建 | debug / unsigned release / test APK、两种 lint、probeReceipt / releaseReceipt 全部成功，已安装最终 debug/test APK |
+| 本地 Kotlin | 12 / 12 通过，无跳过；表单、网站持久化及损坏保护、只读接入点预览 |
+| Android 14 / API 34 / arm64 | 崩溃修复后 26 / 26 通过，无跳过，28.949 秒；边界 9、认证 UI 6、连接流程 UI 11；以原字体 1.0 执行。旧 25 项曾以字体 1.3 通过，未覆盖动态加载行引起的页面状态重复注册 |
+| 崩溃回归 | 新增用例修复前复现系统同款 `Key Services was used multiple times`；将页面状态 provider 移至列表外并固定页面 item key 后，相同用例 1 / 1 通过，3.235 秒 |
+| 实际应用回归 | 自动展示已有接入点；三轮切页/后台返回及服务/设置横屏检查通过，系统 exit-info 无新增应用崩溃 |
+| 真实 TUN | 1 / 1 通过，无跳过，4.717 秒，内部十轮交接、fd 归还、子进程回收及物理上行；之后仅改 UI/预览及状态注释，不以旧跳过记录覆盖本次通过 |
+| Go | androidcore / appcore / coreipc / vpn / routing / netpolicy 六包 race 通过；严格 Source 调整后 androidcore 复测通过；buildtool 测试通过 |
+| lint | debug/release 各 0 error、3 warning、无 hint：固定依赖更新提示 2、arm64 ABI 范围 1 |
+| 签名收据 | debug 经锁定 apksigner 验证，signature_verified=true；release 为 unsigned_candidate、false；均 release_approved=false。外部私钥签名未执行 |
+
+持久原始结果位于忽略的 `build/android/`。摘要：
+
+| 文件 | SHA-256 |
+|---|---|
+| `usability-crash-final-build.txt` | `ec3eef19b98362263e2a1007950391563e5f9ad600a32596eafd20d5b267c82a` |
+| `usability-crash-device-tests.txt` | `8664f5c8e2c08072442715a0cebda32d79b32df672406779baf55ea67afa0784` |
+| `usability-crash-repro.txt` | `1ada7ea7e31d85cddc8dd5b4d6aa0166462852cab721f0a4d0de62bcc5425b9c` |
+| `usability-crash-fixed-test.txt` | `84105319b9c72b37eccbc2af17c753095e4ec259040e0b830f05c61cc62c8a75` |
+| `usability-crash-live-check.txt` | `50e896dc10f0bf457dd9e7b9393220e95ae399d2afb983304219936ec9899a01` |
+| `usability-vpn-tests.txt` | `5c6d9564119445095cfb7a15a616848673fe0508c75157ecca4e0b7867efc79c` |
+| `usability-go-tests.txt` | `7ec59930487b41d0706ea0885ff5a7dbf33a5e224b4a09f45f35751e56bbd169` |
+| `usability-probe-tests.txt` | `2e8ea9183068f789ae64ab8937e9ed1570f2bf6b2723e4ceb5c71be28c8de710` |
+
+真实图片验证码本轮已显示；无人操作期间没有代填验证码，没有新完成真实目标访问。之前 HTTP 403 来源仍未定位，稳定实网访问、aTrust、双网关与完整系统矩阵继续待验。设备已重连并完成上述自动入口/横屏检查，字体 1.0、自动旋转 0、旋转方向 0、USB 亮屏 0 已恢复并读取确认。真实 TUN 测试前保存的恢复意图已原样还原。
+
+局域网分享只完成[Android 设计](android-lan-sharing-2026-11-28.md)，没有新增 LAN 监听或配对实现。最终 APK 含 development 来源，不能作为干净来源或发行批准证据；远端 CI、实际测试签名与升级仍待完成。

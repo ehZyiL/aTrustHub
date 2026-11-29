@@ -44,27 +44,34 @@ func (a RelayShareStore) ShareSettings() relay.Settings {
 // the controller never stores Running.
 func (a RelayShareStore) SaveShareSettings(s relay.Settings) error {
 	_, _, err := a.Store.Commit(0, func(cfg *model.Config) error {
-		var discovery *bool
-		if s.DiscoveryEnabled != nil {
-			enabled := *s.DiscoveryEnabled
-			discovery = &enabled
-		}
-		cfg.Settings.LANShare = model.LANShareSettings{
-			Paused:            s.Paused,
-			Enabled:           s.Enabled,
-			PointID:           s.PointID,
-			InterfaceName:     s.InterfaceName,
-			PreferredIPv4:     s.PreferredIPv4,
-			Port:              s.Port,
-			BoundPort:         s.BoundPort,
-			ShareID:           s.ShareID,
-			CertificateSHA256: s.Fingerprint,
-			DiscoveryEnabled:  discovery,
-			DiscoveryName:     s.DiscoveryName,
-		}
+		ApplyShareSettings(cfg, s)
 		return nil
 	})
 	return err
+}
+
+// ApplyShareSettings moves one share intent into the configuration. It is the
+// single mapping used by every persistence adapter, so a host that must route
+// the write through its configuration service cannot drift from the direct one.
+func ApplyShareSettings(cfg *model.Config, s relay.Settings) {
+	var discovery *bool
+	if s.DiscoveryEnabled != nil {
+		enabled := *s.DiscoveryEnabled
+		discovery = &enabled
+	}
+	cfg.Settings.LANShare = model.LANShareSettings{
+		Paused:            s.Paused,
+		Enabled:           s.Enabled,
+		PointID:           s.PointID,
+		InterfaceName:     s.InterfaceName,
+		PreferredIPv4:     s.PreferredIPv4,
+		Port:              s.Port,
+		BoundPort:         s.BoundPort,
+		ShareID:           s.ShareID,
+		CertificateSHA256: s.Fingerprint,
+		DiscoveryEnabled:  discovery,
+		DiscoveryName:     s.DiscoveryName,
+	}
 }
 
 // GetSecret reads a share secret from the same store the VPN passwords use.

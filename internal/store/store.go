@@ -366,18 +366,37 @@ func (f *FileSecrets) Get(key string) (string, error) {
 func (f *FileSecrets) Set(key, value string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	previous, existed := f.data[key]
 	f.data[key] = value
-	return f.saveLocked()
+	if err := f.saveLocked(); err != nil {
+		// The write did not reach the disk: the in-memory copy must not claim it
+		// did, or a later delete of "the value that is already gone" would
+		// report success while the file still holds it.
+		if existed {
+			f.data[key] = previous
+		} else {
+			delete(f.data, key)
+		}
+		return err
+	}
+	return nil
 }
 
 func (f *FileSecrets) Delete(key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.data[key]; !ok {
+	previous, ok := f.data[key]
+	if !ok {
 		return nil
 	}
 	delete(f.data, key)
-	return f.saveLocked()
+	if err := f.saveLocked(); err != nil {
+		// Roll the deletion back so a retry still sees the entry and reports the
+		// same failure instead of a false success.
+		f.data[key] = previous
+		return err
+	}
+	return nil
 }
 
 func (f *FileSecrets) saveLocked() error {

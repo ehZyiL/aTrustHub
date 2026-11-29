@@ -58,9 +58,31 @@ jobs:
         with:
           distribution: zulu
           java-version: ${{ steps.inputs.outputs.jdk }}
-      - uses: android-actions/setup-android@v3
-      - name: Install locked SDK packages
-        run: sdkmanager "platforms;android-${{ steps.inputs.outputs.compile_sdk }}" "build-tools;${{ steps.inputs.outputs.build_tools }}"
+      - name: 配置锁定的 Android SDK
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "$sdk" ]]; then
+            printf 'runner 上没有 Android SDK: %s\n' "$sdk" >&2
+            exit 1
+          fi
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          platform="platforms/android-${{ steps.inputs.outputs.compile_sdk }}/android.jar"
+          signer="build-tools/${{ steps.inputs.outputs.build_tools }}/lib/apksigner.jar"
+          # 镜像通常已带锁定组件；缺了才联网装，避免依赖 actions 里会失败的 'tools' 包。
+          if [[ -f "$sdk/$platform" && -f "$sdk/$signer" ]]; then
+            printf '锁定的 SDK 组件已就位：%s\n' "$sdk"
+            exit 0
+          fi
+          manager=$(ls -d "$sdk"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1)
+          if [[ -z "$manager" ]]; then
+            printf '缺少 sdkmanager：%s/cmdline-tools\n' "$sdk" >&2
+            exit 1
+          fi
+          yes | "$manager" --licenses > /dev/null 2>&1 || true
+          "$manager" --install "platforms;android-${{ steps.inputs.outputs.compile_sdk }}" "build-tools;${{ steps.inputs.outputs.build_tools }}"
+          [[ -f "$sdk/$platform" && -f "$sdk/$signer" ]]
       - name: Package debug and unsigned release candidates
         run: ./scripts/android.sh test --variant all
       - uses: actions/upload-artifact@v4

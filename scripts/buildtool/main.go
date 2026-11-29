@@ -146,6 +146,9 @@ func run(o options) error {
 	if err := execute(o.root, hostEnv(), goTool, "run", "./internal/workeripc/cmd/protogen", "-check", "-src", filepath.Join(o.worker, "internal/desktop/protocol.go"), "-out", "./internal/workeripc/protocol.go"); err != nil {
 		return err
 	}
+	if err := verifyCaptureAliasContract(o.worker); err != nil {
+		return err
+	}
 	hubModules, err := output(o.root, hostEnv(), goTool, "list", "-m", "-json", "all")
 	if err != nil {
 		return err

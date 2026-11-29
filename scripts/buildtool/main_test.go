@@ -148,3 +148,36 @@ func TestExternalWorkerOverrideRejectedBeforeBuild(t *testing.T) {
 		t.Fatalf("override error: %v", err)
 	}
 }
+
+func TestCaptureAliasContractMatchesPinnedKernel(t *testing.T) {
+	worker := filepath.Join("..", "..", "third_party", "zju-connect")
+	if _, err := os.Stat(filepath.Join(worker, captureAliasSource)); err != nil {
+		t.Skip("kernel submodule is not checked out")
+	}
+	if err := verifyCaptureAliasContract(worker); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCaptureAliasContractDetectsDrift(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, captureAliasSource)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := "package desktop\n\nconst maxAliasTTL = 59\n\nfunc f(addresses []int) bool { return len(addresses) > 31 }\n"
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := verifyCaptureAliasContract(root)
+	if err == nil || !strings.Contains(err.Error(), "maxAliasTTL") {
+		t.Fatalf("drifted TTL was accepted: %v", err)
+	}
+	source = "package desktop\n\nconst maxAliasTTL = 60\n\nfunc f(addresses []int) bool { return len(addresses) > 32 }\n"
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCaptureAliasContract(root); err != nil {
+		t.Fatalf("matching contract was rejected: %v", err)
+	}
+}

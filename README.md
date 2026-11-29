@@ -87,6 +87,7 @@
 开发与实现：
 
 - 开发/测试/打包手册：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- AI agent 协作约定（构建、门禁、禁忌、发版）：[AGENTS.md](AGENTS.md)
 - 文档总索引、协议基线与平台能力矩阵：[docs/README.md](docs/README.md)
 - 进程模型与模块边界：[docs/design/architecture.md](docs/design/architecture.md)
 - 接管方式、路由与 DNS 归属：[docs/design/networking.md](docs/design/networking.md)

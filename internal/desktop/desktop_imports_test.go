@@ -19,7 +19,7 @@ func desktopServiceImplementation(path string) bool {
 	if path == prefix+"relay/discovery/contract" {
 		return false
 	}
-	for _, service := range []string{"relay/adapter", "relay/discovery", "cleanup/service"} {
+	for _, service := range []string{"relay/adapter", "relay/discovery", "relay/process", "cleanup/service"} {
 		if path == prefix+service || strings.HasPrefix(path, prefix+service+"/") {
 			return true
 		}
@@ -35,8 +35,12 @@ func desktopRuntimeImportViolations(dir string) ([]string, error) {
 		"relay_assembly.go": {
 			prefix + "relay":         true,
 			prefix + "relay/adapter": true,
+			prefix + "relay/process": true,
 		},
-		"discovery_assembly.go": {prefix + "relay/discovery": true},
+		"discovery_assembly.go": {
+			prefix + "relay/discovery": true,
+			prefix + "relay/process":   true,
+		},
 		// app retains the injectable discovery.Backend used by assembly/tests.
 		"app.go": {prefix + "relay/discovery": true},
 	}
@@ -93,6 +97,9 @@ func TestDesktopRuntimeImportGuard(t *testing.T) {
 		{"test fixture", "new_page_test.go", prefix + "relay", "", false},
 		{"relay assembly", "relay_assembly.go", prefix + "relay", "", false},
 		{"adapter assembly", "relay_assembly.go", prefix + "relay/adapter", "", false},
+		{"relay process in page", "new_page.go", prefix + "relay/process", "", true},
+		{"relay process assembly", "relay_assembly.go", prefix + "relay/process", "", false},
+		{"relay process discovery assembly", "discovery_assembly.go", prefix + "relay/process", "", false},
 		{"discovery assembly", "discovery_assembly.go", prefix + "relay/discovery", "", false},
 		{"backend injection", "app.go", prefix + "relay/discovery", "", false},
 		{"unapproved assembly dependency", "relay_assembly.go", prefix + "cleanup/service", "", true},

@@ -323,6 +323,26 @@ env GOWORK=off go run ./internal/workeripc/cmd/protogen -check \
 
 relay 边车协议为 `relay-process-v2`（新增应用接管的 mapped-DNS 通道）：Hub 与 `core/connect-hub-relay` 必须来自同一次构建/安装；旧边车会被拒绝并提示重新安装完整程序，而不是静默降级。
 
+### 7.4 需要手动入口的集成测试
+
+有些测试默认 `t.Skip`，它们不是死代码，而是需要特权/命名空间/真实网卡才能跑。跳过信息会在失败时提示对应脚本：
+
+| 入口 | 覆盖的用例 | 前置条件 |
+|---|---|---|
+| `bash scripts/test-alias-linux.sh` | `TestAliasNamespace` + `TestAliasServiceNamespace`（含 systemd-resolved 存在时的分支） | Linux；`unshare --user` 可用；内核子模块已初始化（脚本会编译内核侧 worker） |
+| `bash scripts/test-capture-linux.sh` | `TestCaptureNamespace` + `TestHelperNamespace`（裸 netns，无 resolved） | Linux；`unshare --user` 可用；不需内核子模块 |
+| `bash scripts/test-capture-dns-linux.sh` | `TestHelperNamespace` 的 `ECH_DNS_CURRENT_USER` 分支，即“systemd-resolved 存在”的路径 | Linux；`unshare --user` 可用；与上一个不重复 |
+| `bash scripts/test-capture-host-linux.sh <本机非回环 IPv4>` | 真实宿主网卡抓包与接管 | 必须传本机非回环 IPv4 |
+| `bash scripts/test-resolved-linux.sh` | `internal/resolved` 的 systemd-resolved 链路用例 | Linux + `probe-resolved-namespace.py` |
+| `bash scripts/test-system-tun-linux.sh` | `TestSystem*`：TUN 设备、系统接管与回收（平时因需 root/netns 被跳过） | `/dev/net/tun`；root 或 `unshare` |
+| `bash scripts/test-helper-setup-linux.sh` | 在 chroot 里跑 `packaging/linux/` 的安装/卸载脚本（10 项），不动宿主 systemd | 无 root |
+| `pwsh scripts/test-share-ui.ps1` | 用 `go test -overlay` 注入 `scripts/diagnostics/share_ui_test.go.txt`，跑局域网分享 UI 探针 | 桌面 UI 运行环境 |
+| `pwsh scripts/measure-idle.ps1`、`scripts/measure-process-tree.ps1` | 空闲内存与进程树采样（P0/P3/P5/P6 的证据工具） | Windows |
+| `python3 scripts/probe-resolved-namespace.py` | 上面几个脚本的 resolved 隔离执行器 | 一般由脚本调用 |
+| `python3 scripts/measure-tun-performance.py` | TUN 吞吐对照；只在 `package-windows.sh` 的 test 包里携带 | Python 3 + curl，受控 HTTP 对照 |
+
+`scripts/buildtool/` 是 Go 包（构建器），`scripts/diagnostics/share_ui_test.go.txt` 是供 `-overlay` 使用的测试源，两者都不是普通脚本。
+
 ---
 
 ## 8. 打包与发布工程化

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,6 +45,7 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
+    var failuresOnly by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf("") }
     var export by remember { mutableStateOf("") }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -56,13 +58,30 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
             export = ""
         }
     }
-    TextButton(onClick = { expanded = !expanded }) { Text("诊断记录 · ${state.diagnostics.size}/200") }
+    val failed = state.diagnostics.count { !diagnosticSucceeded(it.code) }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text("诊断记录 · ${state.diagnostics.size}/200" + if (failed > 0) "（失败 $failed）" else "")
+    }
     if (!expanded) return
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("仅记录操作名与稳定结果码；不包含原始协议日志、认证材料、配置、账号或资源。")
-        OutlinedTextField(filter, { filter = it.take(128) }, modifier = Modifier.fillMaxWidth(), label = { Text("过滤操作或结果码") })
-        state.diagnostics.filter { it.operation.contains(filter, true) || it.code.contains(filter, true) }.takeLast(40).forEach {
-            Text("${it.time} · ${it.operation} · ${it.code}")
+        Text("仅记录操作名与稳定结果码；不包含原始协议日志、认证材料、配置、账号或资源。界面显示中文说明，导出文件保留原始操作名与结果码。")
+        OutlinedTextField(filter, { filter = it.take(128) }, modifier = Modifier.fillMaxWidth(), label = { Text("过滤中文说明、操作名或结果码") })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { failuresOnly = false }) { Text(if (!failuresOnly) "✓ 全部" else "全部") }
+            TextButton(onClick = { failuresOnly = true }) { Text(if (failuresOnly) "✓ 仅失败" else "仅失败") }
+        }
+        state.diagnostics.asReversed().filter { record ->
+            (!failuresOnly || !diagnosticSucceeded(record.code)) &&
+                (filter.isBlank() || record.operation.contains(filter, true) || record.code.contains(filter, true) ||
+                    diagnosticOperationLabel(record.operation).contains(filter, true) ||
+                    diagnosticCodeLabel(record.code).contains(filter, true))
+        }.take(40).forEach { record ->
+            val succeeded = diagnosticSucceeded(record.code)
+            Text(
+                "${diagnosticTimeLabel(record.time)} · ${diagnosticOperationLabel(record.operation)} · ${diagnosticCodeText(record.code)}" +
+                    if (diagnosticOperationLabel(record.operation) == record.operation) "（$record.operation）" else "",
+                color = if (succeeded) HubColors.Text else MaterialTheme.colorScheme.error,
+            )
         }
         HubButton(onClick = {
             val records = JSONArray()

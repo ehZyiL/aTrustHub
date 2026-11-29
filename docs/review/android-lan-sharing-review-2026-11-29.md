@@ -49,7 +49,7 @@
 | `go build ./...` / `go vet ./...` | 通过 |
 | `GOWORK=off go test ./...` | **38 个包通过，0 失败** |
 | `gofmt -l`（排除 third_party）与 `protogen -check` | 干净 / 已是最新 |
-| Android JVM 单测 | **80/80**（新增 store 回滚、浏览代次、配对拒绝、名称规则、组播条件、历史门回归） |
+| Android JVM 单测 | **84/84**（新增 store 回滚、浏览代次、配对拒绝、名称规则、组播条件、历史门、诊断文案回归） |
 | `android.sh test --variant all --development` | lintDebug/lintRelease、debug + unsigned release APK 与收据通过 |
 | 脚本单测 | 15/15 |
 | 设备回归（最终构建） | 默认 3 类 **31/31**；分享/网络类 **4 通过 + 1 跳过**（跳过项需另一台主机在分享） |
@@ -74,5 +74,5 @@ Spec 轴记录、暂不改变实现的两处（已写入设计边界）：
 - **§9 “绑定 Android 已确认的物理出口”**：接收端复用默认 dialer，依赖 VpnService 对自身 UID 的排除（§6 的出口模型），代码注释已写明；若将来要求“显式绑定 Network”，需要新增 dialer 注入，不影响现有行为。
 - **§11 T04/T06 “十轮启停”**：目前是控制器/Go 单测层的十轮 enable/pause/resume/disable；真实监听器的十轮启停在设备上仍待执行（T09 矩阵项）。
 
-优化后门禁：`go build/vet`、38 个包测试、`gofmt`、`protogen`、Android JVM 80/80、lint、两种 APK 与收据、脚本单测与设备回归（31/31 + 4/5）全部重跑通过。
+优化后门禁：`go build/vet`、38 个包测试、`gofmt`、`protogen`、Android JVM 84/84、lint、两种 APK 与收据、脚本单测与设备回归（31/31 + 4/5）全部重跑通过。
 

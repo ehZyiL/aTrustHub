@@ -24,7 +24,7 @@ Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Window
 | 接管 | IPv4 + 映射 DNS；范围可为「全部应用」或「仅选择的应用」（共享 UID 一起生效，工作资料单独配置，`ui/CapturePage.kt`、`ui/ApplicationPicker.kt`） |
 | 安全存储 | 密码/TOTP/会话默认只在 Service 内存；可分别显式选择设备密钥（Keystore）加密（`security/SecretVault.kt`） |
 | 恢复 | 物理网络/DNS 变化终止旧核心并在稳定窗口后恢复；仅明确网络错误有限重试；跨 Service 恢复需显式勾选保存意图（`recovery/`、`network/UnderlayMonitor.kt`） |
-| 诊断 | 最多 200 条操作名/时间/稳定结果码，用户显式导出，不含秘密与原始协议日志（`ui/Diagnostics.kt`） |
+| 诊断 | 最多 200 条记录：界面按 `HH:mm:ss` 显示，操作名与结果码本地化为中文（未知/支持需要的原码以括号保留），失败红色并可“仅失败”筛选；导出文件仍只含原始 `operation`/`code`，不含秘密与原始协议日志（`ui/Diagnostics.kt`、`ui/DiagnosticText.kt`） |
 | 局域网分享接收端 | 发现浏览（仅私网候选、过滤本机与已添加的分享）+ v2 邀请码配对（核对码 → 对方批准 → 先保存凭据再 Ack）+ v1 口令导入（解析预览、已添加提示、拒绝用口令覆盖配对节点）：进程内 relay 客户端、按分享身份去重、token/设备私钥存设备密钥库、资源历史写 `relay-known/`（写失败拒绝授权、丢失后保持历史门）、启动先灌历史；接收端资源进入 VpnService 捕获，映射 DNS 复用桌面路径（`internal/androidcore/relay_*.go`、`ui/RelayDiscoveryPage.kt`、`ui/RelayImportPage.kt`） |
 | 局域网分享（主机侧，L0–L3 代码） | 手机作主机把已登录网关分享给同网段设备：进程内 `relay.Controller` + TLS/CONNECT 服务、v1 口令、DNS-SD 发布、v2 邀请配对与设备撤销；分享身份落在 `noBackupFilesDir/app-core/lan-share`（`internal/androidcore/share*.go`、`ui/SharePage.kt`、`network/LanMonitor.kt`）。**实机未验收**，见 §5 |
 | 打包与校验 | debug / unsigned release 候选、外部测试签名入口、两层原生完整性校验、来源收据（见 §3） |
@@ -133,7 +133,7 @@ export GO=/absolute/path/to/go1.27.4/bin/go  # 默认 go 版本不符时显式�
 ## 4. 测试
 
 ```bash
-# JVM 单元测试（17 个文件 / 77 项）+ 两种 lint + 测试 APK
+# JVM 单元测试（18 个文件 / 84 项）+ 两种 lint + 测试 APK
 ./scripts/android.sh test --variant all
 # 脚本自身回归（收据/摘要/跳过计数/清理路径等）
 python3 -m unittest discover -s scripts -p test_android.py -v
@@ -182,7 +182,7 @@ CI 在 [`.github/workflows/android-core.yml`](../.github/workflows/android-core.
 
 | 检查 | 结果 |
 |---|---|
-| Android 本地单元测试 | 77 / 77 通过，0 失败 0 跳过（17 个测试类；含分享快照/页面/网卡、接收端导入/发现/配对测试） |
+| Android 本地单元测试 | 84 / 84 通过，0 失败 0 跳过（18 个测试类；含分享快照/页面/网卡、接收端导入/发现/配对、诊断文案测试） |
 | 局域网分享设备用例（2026-11-29，本机 Wi-Fi） | `LanShareNetworkTest` 2/2、`LanShareHostTest` 2/2 通过（真实 LAN 观察、组播+锁、真实 app-core 的文件身份/启动转暂停/换网失效/关闭清理）；详见[实施与验证边界](../docs/review/android-lan-sharing-2026-11-29.md) §六 |
 | 真实分享（2026-11-29 晚，NX721J / Android 14） | 手机登录网关后分享真实监听 `192.168.1.101:34355`；Linux 客户端 v1 口令五段全通（含业务目标 `192.168.61.38:8080` → Jenkins 403/`/login`）；Linux 桌面 v2 配对成功；开发机 mDNS 发现 `测试安卓` 且 `pair=opaque-ed25519-v2`。期间修复了 Android 沙箱禁止 netlink 导致的发现失败（改用 `ioctl(SIOCGIFINDEX)`）与恢复后公告代次为 0 的问题，见同文档 §六点一 |
 | 构建/设备脚本测试 | 15 / 15 通过 |

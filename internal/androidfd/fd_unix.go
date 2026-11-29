@@ -1,6 +1,6 @@
 //go:build linux || android
 
-package androidcore
+package androidfd
 
 import (
 	"bytes"

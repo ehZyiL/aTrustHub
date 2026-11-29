@@ -135,7 +135,7 @@ func androidDependencies(o options, goTool, dir, pkg string) ([]androidDependenc
 		} else if err != nil {
 			return nil, err
 		}
-		if forbiddenAndroidDependency(item.ImportPath) {
+		if forbiddenAndroidDependency(pkg, item.ImportPath) {
 			return nil, fmt.Errorf("Android %s imports desktop runtime %s", pkg, item.ImportPath)
 		}
 		if !item.Standard {
@@ -145,16 +145,51 @@ func androidDependencies(o options, goTool, dir, pkg string) ([]androidDependenc
 	return result, nil
 }
 
-func forbiddenAndroidDependency(path string) bool {
+// androidShareReuse lists the relay implementation packages the Android host
+// core may link. LAN sharing runs in-process inside app-core, so the controller,
+// the TLS server, the strict source adapter and the DNS-SD protocol are reused
+// instead of shipping the desktop sidecar. The list is matched **exactly**: a
+// new or unreviewed subpackage must be added here deliberately, it is never
+// admitted by a parent prefix.
+var androidShareReuse = []string{
+	"github.com/ehzyil/connect-hub/internal/relay",
+	"github.com/ehzyil/connect-hub/internal/relay/adapter",
+	"github.com/ehzyil/connect-hub/internal/relay/client",
+	"github.com/ehzyil/connect-hub/internal/relay/contract",
+	"github.com/ehzyil/connect-hub/internal/relay/ctxlock",
+	"github.com/ehzyil/connect-hub/internal/relay/discovery",
+	"github.com/ehzyil/connect-hub/internal/relay/discovery/contract",
+}
+
+// androidHostCore is the only Android entry point allowed to link the share
+// implementation. The probe and the worker keep the narrower contract-only
+// dependency set.
+const androidHostCore = "./cmd/app-core"
+
+func forbiddenAndroidDependency(pkg, path string) bool {
 	const hub = "github.com/ehzyil/connect-hub/internal/"
 	if path == hub+"relay/contract" || path == hub+"cleanup/contract" || path == hub+"localapps/contract" {
 		return false
+	}
+	// The sidecar process boundary and the platform firewall are never part of
+	// an Android product, even for the host core.
+	for _, prefix := range []string{hub + "relay/process", hub + "relay/firewall"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
 	}
 	for _, prefix := range []string{
 		hub + "desktop", hub + "capture", hub + "wincapture", hub + "resolved", hub + "localapps", hub + "cleanup", hub + "relay",
 		"github.com/egoist/mygo", "github.com/ebitengine/purego", "github.com/mythologyli/zju-connect/stack/tun",
 	} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			if pkg == androidHostCore {
+				for _, allowed := range androidShareReuse {
+					if path == allowed {
+						return false
+					}
+				}
+			}
 			return true
 		}
 	}

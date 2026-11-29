@@ -9,7 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/ehzyil/connect-hub/internal/androidcore"
+	"github.com/ehzyil/connect-hub/internal/androidfd"
 	"io"
 	"os"
 	"runtime"
@@ -18,15 +18,15 @@ import (
 const maxMessage = 64 << 10
 
 type message struct {
-	Version   int                    `json:"version"`
-	Instance  string                 `json:"instanceId"`
-	Request   string                 `json:"requestId,omitempty"`
-	Operation string                 `json:"operation"`
-	GOOS      string                 `json:"goos,omitempty"`
-	GOARCH    string                 `json:"goarch,omitempty"`
-	Go        string                 `json:"go,omitempty"`
-	Error     string                 `json:"error,omitempty"`
-	FD        *androidcore.FDRequest `json:"fd,omitempty"`
+	Version   int                  `json:"version"`
+	Instance  string               `json:"instanceId"`
+	Request   string               `json:"requestId,omitempty"`
+	Operation string               `json:"operation"`
+	GOOS      string               `json:"goos,omitempty"`
+	GOARCH    string               `json:"goarch,omitempty"`
+	Go        string               `json:"go,omitempty"`
+	Error     string               `json:"error,omitempty"`
+	FD        *androidfd.FDRequest `json:"fd,omitempty"`
 }
 
 func main() {
@@ -68,9 +68,9 @@ func run(input io.Reader, output io.Writer) error {
 			if request.FD == nil || request.FD.InstanceID != instance || request.FD.RequestID != request.Request {
 				return fmt.Errorf("invalid descriptor command")
 			}
-			file, err := androidcore.ReceiveTUN(context.Background(), *request.FD)
+			file, err := androidfd.ReceiveTUN(context.Background(), *request.FD)
 			if err == nil {
-				err = androidcore.ProbeTUN(file)
+				err = androidfd.ProbeTUN(file)
 			}
 			if err != nil {
 				response.Operation, response.Error = "failed", "descriptor transfer or close probe failed"

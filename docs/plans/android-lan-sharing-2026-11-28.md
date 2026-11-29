@@ -1,6 +1,19 @@
 # Android 局域网分享设计与任务划分（第 3 版）
 
-日期：2026-11-28，修订：2026-11-29。代码核对基线：`8454dc1`。状态：设计，Android 分享接线未实施。前置工作见 [Android 易用性与设备验证](android-usability-2026-11-28.md)。下文“计划”“必须”和任务验收均为待实现要求，不能作为已支持或已完成实机验证的声明。
+日期：2026-11-28，修订：2026-11-29。代码核对基线：`8454dc1`。
+状态（2026-11-29 更新）：设计 + **T01–T11 的代码全部实施**（主机侧 T01–T08、接收端 T10 的 v1 导入 +
+发现浏览 + v2 配对、T11 复用映射 DNS 与严格拨号）。真机已验证：主机监听与 v1 口令跨设备业务链路、
+mDNS 发现、Linux 桌面 v2 配对、**Windows 主机 → Android 接收端业务**、接收端历史/凭据作用域/TUN 资源、
+覆盖升级一致性、锁屏与 Doze。**T09/L5 发布矩阵（Android 10/16、4/16 KiB、外部签名、干净来源）、
+Android → Windows 接收端与域名映射 DNS 样例仍未执行**，属测试项而非功能缺口。实施落点、门禁与
+待实机清单见 [review/android-lan-sharing-2026-11-29.md](../review/android-lan-sharing-2026-11-29.md)。
+下文的阶段通过标准仍按"实机结果"判定，不能因代码已接线或本地测试通过而记 L0–L5 完成。
+前置工作见 [Android 易用性与设备验证](android-usability-2026-11-28.md)。
+
+> 阅读提示：本文保留设计时的"当前代码事实"（基于 `8454dc1`）。首批实现后，以下条目已变化：
+> `validateMobileConfig` 已放开 `LANShare.Enabled` 与 `lan_relay` 接收端节点、`forbiddenAndroidDependency`
+> 已对 `./cmd/app-core` 逐包放开进程内 relay 包、Android store 已使用分享专用 FileSecrets、
+> Kotlin 已有 `SharePage`/`LanMonitor`/`share.*` IPC。以[实施记录](../review/android-lan-sharing-2026-11-29.md)为准。
 
 目标：手机把一个已经登录的网关分享给同一局域网中的 Connect Hub 设备。首批范围收窄为**手机作主机、Windows 作接收端**；手机作接收端与热点转发另行交付。
 
@@ -114,7 +127,7 @@ flowchart LR
 
 桌面产品 UI 的 `PairTarget` 构造位于 `pairing_view.go:263`，其 `Host/Port/ShareID` 来自发现候选（`d.pinned`）；测试中另有构造。**Windows 没有“手工输入地址 + 邀请码”的 UI 入口**。所以：
 
-- L0/L1 互通路径 = 手机展示 v1 口令 → Windows 粘贴导入。Windows 入口已存在，Android 主机尚未接线；跨设备端到端仍待实机，不能写成已跑通。
+- L0/L1 互通路径 = 手机展示 v1 口令 → Windows 粘贴导入。Windows 入口已存在，Android 主机已在 T04 接线（实机以 Linux 客户端验证，见[实施记录](../review/android-lan-sharing-2026-11-29.md) §六点一）；Windows 实机端到端仍待补。
 - 手工地址配对只在“Android 作接收端”一侧成立（自己写 UI），不能作为 Windows 接收端的验收条件。
 - v1 口令是**长效 bearer token**（`controller.ShareCode()` 里 `Token: c.token`）：拿到即可全量访问、不能按设备撤销。这是 Windows 现有产品行为，不是新引入的风险，但 Android 侧要：只在 `Running` 时显示、只允许显式点击复制、明确写“等同授权，请通过可信渠道发送”、不进通知。v2 配对上线后把 v1 归为兼容路径。
 

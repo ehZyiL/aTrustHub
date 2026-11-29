@@ -197,7 +197,8 @@ Windows 防火墙的运行时行为（提权接受/取消、中文/空格路径�
 | 实网目标页可用 | **未通过**：真实网关登录与两种接管范围已生效，被访问页面返回 HTTP 403，原因未定 | 需用户确认账号权限/站点策略/网关策略后重测，见 [review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md) |
 | Always-on VPN / 系统锁定模式 | 未实现 | 代码可判定：`vpn/HubVpnService.kt` 未声明 `SERVICE_META_DATA_SUPPORTS_ALWAYS_ON` |
 | 实际外部测试签名 | 入口已实现，未用真实材料执行 | 需要仓库外的 keystore 四件套，产物仍是候选 |
-| 局域网分享（作为主机或接收端） | 仅设计 | [plans/android-lan-sharing-2026-11-28.md](plans/android-lan-sharing-2026-11-28.md)，代码无实现 |
+| 局域网分享（主机侧 L0–L3） | 代码已接线；设备上已验证 LAN 观察、组播+MulticastLock、文件身份/启动转暂停/换网失效/关闭清理、真实监听、Linux 客户端 v1 口令全链路（含业务目标）、Linux 桌面 v2 配对、开发机 mDNS 发现（`pair=` 正确）。**Windows 接收端 UI、真实 TUN 与监听并存、配对限流/断流、Android 10/16 与 4/16 KiB 仍未验证** | 需 Windows 接收端同网段；见 [review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md) |
+| 局域网分享（Android 作接收端，L4/T10–T11） | **T10 代码已实现**：v1 口令导入、发现浏览（宿主网卡、过滤本机分享）、v2 邀请码配对、凭据 scope、历史写入与启动加载；仍缺真机“发现→配对→在线”跨设备验收与 T11 映射 DNS/重叠网段矩阵 | 见 [review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md) §七/§七点一 |
 | 多设备 / 多系统版本矩阵 | 只有 NX721J / Android 14 | 需第二台设备与更低系统版本 |
 | 覆盖率 | 未采集 | 需开 cover 报告后再谈 80% 之说 |
 | aTrust UDP | 不支持 | 代码可判定：仅 TCP 严格会话成功 |

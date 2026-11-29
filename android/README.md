@@ -25,11 +25,21 @@ Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Window
 | 安全存储 | 密码/TOTP/会话默认只在 Service 内存；可分别显式选择设备密钥（Keystore）加密（`security/SecretVault.kt`） |
 | 恢复 | 物理网络/DNS 变化终止旧核心并在稳定窗口后恢复；仅明确网络错误有限重试；跨 Service 恢复需显式勾选保存意图（`recovery/`、`network/UnderlayMonitor.kt`） |
 | 诊断 | 最多 200 条操作名/时间/稳定结果码，用户显式导出，不含秘密与原始协议日志（`ui/Diagnostics.kt`） |
+| 局域网分享接收端 | 发现浏览（仅私网候选、过滤本机与已添加的分享）+ v2 邀请码配对（核对码 → 对方批准 → 先保存凭据再 Ack）+ v1 口令导入（解析预览、已添加提示、拒绝用口令覆盖配对节点）：进程内 relay 客户端、按分享身份去重、token/设备私钥存设备密钥库、资源历史写 `relay-known/`（写失败拒绝授权、丢失后保持历史门）、启动先灌历史；接收端资源进入 VpnService 捕获，映射 DNS 复用桌面路径（`internal/androidcore/relay_*.go`、`ui/RelayDiscoveryPage.kt`、`ui/RelayImportPage.kt`） |
+| 局域网分享（主机侧，L0–L3 代码） | 手机作主机把已登录网关分享给同网段设备：进程内 `relay.Controller` + TLS/CONNECT 服务、v1 口令、DNS-SD 发布、v2 邀请配对与设备撤销；分享身份落在 `noBackupFilesDir/app-core/lan-share`（`internal/androidcore/share*.go`、`ui/SharePage.kt`、`network/LanMonitor.kt`）。**实机未验收**，见 §5 |
 | 打包与校验 | debug / unsigned release 候选、外部测试签名入口、两层原生完整性校验、来源收据（见 §3） |
 
 未实现或未验收（不要按"已支持"引用）：
 
-- **局域网分享**：只有[设计](../docs/plans/android-lan-sharing-2026-11-28.md)，Kotlin 与 Go 侧都没有 relay/share 实现（Android 构建只放行 `internal/relay/contract`，其余 relay 包一律拒绝）。
+- **局域网分享的发布验收（剩余部分）**：真机上已通过主机监听与 v1 口令跨设备业务、mDNS 发现、
+  v2 配对、Windows 主机 → Android 接收端业务、接收端 TUN（2161 条资源路由）、覆盖升级一致性、
+  锁屏与 Doze（深睡下监听与业务保持，组播通告不可靠）、启动诊断归零。仍缺：Android 10/16、
+  4/16 KiB、外部签名与干净来源收据（T09/L5）、Android → Windows 接收端、配对限流/断流、
+  域名资源的映射 DNS 样例。L0/L2/L5 不能因为部分设备用例通过而记通过。
+  记录见[实施与验证边界](../docs/review/android-lan-sharing-2026-11-29.md) §四、§六–§八。
+- **Android 接收端的跨设备验收与 T11**：发现浏览、v2 邀请码配对、v1 口令导入的代码都已落地并有单测；
+  仍缺真机“发现→配对→在线”与 Windows→Android / Android→Android 的业务验收，以及 T11 的映射 DNS/
+  重叠网段/旧 alias 矩阵。`lan_relay` 接入点依旧不能再被分享（禁止回环）。
 - **Always-on / 系统锁定模式、完整设备与实网矩阵**：G0–G6 未整体通过，见 [W13 记录](../docs/plans/android-w13-delivery-2026-11-28.md)。
 - **实网目标页验收**：真实网关登录与两种接管范围已在真机生效，但被访问页面返回 HTTP 403，原因未定，见[真机记录](../docs/review/android-device-validation-2026-11-29.md)。
 - **实际外部签名发布**：签名入口已实现，尚未用真实签名材料执行。
@@ -55,7 +65,12 @@ Kotlin + Compose 壳（android/app/src/main/java/io/github/ehzyil/connecthub/）
 ```
 
 - **无 NDK、无 cgo**：`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`，用 `GOOS=android GOARCH=arm64` 编译成 PIE 后改名 `.so`；只有 arm64。
-- **边界由构建强制**：`scripts/buildtool` 走 `-profile android-core` 时用 `forbiddenAndroidDependency` 拒绝桌面运行时（`internal/desktop`、`internal/capture`、`internal/wincapture`、`internal/relay`、`internal/localapps`、`internal/cleanup`、`mygo`、`purego`、内核 TUN 栈），只放行 `relay|cleanup|localapps` 的 `contract` 包。
+- **边界由构建强制**：`scripts/buildtool` 走 `-profile android-core` 时用 `forbiddenAndroidDependency`
+  拒绝桌面运行时（`internal/desktop`、`internal/capture`、`internal/wincapture`、`internal/localapps`、
+  `internal/cleanup`、`relay/process`、`relay/firewall`、`mygo`、`purego`、内核 TUN 栈）。
+  `./cmd/app-core` 额外放行进程内分享所需的 `relay`、`relay/adapter`、`relay/client`、`relay/ctxlock`、
+  `relay/discovery`、`relay/contract`；`./cmd/android-probe` 与 worker 仍只放行 `contract`（FD 传输在叶子包
+  `internal/androidfd`）。`android-dependencies.json` 记录实际入口审计结果。
 - **两层完整性校验**：Gradle 任务 `probeReceipt` / `releaseReceipt` 校验 `build-manifest.json`、`inputs_sha256` 与每个 `.so` 的 SHA-256；`scripts/android.py verify` 再校验 APK 内的收据、`assets/build-manifest.json` 和三个 `.so` 的摘要。缺探针、核心、Worker 或摘要不匹配时拒绝打包/安装。
 
 ---
@@ -118,7 +133,7 @@ export GO=/absolute/path/to/go1.27.4/bin/go  # 默认 go 版本不符时显式�
 ## 4. 测试
 
 ```bash
-# JVM 单元测试（10 个文件）+ 两种 lint + 测试 APK
+# JVM 单元测试（17 个文件 / 77 项）+ 两种 lint + 测试 APK
 ./scripts/android.sh test --variant all
 # 脚本自身回归（收据/摘要/跳过计数/清理路径等）
 python3 -m unittest discover -s scripts -p test_android.py -v
@@ -142,6 +157,15 @@ go test -race ./internal/androidcore/... ./internal/appcore/... ./internal/corei
 | `ui.AuthenticationUiTest`、`ui.ConnectionFlowUiTest` | 认证与连接流程 UI |
 | `ui.AppearanceUiTest` | 主题切换（不在默认类集合内，需要时用 `--class` 指定） |
 | `core.AndroidVPNTest` | 真实 TUN 专项，需 `--platform-vpn`、设备解锁与系统 VPN 授权，内部执行 10 轮启停 |
+| `core.LanShareHostTest` | 分享主机策略：文件身份、启动转暂停、换网失效、关闭清理；接收端口令解析/凭据 scope/历史写入（不启动 VpnService，用临时数据目录） |
+| `network.LanShareNetworkTest` | 真实网卡观察（只报私网 Wi-Fi、排除蜂窝/VPN/回环）与 MulticastLock + 组播收发 |
+
+最后两个类**不在默认类集合内**（`scripts/android.py` 的 `DEFAULT_CLASSES`），因为接收端“连接本机分享”用例在没有第二台分享主机时会 `skip`，而脚本默认把跳过当失败。按需单独跑：
+
+```bash
+./scripts/android.sh device-test --development --serial <设备号> \
+  --allow-skips --class 'io.github.ehzyil.connecthub.core.LanShareHostTest,io.github.ehzyil.connecthub.network.LanShareNetworkTest'
+```
 
 ```bash
 ./scripts/android.sh device-test --development --serial <设备序号>
@@ -158,12 +182,14 @@ CI 在 [`.github/workflows/android-core.yml`](../.github/workflows/android-core.
 
 | 检查 | 结果 |
 |---|---|
-| Android 本地单元测试 | 27 / 27 通过，0 失败 0 跳过 |
+| Android 本地单元测试 | 77 / 77 通过，0 失败 0 跳过（17 个测试类；含分享快照/页面/网卡、接收端导入/发现/配对测试） |
+| 局域网分享设备用例（2026-11-29，本机 Wi-Fi） | `LanShareNetworkTest` 2/2、`LanShareHostTest` 2/2 通过（真实 LAN 观察、组播+锁、真实 app-core 的文件身份/启动转暂停/换网失效/关闭清理）；详见[实施与验证边界](../docs/review/android-lan-sharing-2026-11-29.md) §六 |
+| 真实分享（2026-11-29 晚，NX721J / Android 14） | 手机登录网关后分享真实监听 `192.168.1.101:34355`；Linux 客户端 v1 口令五段全通（含业务目标 `192.168.61.38:8080` → Jenkins 403/`/login`）；Linux 桌面 v2 配对成功；开发机 mDNS 发现 `测试安卓` 且 `pair=opaque-ed25519-v2`。期间修复了 Android 沙箱禁止 netlink 导致的发现失败（改用 `ioctl(SIOCGIFINDEX)`）与恢复后公告代次为 0 的问题，见同文档 §六点一 |
 | 构建/设备脚本测试 | 15 / 15 通过 |
 | `go test -race`（共用核心） | 全部通过 |
 | debug 构建、测试 APK、lint | 成功；lint 0 error / 4 warning |
-| 基础真机回归（NX721J / Android 14） | 31 / 31 通过，0 跳过 |
-| 真实 TUN 专项 | 1 / 1 通过，0 跳过（用例内 10 轮启停） |
+| 基础真机回归（NX721J / Android 14） | 31 / 31 通过，0 跳过（**本轮未重跑**；本轮无设备） |
+| 真实 TUN 专项 | 1 / 1 通过，0 跳过（**上一轮记录**，本轮未重跑） |
 | 覆盖安装数据一致性 | 4 个文件与安装前备份逐字节一致 |
 
 复测时本地用例数会随代码增长，以上数字是当时的记录，不是"当前一定是这些条"。所有结论均不替代实际网关与目标页验收，详见
@@ -192,7 +218,8 @@ CI 在 [`.github/workflows/android-core.yml`](../.github/workflows/android-core.
 | [android-w13-delivery-2026-11-28.md](../docs/plans/android-w13-delivery-2026-11-28.md) | 打包、签名入口、CI 与收据 |
 | [android-w14-refactor-evaluation-2026-11-28.md](../docs/plans/android-w14-refactor-evaluation-2026-11-28.md) | 双 gVisor 栈的体积/依赖采样与保留决策 |
 | [android-usability-2026-11-28.md](../docs/plans/android-usability-2026-11-28.md) | 易用性改造方案 |
-| [android-lan-sharing-2026-11-28.md](../docs/plans/android-lan-sharing-2026-11-28.md) | 局域网分享设计（**未实现**） |
+| [android-lan-sharing-2026-11-28.md](../docs/plans/android-lan-sharing-2026-11-28.md) | 局域网分享设计（首批主机 L0–L3 代码已实现，实机待验） |
 | [android-usability-review-2026-11-29.md](../docs/review/android-usability-review-2026-11-29.md) | 三轮代码/规格审查与修复 |
+| [android-lan-sharing-2026-11-29.md](../docs/review/android-lan-sharing-2026-11-29.md) | 局域网分享 T01–T08 实施记录、门禁结果与待实机清单 |
 | [android-device-validation-2026-11-29.md](../docs/review/android-device-validation-2026-11-29.md) | 真机回归与实网验收状态 |
 | [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md) | 桌面与共用核心的开发、测试、打包手册 |

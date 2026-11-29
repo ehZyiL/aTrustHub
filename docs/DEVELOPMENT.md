@@ -266,10 +266,18 @@ export GO=/absolute/path/to/go1.27.4/bin/go         # 默认 go 不符时必须�
 原生组件由 `buildtool -os android -arch arm64 -profile android-core` 编成三个 PIE 可执行文件
 （`libandroid_probe.so`、`libconnect_hub_worker.so`、`libapp_core.so`，`CGO_ENABLED=0`，无 NDK），
 再由 Gradle 放进 `jniLibs/arm64-v8a/`。`forbiddenAndroidDependency` 会在编译阶段拒绝桌面运行时
-（`internal/desktop`、`internal/capture`、`internal/relay` 非 contract 部分、`mygo`、`purego` 等）。
+（`internal/desktop`、`internal/capture`、`internal/wincapture`、`relay/process`、`relay/firewall`、
+`mygo`、`purego` 等）。进程内局域网分享只需要 `./cmd/app-core` 复用 `relay`、`relay/adapter`、
+`relay/client`、`relay/ctxlock`、`relay/discovery`、`relay/contract`；探针与 worker 仍只放行 contract，
+FD 传输已拆到叶子包 `internal/androidfd`。实际结果记录在 `build/android/core/android-dependencies.json`。
 
 不要对保存了用户数据的手机用 Gradle `connectedDebugAndroidTest`（会卸载应用，Keystore 密钥无法备份恢复）；
 设备测试统一用 `scripts/android.py`。
+
+`androidTest` 目录按主源码包镜像：`core/`（边界、VPN、分享主机策略）、`network/`（真实网卡与组播）、
+`ui/`（认证、连接流程、外观）。分享相关的 `core.LanShareHostTest` 与 `network.LanShareNetworkTest` 不在
+`scripts/android.py` 的默认类集合里（接收端用例缺第二台主机时会 skip，而脚本默认把 skip 当失败），
+需要时用 `--class` 加 `--allow-skips` 单独执行。
 
 ---
 

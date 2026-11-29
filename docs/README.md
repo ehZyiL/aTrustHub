@@ -30,9 +30,12 @@
 该节同时列出了**仍未验证**的项（跨机发现、Windows 入站 5353、macOS 分支、规模），
 引用之前先看那张表。
 
-**最近一次 Android 真机验证**：[review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md)。
-真实网关登录与两种接管范围已生效，但目标页返回 HTTP 403，实网验收**未通过**；
-Always-on、release 签名、局域网分享仍未实现或未验收。
+**最近一次 Android 真机验证**：局域网分享的主机与接收端见
+[review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md)（§六–§八）：
+主机分享 + v1 口令跨设备业务链路、mDNS 发现、Linux 桌面 v2 配对、Windows 主机 → Android 接收端业务、
+覆盖升级数据一致性、锁屏/Doze 均已实测。Always-on 与 release 签名**仍未实现**；
+T09/L5 的 Android 10/16、4/16 KiB、签名与干净来源矩阵仍未执行。旧的实网目标页记录见
+[review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md)（当时 HTTP 403）。
 
 ## 目录结构
 
@@ -53,7 +56,8 @@ docs/
 ├── review/
 │   ├── errata.md        旧文档勘误 —— 回答“旧说法哪里不对”
 │   ├── android-usability-review-2026-11-29.md   Android 三轮代码/规格审查与修复
-│   └── android-device-validation-2026-11-29.md  Android 真机回归与实网验收状态
+│   ├── android-device-validation-2026-11-29.md  Android 真机回归与实网验收状态
+│   └── android-lan-sharing-2026-11-29.md        Android 分享 T01–T08 实施与待实机清单
 ├── plans/               方案与阶段记录 —— 回答“接下来怎么改、如何验收”
 │   ├── component-boundaries-2026-11-26.md  项目结构与可选组件重构方案
 │   ├── desktop-licensing-2026-11-27.md     桌面强制许可（cf-auth）方案
@@ -91,6 +95,8 @@ docs/
 | [review/errata.md](review/errata.md) | 旧文档哪些说法与代码不符、错在哪 |
 | [review/android-usability-review-2026-11-29.md](review/android-usability-review-2026-11-29.md) | Android 三轮审查（Standards/Spec）、数据与设备边界、收尾验证 |
 | [review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md) | Android 真机回归 31+1 项、覆盖安装数据一致性、实网验收未通过的原因 |
+| [review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md) | Android 局域网分享实施落点、门禁结果、设备验收（主机/接收端/Doze）与未验证清单 |
+| [review/android-lan-sharing-review-2026-11-29.md](review/android-lan-sharing-review-2026-11-29.md) | 分享功能第三轮审查的 12 项发现、逐项判断与修复状态 |
 | [review/lan-relay-sharing-review-e888e47-2026-11-24.md](review/lan-relay-sharing-review-e888e47-2026-11-24.md) | 局域网分享合并前的 10 项审查发现（S1–S3、R1–R7）与复现方式 |
 | [review/lan-relay-sharing-remediation-e888e47-2026-11-24.md](review/lan-relay-sharing-remediation-e888e47-2026-11-24.md) | 上述 10 项的处理方案、约束与验收用例 |
 | [roadmap.md](roadmap.md) | 哪些"未完成"是代码可判定的、哪些只能等实机 |
@@ -112,7 +118,7 @@ docs/
 | [plans/android-w13-delivery-2026-11-28.md](plans/android-w13-delivery-2026-11-28.md) | W13 候选打包、外部测试签名入口/验证收据、CI、边界修复及已有回归/设备结果；新增签名代码未验证，完整验收与实际测试签名待补 |
 | [plans/android-w14-refactor-evaluation-2026-11-28.md](plans/android-w14-refactor-evaluation-2026-11-28.md) | W14 两套 gVisor 的已有依赖/文件/符号采样，R8–R10 保留决策和后续立项条件；运行资源测量及替代试验未完成 |
 | [plans/android-usability-2026-11-28.md](plans/android-usability-2026-11-28.md) | 对照 Windows 优化连接、服务与设置；自动加载接入点、收藏、浏览器范围、操作反馈及本轮 25 项设备 / 12 项本地验证 |
-| [plans/android-lan-sharing-2026-11-28.md](plans/android-lan-sharing-2026-11-28.md) | 第 3 版：主机启动/换网策略、文件身份、发现 IPC、接收端映射复用；T01–T11 任务依赖与验收；Android 分享未实现 |
+| [plans/android-lan-sharing-2026-11-28.md](plans/android-lan-sharing-2026-11-28.md) | 第 3 版：主机启动/换网策略、文件身份、发现 IPC、接收端映射复用；T01–T11 任务依赖与验收；T01–T08 已实施并部分实机验证，T10 的 v1 导入已实施，T09/T11 与接收端发现/配对页待做（见 [review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md)） |
 | [plans/p0-baseline-2026-11-26.md](plans/p0-baseline-2026-11-26.md) | 统一构建入口、固定来源、首次内存对照、生命周期反馈与后续预算（阶段性证据） |
 | [plans/p1-lifecycle-2026-11-26.md](plans/p1-lifecycle-2026-11-26.md) | 按需启停、取消与任务退出、十轮回归、P1 内存复测及平台限制 |
 | [plans/p5-relay-process-2026-11-27.md](plans/p5-relay-process-2026-11-27.md) | Relay 子进程边界、授权数据通道、按需发现生命周期与自动验证结果 |
@@ -148,9 +154,16 @@ Android 单独判定（`android/`、`internal/androidcore`），不套用此表�
 1. **Linux 没有"全局 TUN"这一档**，但**有**"应用接管"。旧文档里"Linux 的 TUN"与"Linux 无 TUN"两种说法都只对了一半。
 2. **macOS 有全局 TUN，没有应用接管**。这与"Linux/Windows 才有应用接管"的直觉相反。
 
-Android 侧：只有 VpnService 驱动的接管（无本地代理端口、无系统代理托管、无全局 TUN、无局域网分享），
-范围可选"全部应用/仅选择"，IPv4+DNS，公网 UDP 与 IPv6 不支持。细节与验证状态见
-[../android/README.md](../android/README.md)。
+Android 侧：只有 VpnService 驱动的接管（无本地代理端口、无系统代理托管、无全局 TUN），
+范围可选"全部应用/仅选择"，IPv4+DNS，公网 UDP 与 IPv6 不支持。
+局域网分享已接线**主机侧**（手机作主机、进程内 relay、v1 口令 + DNS-SD 发布 + v2 邀请码配对与设备撤销）
+与**接收端**（发现浏览、v2 邀请码配对、v1 口令导入 → `lan_relay` 接入点 → 进程内 relay 客户端 →
+资源历史 + 映射 DNS/严格拨号）；`lan_relay` 点不能再被分享（禁止回环）。真机已验证：主机监听与
+v1 口令跨设备业务链路、mDNS 发现、Linux 桌面 v2 配对、**Windows 主机 → Android 接收端**的内网业务、
+接收端历史与凭据作用域、覆盖升级一致性、锁屏与 Doze 行为。仍待验收的是 T09/L5 发布矩阵
+（Android 10/16、4/16 KiB、外部签名与干净来源收据）、Android → Windows 接收端，以及
+没有域名资源的映射 DNS 实机样例。细节见 [../android/README.md](../android/README.md) 与
+[review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md)。
 
 ## 写作约定
 

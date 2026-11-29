@@ -44,28 +44,28 @@ fi
 systemctl disable "$capture_socket_unit" "$capture_unit" >/dev/null 2>&1 || true
 rm -f -- "/run/connect-hub-capture-${capture_uid}/control.sock"
 # Keep a shared executable if another user's instance is installed or running.
-# Both spellings count: an upgrade may still have the pre-rename unit around.
+# A socket unit counts here: it is how an installed user reaches their helper
+# even while the service itself is idle. Both spellings count as well, because
+# an upgrade may still have the pre-rename unit around.
+unit_of_other_user() {
+  case "$1" in
+    connect-hub-capture@*.service|connect-hub-capture@*.socket|easyconnect-hub-capture@*.service) ;;
+    *) return 1 ;;
+  esac
+  [[ "$1" != "$capture_unit" && "$1" != "$capture_socket_unit" && "$1" != "$capture_legacy_unit" &&
+     "$1" != connect-hub-capture@.service && "$1" != connect-hub-capture@.socket && "$1" != easyconnect-hub-capture@.service ]]
+}
 capture_other=false
 capture_installed=$(systemctl list-unit-files 'connect-hub-capture@*.service' 'connect-hub-capture@*.socket' 'easyconnect-hub-capture@*.service' --state=enabled --no-legend --no-pager)
 capture_running=$(systemctl list-units 'connect-hub-capture@*.service' 'connect-hub-capture@*.socket' 'easyconnect-hub-capture@*.service' --state=active,activating,deactivating,reloading --plain --no-legend --no-pager)
-while read -r capture_name capture_state capture_rest; do
-  case "$capture_name" in
-    connect-hub-capture@*.service|connect-hub-capture@*.socket|easyconnect-hub-capture@*.service)
-      if [[ "$capture_name" != "$capture_unit" && "$capture_name" != "$capture_socket_unit" && "$capture_name" != "$capture_legacy_unit" && "$capture_name" != connect-hub-capture@.service && "$capture_name" != connect-hub-capture@.socket && "$capture_name" != easyconnect-hub-capture@.service ]]; then
-        capture_other=true
-      fi
-      ;;
-  esac
-done <<< "$capture_installed"
-while read -r capture_name capture_rest; do
-  case "$capture_name" in
-    connect-hub-capture@*.service|connect-hub-capture@*.socket|easyconnect-hub-capture@*.service)
-      if [[ "$capture_name" != "$capture_unit" && "$capture_name" != "$capture_socket_unit" && "$capture_name" != "$capture_legacy_unit" ]]; then
-        capture_other=true
-      fi
-      ;;
-  esac
-done <<< "$capture_running"
+for capture_list in "$capture_installed" "$capture_running"; do
+  while read -r capture_name capture_rest; do
+    [[ -n "$capture_name" ]] || continue
+    if unit_of_other_user "$capture_name"; then
+      capture_other=true
+    fi
+  done <<< "$capture_list"
+done
 if [[ "$capture_other" == false ]]; then
   rm -f -- /etc/systemd/system/connect-hub-capture@.service /etc/systemd/system/connect-hub-capture@.socket \
            /usr/local/libexec/connect-hub-capture \

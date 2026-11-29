@@ -1,14 +1,19 @@
 package capture
 
 import (
+	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestSystemdListenerFD(t *testing.T) {
-	env := func(values map[string]string) func(string) string {
-		return func(key string) string { return values[key] }
+	env := func(values map[string]string) func(string) (string, bool) {
+		return func(key string) (string, bool) {
+			value, ok := values[key]
+			return value, ok
+		}
 	}
 	cases := []struct {
 		name string
@@ -33,21 +38,21 @@ func TestSystemdListenerFD(t *testing.T) {
 }
 
 func TestIdleExitTimeout(t *testing.T) {
-	activated := func(key string) string {
+	activated := func(key string) (string, bool) {
 		switch key {
 		case "LISTEN_PID":
-			return "7"
+			return "7", true
 		case "LISTEN_FDS":
-			return "1"
+			return "1", true
 		}
-		return ""
+		return "", false
 	}
-	foreground := func(string) string { return "" }
+	foreground := func(string) (string, bool) { return "", false }
 	cases := []struct {
 		name  string
 		value string
 		set   bool
-		env   func(string) string
+		env   func(string) (string, bool)
 		want  time.Duration
 	}{
 		{name: "socket activated", env: activated, want: defaultIdleExit},
@@ -75,34 +80,99 @@ func TestIdleExitTimeout(t *testing.T) {
 			if tc.set {
 				t.Setenv(idleExitEnv, tc.value)
 			}
-			if got := idleExitTimeout(tc.env, 7); got != tc.want {
+			// The real environment carries the override, the fixture carries the
+			// activation variables, so both seams are exercised the way Serve
+			// wires them.
+			lookup := func(key string) (string, bool) {
+				if value, ok := os.LookupEnv(key); ok {
+					return value, true
+				}
+				return tc.env(key)
+			}
+			if got := idleExitTimeout(lookup, 7); got != tc.want {
 				t.Fatalf("idleExitTimeout() = %s, want %s", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestServiceIdle(t *testing.T) {
+func TestServiceHasNoLeases(t *testing.T) {
 	s := &Service{sessions: map[string]*capturedSession{}, aliases: map[string]*sharedAliases{}}
-	if !s.idle() {
-		t.Fatal("a helper without leases must report idle")
+	if !s.hasNoLeases() {
+		t.Fatal("a helper without leases must report no leases")
 	}
 	s.sessions["app"] = &capturedSession{}
-	if s.idle() {
+	if s.hasNoLeases() {
 		t.Fatal("an attached capture session must keep the helper running")
 	}
 	delete(s.sessions, "app")
 	s.aliases["app"] = &sharedAliases{}
-	if s.idle() {
+	if s.hasNoLeases() {
 		t.Fatal("a shared alias set must keep the helper running")
 	}
 	delete(s.aliases, "app")
 	s.system = &systemRuntime{}
-	if s.idle() {
+	if s.hasNoLeases() {
 		t.Fatal("the system runtime must keep the helper running")
 	}
 	s.system = nil
-	if !s.idle() {
-		t.Fatal("the helper must report idle once every lease is gone")
+	if !s.hasNoLeases() {
+		t.Fatal("the helper must report no leases once every lease is gone")
+	}
+}
+
+// idleTestCommand stands in for nft/ip; the empty journals never reach it.
+func idleTestCommand(context.Context, string, string, ...string) ([]byte, error) {
+	return nil, nil
+}
+
+// waitForListener blocks until Serve created the control socket.
+func waitForListener(t *testing.T, s *Service) {
+	t.Helper()
+	path := filepath.Join(s.dir, "control.sock")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("helper never started listening")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestServeExitsWhenIdle drives the real accept loop with a foreground helper:
+// the explicit window makes it expire, and an open lease must hold it up.
+func TestServeExitsWhenIdle(t *testing.T) {
+	t.Setenv(idleExitEnv, "1s")
+	s, err := newService(os.Getuid(), filepath.Join(t.TempDir(), "capture"), idleTestCommand)
+	if err != nil {
+		t.Fatalf("newService() error = %v", err)
+	}
+	defer s.Close()
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(context.Background()) }()
+	waitForListener(t, s)
+
+	s.mu.Lock()
+	s.sessions["desktop"] = &capturedSession{}
+	s.mu.Unlock()
+	select {
+	case err := <-done:
+		t.Fatalf("helper exited while a lease was open: %v", err)
+	case <-time.After(3 * time.Second):
+	}
+	s.mu.Lock()
+	delete(s.sessions, "desktop")
+	s.mu.Unlock()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Serve() error = %v, want a clean idle exit", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("helper stayed resident without leases")
 	}
 }

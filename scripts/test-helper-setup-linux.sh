@@ -126,14 +126,27 @@ expect_failure 1 bash /bundle/install-capture-helper.sh --uid 1000
 [[ $(cat /calls) != *"old-helper"* ]]
 passed 'another user prevents shared upgrade'
 
+# 迁移后每个已安装用户都长期持有一个 active 的 socket 单元；只凭它阻塞升级
+# 会让多用户机器永远无法更新，所以这里必须放行。
 reset_case
 old_helper
-expected=$(cat "$helper")
 printf 'connect-hub-capture@2000.socket loaded active listening\n' > /running
-expect_failure 1 bash /bundle/install-capture-helper.sh --uid 1000
-[[ $(cat "$helper") == "$expected" && ! -e $template ]]
-[[ $(cat /calls) != *"old-helper"* ]]
-passed 'another user socket prevents shared upgrade'
+bash /bundle/install-capture-helper.sh --uid 1000 >/result
+[[ $(cat "$helper") == "$(cat /bundle/core/connect-hub-capture)" ]]
+[[ $(cat /calls) == *"enable --now $socket_unit"* ]]
+passed 'another user socket does not block an upgrade'
+
+# 已经有 socket 激活安装在跑时再升级：必须先停掉监听单元，否则删节点之后
+# enable --now 对 active 单元是空操作，套接字就永久丢失了。
+reset_case
+: > /active
+mkdir -p /run/connect-hub-capture-1000
+: > /run/connect-hub-capture-1000/control.sock
+bash /bundle/install-capture-helper.sh --uid 1000 >/result
+calls=$(cat /calls)
+[[ $calls == *"stop $socket_unit"*"enable --now $socket_unit"* ]]
+[[ ! -e /run/connect-hub-capture-1000/control.sock ]]
+passed 'upgrade over a listening socket stops it before replacing the node'
 
 reset_case
 old_helper

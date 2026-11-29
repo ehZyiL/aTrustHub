@@ -36,6 +36,9 @@ const defaultIdleExit = 25 * time.Second
 // errIdleExit is the cancel cause of a clean shutdown that is not an error.
 var errIdleExit = errors.New("capture: helper has been idle")
 
+// systemdListenFD is the first descriptor socket activation passes in.
+const systemdListenFD = 3
+
 type capturedSession struct {
 	lease   ruleLease
 	ingress *TCP
@@ -565,7 +568,7 @@ func (s *Service) handle(ctx context.Context, c *net.UnixConn) {
 // controlListener adopts the socket systemd prepared for socket activation, or
 // creates one itself when the helper was started by hand.
 func (s *Service) controlListener() (*net.UnixListener, error) {
-	if fd, ok := systemdListenerFD(os.Getenv, os.Getpid()); ok {
+	if fd, ok := systemdListenerFD(os.LookupEnv, os.Getpid()); ok {
 		file := os.NewFile(fd, "capture-control.sock")
 		if file == nil {
 			return nil, errors.New("capture: the inherited control socket is unavailable")
@@ -610,33 +613,36 @@ func (s *Service) controlListener() (*net.UnixListener, error) {
 
 // systemdListenerFD reports the inherited listening socket when socket
 // activation passed exactly one descriptor to this process.
-func systemdListenerFD(getenv func(string) string, pid int) (uintptr, bool) {
-	if getenv("LISTEN_PID") != strconv.Itoa(pid) || getenv("LISTEN_FDS") != "1" {
+func systemdListenerFD(lookup func(string) (string, bool), pid int) (uintptr, bool) {
+	if value, _ := lookup("LISTEN_PID"); value != strconv.Itoa(pid) {
 		return 0, false
 	}
-	return 3, true
+	if value, _ := lookup("LISTEN_FDS"); value != "1" {
+		return 0, false
+	}
+	return systemdListenFD, true
 }
 
 // idleExitTimeout is how long an unused helper waits before it exits. Only a
 // socket-activated helper expires: a foreground run must stay up until it is
 // signalled.
-func idleExitTimeout(getenv func(string) string, pid int) time.Duration {
-	if value, ok := os.LookupEnv(idleExitEnv); ok {
+func idleExitTimeout(lookup func(string) (string, bool), pid int) time.Duration {
+	if value, ok := lookup(idleExitEnv); ok {
 		window, err := time.ParseDuration(value)
 		if err != nil || window <= 0 {
 			return 0
 		}
 		return window
 	}
-	if _, ok := systemdListenerFD(getenv, pid); ok {
+	if _, ok := systemdListenerFD(lookup, pid); ok {
 		return defaultIdleExit
 	}
 	return 0
 }
 
-// idle reports whether no connection, lease or system runtime still depends on
-// this helper. Callers must not hold s.mu.
-func (s *Service) idle() bool {
+// hasNoLeases reports whether no capture session, shared alias set or system
+// runtime still depends on this helper. Callers must not hold s.mu.
+func (s *Service) hasNoLeases() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.sessions) == 0 && len(s.aliases) == 0 && s.system == nil
@@ -658,7 +664,7 @@ func (s *Service) Serve(ctx context.Context) error {
 	defer close(finished)
 	// idleAfter is zero for a foreground helper: it only expires when systemd
 	// can start it again, so an unattended run never loses its socket.
-	idleAfter := idleExitTimeout(os.Getenv, os.Getpid())
+	idleAfter := idleExitTimeout(os.LookupEnv, os.Getpid())
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -683,7 +689,7 @@ func (s *Service) Serve(ctx context.Context) error {
 			mu.Lock()
 			connected := len(connections) != 0
 			mu.Unlock()
-			if connected || !s.idle() {
+			if connected || !s.hasNoLeases() {
 				idleSince = time.Time{}
 				continue
 			}

@@ -72,20 +72,24 @@ if ! /usr/bin/flock -n "$capture_setup_fd"; then
   exit 75
 fi
 
-# The binary and both templates are shared. Do not upgrade them underneath
-# another user's running helper or interrupt that user's network leases. A
-# socket unit of another user counts as in use: it is what brings that user's
-# helper back on demand.
-capture_units=$(systemctl list-units 'connect-hub-capture@*.service' 'connect-hub-capture@*.socket' 'easyconnect-hub-capture@*.service' --state=active,activating,deactivating,reloading --plain --no-legend --no-pager)
-while read -r capture_name capture_rest; do
-  case "$capture_name" in
-    connect-hub-capture@*.service|connect-hub-capture@*.socket|easyconnect-hub-capture@*.service)
-      if [[ "$capture_name" != "$capture_unit" && "$capture_name" != "$capture_socket_unit" && "$capture_name" != "$capture_legacy_unit" ]]; then
-        printf 'Another user helper is running (%s); stop it before upgrading the shared helper.\n' "$capture_name" >&2
-        exit 1
-      fi
-      ;;
+# The binary and the service template are shared. Do not upgrade them
+# underneath another user's running helper or interrupt that user's network
+# leases. Only a running service blocks: every installed user keeps a socket
+# unit active by design, and replacing the binary under a listener is safe.
+unit_of_other_user() {
+  case "$1" in
+    connect-hub-capture@*.service|easyconnect-hub-capture@*.service) ;;
+    *) return 1 ;;
   esac
+  [[ "$1" != "$capture_unit" && "$1" != "$capture_legacy_unit" ]]
+}
+capture_units=$(systemctl list-units 'connect-hub-capture@*.service' 'easyconnect-hub-capture@*.service' --state=active,activating,deactivating,reloading --plain --no-legend --no-pager)
+while read -r capture_name capture_rest; do
+  [[ -n "$capture_name" ]] || continue
+  if unit_of_other_user "$capture_name"; then
+    printf 'Another user helper is running (%s); stop it before upgrading the shared helper.\n' "$capture_name" >&2
+    exit 1
+  fi
 done <<< "$capture_units"
 
 # A running instance must finish ownership cleanup before its binary changes.
@@ -130,6 +134,10 @@ systemctl reset-failed "$capture_unit" "$capture_socket_unit" >/dev/null 2>&1 ||
 # Older installs enabled the service directly, which kept a root helper resident
 # forever. The socket unit owns that lifetime from now on.
 systemctl disable "$capture_unit" >/dev/null 2>&1 || true
+# Take the listener down before touching the node: on an upgrade over an
+# already socket-activated install the unit is still listening and would keep
+# the socket it created, while enable --now cannot restart an active unit.
+systemctl stop "$capture_socket_unit" >/dev/null 2>&1 || true
 # The stopped service preserved its runtime directory, so its socket file is
 # still on disk and the socket unit could not bind over it.
 rm -f -- "/run/connect-hub-capture-${capture_uid}/control.sock"

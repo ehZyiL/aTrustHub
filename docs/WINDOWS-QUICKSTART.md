@@ -31,12 +31,15 @@ Connect Hub 在 Windows 平台提供两种分发形式：
    ConnectHub/
    ├── connect-hub.exe              # 主程序（双击运行此文件）
    ├── core/
-   │   ├── connect-hub-worker.exe   # VPN 协议处理引擎
-   │   └── connect-hub-capture.exe  # 操作系统网络与抓包助手
+   │   ├── connect-hub-worker.exe   # VPN 协议处理引擎（IPC v7）
+   │   ├── connect-hub-capture.exe  # 提权网络与抓包助手（协议 v7）
+   │   ├── connect-hub-relay.exe    # 局域网分享 / 导入 / DNS-SD 边车（relay-process-v2）
+   │   └── connect-hub-cleanup.exe   # 清理任务 CLI（协议 v2，仅 Windows）
    ├── resources/                   # 图标与界面资源
    ├── LICENSES/                    # 开源许可说明
    └── README.md                    # 本手册
    ```
+   四个 `core/` 组件都是**按需启动**的：Hub 需要时才拉起，空闲后自行退出，平时不占后台。它们必须与主程序来自**同一次构建/同一个包**，混用旧版本会被协议号拒绝。
 3. 双击根目录下的 `connect-hub.exe` 启动程序。
 
 ---
@@ -106,7 +109,22 @@ flowchart TD
 
 ---
 
-## 5. 常见问题排查与维护
+## 5. 局域网分享与自动发现（可选）
+
+在某个接入点上开启「局域网分享」后，本机会把**该接入点已授权的资源**转发给同网段同事；
+公网流量仍走同事自己的网络。加入需要**分享口令**（内含 256 位分享令牌与证书指纹），
+广播/发现里的信息不构成授权。分享由随包的 `core/connect-hub-relay.exe` 承担，Hub 按需拉起、空闲后自行退出。
+
+Windows 上的四点：
+
+1. **网络类别必须是「专用」**。程序建立的入站规则限定 `Profile=Private`；Wi-Fi 默认常被归为「公用」，
+   此时规则存在但不生效，表现为同事「连接超时」而不是「拒绝」。
+2. **程序会改防火墙，但只针对当前分享端口**，并在关闭共享时移除；它不会为你改网络类别、也不会放开 5353/UDP。
+3. **自动发现需要 5353/UDP 双向可达**（查询出站、应答入站），且双方同网段；不开启发现也能靠口令加入。
+4. **关闭共享会删除分享身份与口令**，下次开启是全新口令；单纯重启应用或重登 VPN 不会改变已发出的口令。
+
+
+## 6. 常见问题排查与维护
 
 ### Q1：切换至「应用接管」或启动被接管软件时弹出 Windows UAC 提示？
 **解答**：正常现象。创建 Wintun 虚拟网卡与配置系统 NRPT 路由表属于 Windows 受保护的网络底层操作，必须通过系统管理员授权。授权后辅助进程仅处理网络规则，不会修改用户其他系统设置。
@@ -130,6 +148,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\test-capture.ps1
 该脚本在纯内存与本地回环环境下验证所有 IPC 通信与网络栈逻辑，并将结果输出到 `capture-selftest.txt` 供排查分析。
 
 ### Q5：「局域网分享」开着，同事还是连不上？
+
 **解答**：先确认是网络层还是分享层。按顺序对：
 
 1. **网络类别必须是「专用」**。分享的防火墙规则限定 `Profile=Private`，而 Windows 把新 Wi-Fi

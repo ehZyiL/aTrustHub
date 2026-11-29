@@ -172,7 +172,10 @@ Connect Hub 在用户界面（顶栏胶囊下拉菜单与设置页）中将网�
 ## 5. 开发环境与前置依赖
 
 ### 5.1 基础要求
-- **Go 编译器**：Go 1.27.3 或更高版本（必须支持现代构建参数与泛型）。
+- **Go 编译器**：必须与 [`packaging/build-inputs.json`](../packaging/build-inputs.json) 的 `go` **完全一致**（当前 `1.27.4`）。
+  `scripts/buildtool` 比对的是 `go env GOVERSION` 的完整字符串，所以发行版重编译的
+  `1.27.4-X:...`（例如 Fedora 的 `golang` 包）会被拒绝。默认 `go` 不符时显式指定：
+  `GO=/absolute/path/to/go1.27.4/bin/go bash scripts/build.sh`（`scripts/android.sh` 同样读 `GO`）。
 - **Git**：建议在 Windows 下安装完整的 Git for Windows（包含 Git Bash）。
 
 ### 5.2 Windows 平台依赖
@@ -245,6 +248,29 @@ go tool mygo build -skip-dmg -debug
 `packaging/build-inputs.json` 的 `kernel_commit`，执行 `git add third_party/zju-connect`，
 再运行统一构建。无需修改用户的 `go.work`，不能复制内核文件回产品仓库。
 
+### 6.6 Android
+
+Android 端与桌面共用 `internal/` 的 Go 核心，但走**独立的构建门禁与收据**，不参与桌面打包。
+完整流程、产物与设备测试约定见 **[../android/README.md](../android/README.md)**，这里只列入口：
+
+```bash
+# 锁定的 JDK 17 / SDK platform 36 / build-tools 36.0.0；内核子模块必须已初始化
+export JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk
+./scripts/android.sh check                          # 只校验工具链与内核
+export GO=/absolute/path/to/go1.27.4/bin/go         # 默认 go 不符时必须指定
+./scripts/android.sh build                          # debug APK + 原生收据
+./scripts/android.sh test --variant all             # 两种候选 + 本地测试 + 两种 lint
+./scripts/android.sh device-test --development      # 备份数据 → 覆盖安装 → am instrument
+```
+
+原生组件由 `buildtool -os android -arch arm64 -profile android-core` 编成三个 PIE 可执行文件
+（`libandroid_probe.so`、`libconnect_hub_worker.so`、`libapp_core.so`，`CGO_ENABLED=0`，无 NDK），
+再由 Gradle 放进 `jniLibs/arm64-v8a/`。`forbiddenAndroidDependency` 会在编译阶段拒绝桌面运行时
+（`internal/desktop`、`internal/capture`、`internal/relay` 非 contract 部分、`mygo`、`purego` 等）。
+
+不要对保存了用户数据的手机用 Gradle `connectedDebugAndroidTest`（会卸载应用，Keystore 密钥无法备份恢复）；
+设备测试统一用 `scripts/android.py`。
+
 ---
 
 ## 7. 测试与自动化验证套件
@@ -272,7 +298,7 @@ env GOWORK=off go run ./internal/workeripc/cmd/protogen -check \
 ```
 
 ### 7.2.1 Capture DNS 别名契约
-`scripts/buildtool` 还会解析内核 `internal/desktop/capture_alias.go` 的
+`scripts/buildtool` 还会解析内核子模块的 `third_party/zju-connect/internal/desktop/capture_alias.go` 中的
 `maxAliasTTL` 与 `len(addresses) > N`，并与
 `workeripc.MaxCaptureAliases/MaxCaptureAliasTTL` 比较；任一侧改动而另一侧未同步
 会使构建或 `go test ./scripts/buildtool` 失败。
@@ -284,6 +310,10 @@ env GOWORK=off go run ./internal/workeripc/cmd/protogen -check \
 
 # 校验 Linux 助手协议版本 (当前预期为 11)
 ./core/connect-hub-capture --protocol-version
+
+# 校验 Windows 清理 CLI：协议 v2 + 任务能力 cleanup-task-v1
+./core/connect-hub-cleanup.exe --protocol-version
+./core/connect-hub-cleanup.exe --task-capability
 
 # Relay 子进程协议
 ./core/connect-hub-relay --protocol-version
@@ -325,13 +355,44 @@ bash ./scripts/package-linux.sh
 ```
 
 产物存放于 `aTrustHub/build/`：
-- `connect-hub-linux-amd64.tar.gz`：包含主程序、`core/` 助手与 Worker、多分辨率图标及 `.desktop` 安装脚本。
+- `connect-hub-linux-amd64.tar.gz`：包含主程序、`core/`（Worker / 抓包助手 / relay 边车）、多分辨率图标、`connect-hub-capture@.service` 与安装/卸载脚本。
 
-### 8.3 CI/CD 工作流
-GitHub Actions 自动化流水线配置在 [aTrustHub/.github/workflows/build.yml](../.github/workflows/build.yml)：
-- 支持推送 `v*` 标签或手动 `workflow_dispatch` 触发。
-- 在 Windows 环境下通过 Chocolatey 自动安装 NSIS 并编译生成 Setup 安装器。
-- 自动汇集双平台构建产物并发布 GitHub Release。
+打包时会自动校验组件协议（capture 必须是 11、relay 必须是 `relay-process-v2`），并跑
+`test-worker.sh` 确认 Worker 能拒绝非法配置。
+
+### 8.3 macOS 打包 (`package-mac.sh`)
+macOS 包必须在本机或对应的交叉环境按架构分别构建（CI 用 `arm64`、`amd64` 两个 job）：
+
+```bash
+GOARCH=arm64 bash ./scripts/package-mac.sh
+GOARCH=amd64 bash ./scripts/package-mac.sh
+```
+
+脚本做的事：`buildtool -os darwin` 产出 `connect-hub` 与 `core/{worker,relay}`（**不建抓包助手**，
+macOS 没有应用接管）→ 生成 `Info.plist`（含 `NSLocalNetworkUsageDescription` 与 `NSBonjourServices = _connecthub._tcp`，
+供局域网分享的本地网络权限使用）→ 放图标与许可 → 有 `codesign` 时做 ad-hoc 签名 → 有 `hdiutil` 时额外出 DMG。
+
+产物：`build/connect-hub-macos-<arch>/Connect Hub.app`、同名 `.tar.gz`，以及可能的 `.dmg`。
+macOS 包**不含** `zju-connect-multitun`，所以「全局 TUN」在默认安装里不会出现（见 `docs/MACOS-QUICKSTART.md`）。
+
+### 8.4 Android 打包
+走独立入口，不经过 `buildtool -profile desktop`：
+
+```bash
+./scripts/android.sh test --variant all     # debug + unsigned release 候选 + 本地测试 + lint
+```
+
+产物、收据与两层完整性校验见 [../android/README.md](../android/README.md) §3。
+
+### 8.5 CI/CD 工作流
+GitHub Actions 自动化流水线：
+
+- [build.yml](../.github/workflows/build.yml)：推送 `v*` 标签或手动 `workflow_dispatch` 触发；
+  Windows（package-windows + Chocolatey 装 NSIS 出 Setup）、Linux（package-linux）、
+  macOS（`arm64`/`amd64` matrix，package-mac 出 DMG + tar.gz）三个 job 并行，最后汇集发布 Release。
+- [android-core.yml](../.github/workflows/android-core.yml)：`android/**`、`cmd/app-core/**`、`cmd/android-probe/**`、
+  `internal/**`、`scripts/android.*`、`packaging/build-inputs.json`、内核子模块等路径的 PR 触发；
+  跑共享核心 `-race` 测试、`scripts/test_android.py` 与 `./scripts/android.sh test --variant all`，并上传 APK 与收据。
 
 ---
 
@@ -359,3 +420,19 @@ GitHub Actions 自动化流水线配置在 [aTrustHub/.github/workflows/build.ym
     Get-DnsClientNrptRule | Where-Object { $_.Comment -like "*ConnectHub*" } | Remove-DnsClientNrptRule -Force
     ```
   - Linux：执行 `sudo systemctl stop 'connect-hub-capture@<uid>.service'` 或清理 `/run/connect-hub-capture-<uid>/`。
+
+### 5. Linux/macOS 上双击启动「什么都没发生」
+- **原因**：桌面版把自身 stdout/stderr 重定向进了配置目录，终端里看不到任何输出；真正的死因在日志里。
+- **对策**：先看 `<配置目录>/stderr.log` 与 `app.log`（Linux 为 `~/.config/connect-hub/`，
+  macOS 为 `~/Library/Application Support/connect-hub/`，可用 `CONNECT_HUB_HOME` 覆盖）。
+  `panic:` 之后的堆栈就是崩溃点；没有 panic 但仍退出，则检查 `app.log` 最后一行是否停在
+  「窗口就绪」之前（多半是单实例锁被占：`pgrep -ax connect-hub`）。
+
+### 6. 退出时要求确认、`kill` 之后进程还在
+- **原因**：`OnBeforeQuit` 里有「确认退出」流程，防止带 VPN 时误退；信号只触发询问，不会跳过对话框。
+- **对策**：正常从界面退出。脚本/CI 里需要强制结束时用 `pkill -KILL -x connect-hub`
+  （硬杀会走租约超时回收，不要把硬杀当成正常退出的验证）。
+
+### 7. `build: Go must be 1.27.4 (found …)` 
+- **原因**：门禁比对 `go env GOVERSION` 的完整字符串；发行版重编译的 Go 会带后缀（如 `-X:nodwarf5`）。
+- **对策**：用官方构建并指定 `GO=/absolute/path/to/go1.27.4/bin/go`，不要改门禁绕过。

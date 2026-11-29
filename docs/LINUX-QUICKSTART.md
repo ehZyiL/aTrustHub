@@ -47,12 +47,19 @@ connect-hub-linux-amd64/
 ├── install-desktop-entry.sh   # 桌面图标与菜单注册脚本
 ├── core/
 │   ├── connect-hub-worker     # VPN 协议引擎 (IPC v7)
-│   └── connect-hub-capture    # 操作系统特权助手 (IPC v11；安装后位于 /usr/local/libexec/)
+│   ├── connect-hub-capture    # 提权助手 (IPC v11；安装后位于 /usr/local/libexec/)
+│   └── connect-hub-relay      # 局域网分享/导入/DNS-SD 边车 (relay-process-v2)
+├── connect-hub-capture@.service / install-capture-helper.sh / uninstall-capture-helper.sh
+├── test-worker.sh             # 打包时自检 Worker 的脚本，可手动复跑
 ├── share/icons/hicolor/       # 各尺寸高清应用图标
 ├── resources/                 # 运行时静态资源
 ├── LICENSES/                  # 开源协议清单
+├── COMPONENTS.txt / SHA256SUMS / build-manifest.json
 └── README.md                  # 本手册
 ```
+
+三个 `core/` 组件都是**按需启动**的：Hub 需要时才拉起，空闲后自行退出（抓包助手安装后由
+`connect-hub-capture@<uid>.service` 常驻管理）。它们必须与本包的主程序配套使用，混用旧版本会被协议号拒绝。
 
 ### 2.2 安装桌面图标（无需 root 权限）
 运行随包附带的安装脚本，将图标与 `.desktop` 启动器写入用户私有目录（`~/.local/share/applications/`）：
@@ -82,7 +89,10 @@ Connect Hub 遵循**最小权限原则**：
 1. 打开 Connect Hub 主界面，进入 **「本机软件」** 或开启 **「全系统 TUN 模式」**。
 2. 界面会提示「辅助服务未安装」或「检测到新版本辅助服务（需要协议 v11）」。
 3. 点击 **「安装 / 更新辅助服务」**，系统将弹出 PolicyKit 认证对话框，输入管理员密码完成配置。
-4. 辅助服务安装后通过私有 Unix Domain Socket 与主程序通信，并在主程序退出或心跳超时后自动清理所有临时路由规则。
+4. 辅助服务安装后以 `connect-hub-capture@<uid>.service` 常驻（二进制在 `/usr/local/libexec/connect-hub-capture`），通过私有 Unix Domain Socket 与主程序通信，并在主程序退出或心跳超时后自动清理所有临时路由规则。
+
+> 没有认证窗口的终端环境（或 PolicyKit 不可用）时，在解压目录手动执行：
+> `sudo ./install-capture-helper.sh`；要彻底移除则 `sudo ./uninstall-capture-helper.sh`。重装包后用 `systemctl status connect-hub-capture@$(id -u)` 确认服务状态。
 
 ---
 
@@ -127,7 +137,7 @@ Connect Hub 支持同时登录多个不同单位的网关，代码层面支持�
 
 在某个接入点上开启「局域网分享」后，本机会把**该接入点已授权的资源**转发给同网段同事；
 公网流量仍走同事自己的网络。加入需要**分享口令**（内含 256 位分享令牌与证书指纹），
-广播/发现里的信息不构成授权。
+广播/发现里的信息不构成授权。分享由随包的 `core/connect-hub-relay` 承担，Hub 按需拉起、空闲后自行退出。
 
 Linux 上的三点差异：
 

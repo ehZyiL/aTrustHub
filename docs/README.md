@@ -17,24 +17,30 @@
 | Linux 提权助手 | **v11** | `internal/capture/protocol_linux.go` `ProtocolVersion = 11` |
 | 局域网分享协议 | **v1** | `internal/relay/protocol.go` `ProtocolVersion = 1` |
 | 局域网分享边车 | **v2** | `internal/relay/process/process.go` `ProtocolVersion = "relay-process-v2"`（新增应用接管 mapped-DNS 通道） |
-| 局域网发现草案 | **v1** | `internal/relay/discovery/types.go` `DraftVersion = 1` |
-| Hub 模块 | `GO 1.27.3` | `aTrustHub/go.mod` |
-| 应用构建标识 | `0.2.0` | `internal/desktop/app.go` `version` / `appBuild` |
+| 局域网发现草案 | **v1** | `internal/relay/discovery/contract/types.go` `DraftVersion = 1` |
+| 清理器（仅 Windows） | **v2** + 能力 `cleanup-task-v1` | `cmd/app-cleanup/main.go` `ProtocolVersion = 2` |
+| Hub 模块 | `GO 1.27.3`（构建锁 **1.27.4**） | `go.mod` 的 `go` 指令与 `packaging/build-inputs.json` 的 `go` |
+| Android 工具链 | minSdk **29** / compile+target **36** / build-tools **36.0.0** / JDK **17** / Gradle **8.13** / AGP **8.13.2** / Kotlin **2.2.21** | `packaging/build-inputs.json` 的 `android` 对象；Gradle 读同一份锁 |
+| 应用构建标识 | 桌面 `0.2.0`；Android `0.1.0-core-debug` | `internal/desktop/app.go` `version`/`appBuild`；`android/app/build.gradle.kts` `versionName` |
 
 任何给出不同协议号的文档（v3/v4/v5/v8/v9 等）都已过期，不要据此排障。
 
-**最近一次实机验证**（含分享链路、闭共享、口令时序）：
+**最近一次桌面端实机验证**（含分享链路、闭共享、口令时序）：
 [design/lan-relay-discovery-2026-11-24.md §19.1](design/lan-relay-discovery-2026-11-24.md)。
 该节同时列出了**仍未验证**的项（跨机发现、Windows 入站 5353、macOS 分支、规模），
 引用之前先看那张表。
+
+**最近一次 Android 真机验证**：[review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md)。
+真实网关登录与两种接管范围已生效，但目标页返回 HTTP 403，实网验收**未通过**；
+Always-on、release 签名、局域网分享仍未实现或未验收。
 
 ## 目录结构
 
 ```text
 docs/
 ├── README.md            本文件：索引、核实基线、平台能力矩阵
-├── DEVELOPMENT.md       开发、测试与打包手册
-├── WINDOWS-QUICKSTART.md / LINUX-QUICKSTART.md  平台入门（同时装入发行包）
+├── DEVELOPMENT.md       开发、测试与打包手册（含 Android）
+├── WINDOWS-QUICKSTART.md / LINUX-QUICKSTART.md / MACOS-QUICKSTART.md  平台入门（前两者同时装入发行包）
 ├── WINDOWS-IMPLEMENTATION.md  Windows 技术实现说明
 ├── design/              设计（已核实）—— 回答“具体怎么实现的”
 │   ├── architecture.md  进程模型、构建上下文、模块边界、运行时约定
@@ -42,15 +48,21 @@ docs/
 │   ├── recovery.md      退出顺序、事务日志、生效时机、硬杀矩阵、已知缺口
 │   ├── lan-relay-sharing-plan-2026-11-24.md          局域网分享：需求与 UI/UX（已实现）
 │   ├── lan-relay-sharing-implementation-2026-11-24.md 局域网分享：协议/生命周期/验收（已实现）
-│   └── lan-relay-discovery-2026-11-24.md             局域网分享自动发现：协议/缓存/生命周期（已实现）
+│   ├── lan-relay-discovery-2026-11-24.md             局域网分享自动发现：协议/缓存/生命周期（已实现）
+│   └── maintenance.md   依赖升级与旧路径清理的维护约定
 ├── review/
-│   └── errata.md        旧文档勘误 —— 回答“旧说法哪里不对”
+│   ├── errata.md        旧文档勘误 —— 回答“旧说法哪里不对”
+│   ├── android-usability-review-2026-11-29.md   Android 三轮代码/规格审查与修复
+│   └── android-device-validation-2026-11-29.md  Android 真机回归与实网验收状态
 ├── plans/               方案与阶段记录 —— 回答“接下来怎么改、如何验收”
 │   ├── component-boundaries-2026-11-26.md  项目结构与可选组件重构方案
+│   ├── desktop-licensing-2026-11-27.md     桌面强制许可（cf-auth）方案
 │   ├── android-support-2026-11-26.md       Android 支持方案、阶段计划与验证边界
 │   ├── android-reference-projects-2026-11-27.md  两个 Android 参考项目源码分析与重构建议
 │   ├── android-core-implementation-2026-11-27.md 最小核心重构与 Android 工作包、接口及验收门禁
 │   ├── p5-relay-process-2026-11-27.md       Relay 子进程边界与验证记录
+│   ├── lan-invitation-pairing-2026-11-27.md        邀请配对（口令/PAKE）方案
+│   ├── lan-invitation-pairing-fixes-2026-11-27.md  上述方案的修复轮与验证
 │   ├── p6-desktop-layout-2026-11-27.md      桌面包与根目录整理方案及验收
 │   ├── p6-desktop-followup-2026-11-27.md    桌面主文件职责拆分
 │   ├── p6-lan-desktop-followup-2026-11-27.md LAN 职责整理与依赖检查
@@ -66,20 +78,24 @@ docs/
 | 文档 | 回答什么问题 |
 |---|---|
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 如何开发、测试和打包；所有命令在产品根目录执行 |
-| [WINDOWS-QUICKSTART.md](WINDOWS-QUICKSTART.md) / [LINUX-QUICKSTART.md](LINUX-QUICKSTART.md) | 如何安装与使用 |
+| [WINDOWS-QUICKSTART.md](WINDOWS-QUICKSTART.md) / [LINUX-QUICKSTART.md](LINUX-QUICKSTART.md) / [MACOS-QUICKSTART.md](MACOS-QUICKSTART.md) | 如何安装与使用（桌面三平台） |
+| [../android/README.md](../android/README.md) | Android 功能边界、架构、构建、测试与收货 |
 | [WINDOWS-IMPLEMENTATION.md](WINDOWS-IMPLEMENTATION.md) | Windows 平台底层实现 |
 | [design/architecture.md](design/architecture.md) | 进程怎么分、谁提权、内核源码有几个真源、模块边界、平台能力 |
 | [design/networking.md](design/networking.md) | 四种网络接管方式各自怎么实现、路由与 DNS 归属怎么判、范围边界到哪 |
 | [design/recovery.md](design/recovery.md) | 正常退出与硬杀分别会清理什么、事务日志在哪、还剩哪些洞 |
+| [design/maintenance.md](design/maintenance.md) | 依赖升级与旧路径清理的维护约定 |
 | [design/lan-relay-sharing-plan-2026-11-24.md](design/lan-relay-sharing-plan-2026-11-24.md) | 局域网分享要做什么、UI/UX 怎么组织、哪些能力刻意不做 |
 | [design/lan-relay-sharing-implementation-2026-11-24.md](design/lan-relay-sharing-implementation-2026-11-24.md) | 分享协议 v1、严格出口边界、启停/恢复顺序，以及当时的验证证据与未验证项（端点表关于租约续期与 ETag 的描述已被后续修复超越，见 [review/errata.md](review/errata.md) F 节） |
 | [design/lan-relay-discovery-2026-11-24.md](design/lan-relay-discovery-2026-11-24.md) | 自动发现的后端选型、DNS-SD 协议 v1、缓存上限、发布/浏览生命周期与验收用例；**§19.1 是当前最新的实机验证记录** |
 | [review/errata.md](review/errata.md) | 旧文档哪些说法与代码不符、错在哪 |
+| [review/android-usability-review-2026-11-29.md](review/android-usability-review-2026-11-29.md) | Android 三轮审查（Standards/Spec）、数据与设备边界、收尾验证 |
+| [review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md) | Android 真机回归 31+1 项、覆盖安装数据一致性、实网验收未通过的原因 |
 | [review/lan-relay-sharing-review-e888e47-2026-11-24.md](review/lan-relay-sharing-review-e888e47-2026-11-24.md) | 局域网分享合并前的 10 项审查发现（S1–S3、R1–R7）与复现方式 |
 | [review/lan-relay-sharing-remediation-e888e47-2026-11-24.md](review/lan-relay-sharing-remediation-e888e47-2026-11-24.md) | 上述 10 项的处理方案、约束与验收用例 |
 | [roadmap.md](roadmap.md) | 哪些"未完成"是代码可判定的、哪些只能等实机 |
 | [plans/component-boundaries-2026-11-26.md](plans/component-boundaries-2026-11-26.md) | 从分享分支推进结构重构的阶段、组件边界、资源预算和验收方式（P0/P1 已有实现，后续待实施） |
-| [plans/android-support-2026-11-26.md](plans/android-support-2026-11-26.md) | Android 原生壳与独立 Go 核心方案、A0–A5 依赖/估算/验收；W00–W12 已接入、W13 候选构建已实现，门禁未整体通过 |
+| [plans/android-support-2026-11-26.md](plans/android-support-2026-11-26.md) | Android 原生壳与独立 Go 核心方案、A0–A5 依赖/估算/验收；W07–W14 已实现，当前状态与边界以 [../android/README.md](../android/README.md) 为准，门禁未整体通过 |
 | [plans/android-reference-projects-2026-11-27.md](plans/android-reference-projects-2026-11-27.md) | Cedar17/zju-connect-android 与 PureConnect 固定源码分析、可借鉴机制、不能照搬的部分及 10 项优化/重构优先级 |
 | [plans/android-core-implementation-2026-11-27.md](plans/android-core-implementation-2026-11-27.md) | A0 实证 → R1–R5 最小重构 → Android MVP 的详细接口、调用点迁移、W00–W14 提交工作包、工期、验证与回退 |
 | [plans/android-a0-evidence-2026-11-27.md](plans/android-a0-evidence-2026-11-27.md) | W00/W01 探针 APK、fd 适配及历史构建；已追加 Android 14 局部设备证据，G0 仍待验 |
@@ -103,10 +119,17 @@ docs/
 | [plans/p6-desktop-followup-2026-11-27.md](plans/p6-desktop-followup-2026-11-27.md) | 桌面主文件按职责拆分、声明等价与回归记录 |
 | [plans/p6-lan-desktop-followup-2026-11-27.md](plans/p6-lan-desktop-followup-2026-11-27.md) | LAN 页面、生命周期、网卡与历史保护职责及依赖检查 |
 | [plans/p6-resource-validation-2026-11-27.md](plans/p6-resource-validation-2026-11-27.md) | 当前版本配套构建、三轮空闲与十轮启停资源复测及限制 |
+| [plans/p2-contracts-2026-11-26.md](plans/p2-contracts-2026-11-26.md) / [p3-cleanup](plans/p3-cleanup-2026-11-26.md) / [p4-kernel](plans/p4-kernel-2026-11-26.md) | 契约单源化、清理任务边界、内核提交与固定输入 |
+| [plans/desktop-licensing-2026-11-27.md](plans/desktop-licensing-2026-11-27.md) | 桌面强制许可（cf-auth）方案，未实施 |
+| [plans/lan-invitation-pairing-2026-11-27.md](plans/lan-invitation-pairing-2026-11-27.md) / [fixes](plans/lan-invitation-pairing-fixes-2026-11-27.md) | 邀请配对（口令/PAKE）方案与修复轮 |
+| [plans/fix-relay-import-2026-11-27.md](plans/fix-relay-import-2026-11-27.md) | 导入分享连接的取消/清理与 UI 卡顿修复 |
+| [plans/share-lifecycle-worktree-validation-2026-11-27.md](plans/share-lifecycle-worktree-validation-2026-11-27.md) | 隔离工作树上的分享生命周期探针与启动锁结论 |
+| [plans/android-usability-delivery-2026-11-28.md](plans/android-usability-delivery-2026-11-28.md) | Android 易用性改造的交付记录 |
 
 ## 平台能力矩阵（已核实）
 
 判定来源：`platform_{windows,linux,darwin}.go`、`resource_tun.go`、`capture_mode.go` `captureSupported`。
+Android 单独判定（`android/`、`internal/androidcore`），不套用此表。
 
 | 能力 | Windows | Linux | macOS |
 |---|---|---|---|
@@ -114,7 +137,7 @@ docs/
 | 统一入口（聚合代理，默认 1080） | ✅ | ✅ | ✅ |
 | 系统代理托管（手动切档） | ✅ | ❌ 不提供 | ✅ |
 | 启动后自动恢复系统代理 | ✅ | ❌ | ❌（需管理员授权，故意关闭） |
-| 全局 TUN（旧，仅 aTrust 会话） | ✅ | ❌ `supportsElevatedTUN=false` | ✅ |
+| 全局 TUN（旧，仅 aTrust 会话） | ✅ `supportsElevatedTUN=true`；需包内带 `zju-connect-multitun` 助手 | ❌ `supportsElevatedTUN=false` | ✅ 需包内带助手（发布包默认不含，见 [MACOS-QUICKSTART.md](MACOS-QUICKSTART.md)） |
 | 应用接管（新，worker 驱动的资源 TUN） | ✅ | ✅ | ❌ `supportsResourceTUN=false` |
 | 启动后自动恢复应用接管（开关） | ❌（启动助手每次要过 UAC，`supportsAutoRestoreAppCapture=false`） | ✅（systemd 常驻助手） | ❌（无应用接管） |
 | 局域网分享（宿主侧） | ✅ 需 UAC 建防火墙规则；**网络类别为「公用」时规则不生效**，得先把该网络设为「专用」 | ✅ 端口需自行放行（程序不改防火墙） | 未实机验证（打包脚本已声明 `NSLocalNetworkUsageDescription` / `NSBonjourServices`） |
@@ -124,6 +147,10 @@ docs/
 
 1. **Linux 没有"全局 TUN"这一档**，但**有**"应用接管"。旧文档里"Linux 的 TUN"与"Linux 无 TUN"两种说法都只对了一半。
 2. **macOS 有全局 TUN，没有应用接管**。这与"Linux/Windows 才有应用接管"的直觉相反。
+
+Android 侧：只有 VpnService 驱动的接管（无本地代理端口、无系统代理托管、无全局 TUN、无局域网分享），
+范围可选"全部应用/仅选择"，IPv4+DNS，公网 UDP 与 IPv6 不支持。细节与验证状态见
+[../android/README.md](../android/README.md)。
 
 ## 写作约定
 

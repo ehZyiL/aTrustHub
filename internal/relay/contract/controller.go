@@ -106,6 +106,9 @@ type View struct {
 	// CleanupPending means Stop could not finish in its budget; the instance
 	// is still not restarted.
 	CleanupPending bool
+	// SecretDeletionPending means Disable cleared the intent but the share
+	// identity or token could not be removed from the secret backend.
+	SecretDeletionPending bool
 	// DiscoveryEnabled is the persisted preference; DiscoveryName is the
 	// public alias the user chose (empty means "use the default").
 	DiscoveryEnabled bool

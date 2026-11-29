@@ -92,6 +92,9 @@ func (c *Controller) ResumeSharing(ctx context.Context) error {
 		return err
 	}
 	c.settings.Paused = false
+	// A resume starts a new instance: bump the generation so the announcement
+	// of the previous instance can never be mistaken for this one.
+	c.opID++
 	err := c.persistLocked()
 	if err != nil {
 		c.settings.Paused = true

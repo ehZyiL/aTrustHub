@@ -58,14 +58,14 @@ func (m *Manager) acquireRelayShareSourceLocked(pointID string) (*RelayShareSour
 	}
 	// A relay node may never share itself: that would relay into a loop.
 	if ep.cfg.Protocol == "lan_relay" {
-		return nil, errors.New("不能分享局域网中继接入点")
+		return nil, relay.ErrPointIsRelay
 	}
 	// The old global TUN owns this tunnel; its routing is not this Manager's.
 	if ep.tunServed {
-		return nil, errors.New("接入点已移交给系统 TUN，暂不能同时分享")
+		return nil, relay.ErrPointTunOwned
 	}
 	if !strictCapable(ep.sess) {
-		return nil, errors.New("接入点缺少严格 VPN 拨号能力，请更新配套核心")
+		return nil, relay.ErrPointUnsupported
 	}
 	src := &RelayShareSource{
 		m:       m,

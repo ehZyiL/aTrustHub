@@ -406,22 +406,19 @@ const mdnsTTL = 255
 
 // openMulticast opens one multicast DNS socket bound to the given interface.
 //
-// net.ListenMulticastUDP already sets IP_MULTICAST_IF from the interface and
-// joins 224.0.0.251 there, so the socket only ever sends and receives on the
-// network the user picked. That is the whole reason this backend uses one plain
-// UDP socket per interface: golang.org/x/net/ipv4 does not implement control
-// messages on Windows ("not implemented on windows/amd64"), which is exactly
-// what an earlier version of this file tripped over.
+// One plain UDP socket per interface, joined and bound to that link, is the
+// whole transport. Socket creation is platform-specific: Linux (and Android)
+// resolve the interface index with an ioctl and join by index, because an
+// Android app sandbox may refuse netlink route sockets — the reason Android
+// initially failed with "route ip+net: netlinkrib: permission denied". Other
+// platforms keep net.ListenMulticastUDP, which already sets IP_MULTICAST_IF
+// from the interface.
 func openMulticast(ifi Interface) (link, error) {
-	nif, err := net.InterfaceByName(ifi.Name)
+	conn, err := openMulticastSocket(ifi)
 	if err != nil {
 		return nil, err
 	}
 	group := &net.UDPAddr{IP: net.ParseIP(mdnsGroupIP), Port: mdnsPort}
-	conn, err := net.ListenMulticastUDP("udp4", nif, group)
-	if err != nil {
-		return nil, err
-	}
 	// Loopback lets two instances on one machine see each other, which is how
 	// the developer's own two-app check and the package's live test work.
 	// Missing it is not fatal: it only narrows same-host visibility.

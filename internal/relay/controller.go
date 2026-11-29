@@ -52,7 +52,11 @@ type Controller struct {
 	// restoreSuppressed locks automatic restore for the rest of this run, used
 	// when the disable state could not be persisted.
 	restoreSuppressed bool
-	closed            bool
+	// dropPending remembers a share identity whose secret deletion failed, so
+	// the close is not reported as complete and a retry stays possible.
+	dropPending bool
+	dropShareID string
+	closed      bool
 
 	runCancel context.CancelFunc
 	runDone   chan struct{}
@@ -84,6 +88,10 @@ func NewController(p Persistence, sink Sink, nets NetworkProvider, logf func(str
 	c.settings = p.ShareSettings()
 	if !c.settings.Enabled {
 		c.state = StateOff
+	} else {
+		// An enabled but not yet started share is Waiting: the persisted intent
+		// exists and only Restore (or a resume) may open a listener.
+		c.state = StateWaiting
 	}
 	return c
 }
@@ -108,21 +116,22 @@ func (c *Controller) View() View {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	view := View{
-		Pairing:        supportsPairing(c.server) || (c.settings.Paused && deviceStore(c.persist) != nil),
-		Paused:         c.settings.Paused,
-		Enabled:        c.settings.Enabled,
-		State:          c.state,
-		Operation:      c.opID,
-		PointID:        c.settings.PointID,
-		Interface:      c.iface,
-		Address:        c.address,
-		Port:           c.port,
-		StartedAt:      c.started,
-		CertExpiry:     c.certEnd,
-		Failure:        c.failure,
-		FailureCode:    c.failCode,
-		CleanupPending: c.cleanup,
-		DiscoveryName:  c.settings.DiscoveryName,
+		Pairing:               supportsPairing(c.server) || (c.settings.Paused && deviceStore(c.persist) != nil),
+		Paused:                c.settings.Paused,
+		Enabled:               c.settings.Enabled,
+		State:                 c.state,
+		Operation:             c.opID,
+		PointID:               c.settings.PointID,
+		Interface:             c.iface,
+		Address:               c.address,
+		Port:                  c.port,
+		StartedAt:             c.started,
+		CertExpiry:            c.certEnd,
+		Failure:               c.failure,
+		FailureCode:           c.failCode,
+		CleanupPending:        c.cleanup,
+		SecretDeletionPending: c.dropPending,
+		DiscoveryName:         c.settings.DiscoveryName,
 	}
 	if c.settings.DiscoveryEnabled != nil {
 		view.DiscoveryEnabled = *c.settings.DiscoveryEnabled
@@ -259,6 +268,11 @@ func (c *Controller) Enable(ctx context.Context, opts EnableOptions) error {
 	if c.closed {
 		return errors.New("分享已退出")
 	}
+	if c.dropPending {
+		// The previous close could not delete its identity. Starting another
+		// share would overwrite the pending record and orphan that secret.
+		return errors.New("上一次关闭的分享身份尚未从本机删除，请先重试删除")
+	}
 	if opts.PointID == "" {
 		return errors.New("请选择要共享的接入点")
 	}
@@ -371,6 +385,7 @@ func (c *Controller) Disable(ctx context.Context) error {
 	c.settings.Fingerprint = ""
 	c.settings.BoundPort = 0
 	saveErr := c.persistLocked()
+	var dropErr error
 	if saveErr != nil {
 		c.settings.ShareID = shareID
 		c.failure = "关闭状态未保存，重启可能恢复：" + saveErr.Error()
@@ -379,7 +394,10 @@ func (c *Controller) Disable(ctx context.Context) error {
 		c.failure, c.failCode = "", ""
 		// Only after the disabled state is on disk may the recovery identity
 		// and token go away.
-		c.dropSecretsLocked(shareID)
+		if dropErr = c.dropSecretsLocked(shareID); dropErr != nil {
+			c.failure = "分享身份已关闭，但本地密钥未能删除：" + dropErr.Error()
+			c.failCode = "secrets"
+		}
 	}
 	c.state = StateOff
 	c.cleanup = cleanupErr != nil
@@ -388,13 +406,23 @@ func (c *Controller) Disable(ctx context.Context) error {
 		c.failure = "分享已停止，但连接清理未完成"
 		c.failCode = "cleanup"
 	}
+	if saveErr == nil && c.dropPending {
+		// A pending identity deletion survives the cleanup error so the UI can
+		// still retry it instead of claiming all local material is gone.
+		if cleanupErr != nil {
+			c.failure = "分享已停止，但连接清理与本地密钥删除都未完成；可重试密钥删除"
+		} else {
+			c.failure = "分享身份已关闭，但本地密钥未能删除；可重试"
+		}
+		c.failCode = "secrets"
+	}
 	c.publishLocked()
 	failure := c.failure
 	c.mu.Unlock()
 	if saveErr != nil {
 		return errors.New(failure)
 	}
-	return cleanupErr
+	return errors.Join(cleanupErr, dropErr)
 }
 
 // CancelEnable rolls back a first enable that the user cancelled while it was
@@ -427,7 +455,7 @@ func (c *Controller) CancelEnable(ctx context.Context) error {
 	c.settings.Fingerprint = ""
 	c.settings.BoundPort = 0
 	_ = c.persistLocked()
-	c.dropSecretsLocked(shareID)
+	_ = c.dropSecretsLocked(shareID)
 	c.state = StateOff
 	c.failure, c.failCode = "", ""
 	c.publishLocked()
@@ -525,7 +553,33 @@ func (c *Controller) RetryPersistDisable() error {
 	c.settings.Fingerprint = ""
 	c.settings.BoundPort = 0
 	_ = c.persistLocked()
-	c.dropSecretsLocked(shareID)
+	if dropErr := c.dropSecretsLocked(shareID); dropErr != nil {
+		c.failure = "分享身份已关闭，但本地密钥未能删除；可重试"
+		c.failCode = "secrets"
+		c.publishLocked()
+		return dropErr
+	}
+	c.publishLocked()
+	return nil
+}
+
+// RetryDropSecrets re-attempts deleting the identity of a share that was closed
+// while the secret backend refused the removal. Nothing else is restarted.
+func (c *Controller) RetryDropSecrets() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.dropPending || c.dropShareID == "" {
+		return nil
+	}
+	if err := c.dropSecretsLocked(c.dropShareID); err != nil {
+		c.failure = "分享身份已关闭，但本地密钥未能删除；可重试"
+		c.failCode = "secrets"
+		c.publishLocked()
+		return err
+	}
+	if c.failure != "" && c.failCode == "secrets" {
+		c.failure, c.failCode = "", ""
+	}
 	c.publishLocked()
 	return nil
 }
@@ -720,6 +774,13 @@ func (c *Controller) reconcileLocked(ctx context.Context, first bool) error {
 			return err
 		}
 		return blocked(code, err.Error())
+	}
+	// Every live instance needs a non-zero discovery generation. A share
+	// restored from the persisted intent (a new process, or a resume after the
+	// startup pause) has not run any operation yet, and announcing generation 0
+	// is refused by the publish boundary.
+	if c.opID == 0 {
+		c.opID++
 	}
 	c.source = runtime.source
 	c.server = runtime.server
@@ -977,18 +1038,32 @@ func (c *Controller) rollbackFirstEnableLocked() {
 	c.address = ""
 	c.iface = ""
 	_ = c.persistLocked()
-	c.dropSecretsLocked(shareID)
+	_ = c.dropSecretsLocked(shareID)
 }
 
 // dropSecretsLocked removes a share's long-lived secrets. shareID is passed in
-// because the caller may already have cleared the settings field.
-func (c *Controller) dropSecretsLocked(shareID string) {
-	if shareID != "" {
-		_ = c.persist.DeleteSecret(IdentitySecretKey(shareID))
-		_ = c.persist.DeleteSecret(ShareTokenKey(shareID))
-	}
+// because the caller may already have cleared the settings field. A refused
+// deletion leaves a pending entry and an error: the caller must not claim the
+// identity is gone.
+func (c *Controller) dropSecretsLocked(shareID string) error {
 	c.token = ""
 	c.identity = nil
+	if shareID == "" {
+		return nil
+	}
+	var errs []error
+	if err := c.persist.DeleteSecret(IdentitySecretKey(shareID)); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.persist.DeleteSecret(ShareTokenKey(shareID)); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) > 0 {
+		c.dropPending, c.dropShareID = true, shareID
+		return errors.Join(errs...)
+	}
+	c.dropPending, c.dropShareID = false, ""
+	return nil
 }
 
 // detachInstanceLocked removes the running instance from the view and returns it

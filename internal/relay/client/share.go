@@ -23,6 +23,7 @@ type Share interface {
 	Shutdown(context.Context) error
 	Retry(context.Context) error
 	RetryPersistDisable() error
+	RetryDropSecrets() error
 	SetDiscovery(bool, string) error
 	Wake()
 }
@@ -132,5 +133,6 @@ func (u unavailable) Suspend(context.Context) error      { return nil }
 func (u unavailable) Shutdown(context.Context) error     { return nil }
 func (u unavailable) Retry(context.Context) error        { return errors.New(u.detail) }
 func (u unavailable) RetryPersistDisable() error         { return errors.New(u.detail) }
+func (u unavailable) RetryDropSecrets() error            { return nil }
 func (u unavailable) SetDiscovery(bool, string) error    { return errors.New(u.detail) }
 func (u unavailable) Wake()                              {}

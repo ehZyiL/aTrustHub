@@ -111,6 +111,12 @@ class AndroidBuildTest(unittest.TestCase):
                 android.instrument(["adb"], android.DEFAULT_CLASSES)
             self.assertEqual(1, run.call_count)
 
+    def test_instrument_requests_raw_per_test_statuses(self):
+        report = "INSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS_CODE: 0\nOK (1 test)"
+        with patch.object(android, "run", side_effect=["", report]) as run, contextlib.redirect_stdout(io.StringIO()):
+            android.instrument(["adb"], android.DEFAULT_CLASSES)
+            self.assertIn("-r", run.call_args.args[0])
+
     def test_zero_execution_or_all_skipped_never_passes(self):
         for report in ("OK (0 tests)", "INSTRUMENTATION_STATUS_CODE: -3\nOK (1 test)"):
             with self.subTest(report=report), patch.object(android, "run", side_effect=["", report]), contextlib.redirect_stdout(io.StringIO()):

@@ -36,6 +36,8 @@ export JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk
 
 2026-11-29 增加 Gradle 和最终 APK 两层原生完整性检查；缺少探针、核心、Worker 或匹配收据时拒绝打包/安装。平台启动失败进入诊断并显示稳定结果码。审查与数据恢复边界见[本轮记录](../docs/review/android-usability-review-2026-11-29.md)。
 
+同日重新连接 NX721J / Android 14 后，修复版已保留数据覆盖安装：基础设备回归 31 项与真实 TUN 专项 1 项全部通过、无跳过，TUN 用例内部执行 10 轮启停；本地 27 项与脚本 15 项通过。另修复测试脚本原始输出参数，并保留 Worker 脱敏的网关认证返回码。实际网关登录与内网 HTTP 验收进度见[真机记录](../docs/review/android-device-validation-2026-11-29.md)，不以这些自动化结果代替实网通过。
+
 外部测试签名入口已实现，本轮 Gradle 编译和默认 unsigned 路径通过；实际外部签名尚未执行。通过秘密管理工具注入以下全部环境变量后，`:app:releaseReceipt -PrequireReleaseSigning=true` 将要求输出签名候选；缺项/空值拒绝，全部未设置则默认输出 unsigned。入口只使用仓库外的现有签名材料，不创建密钥。
 
 | 环境变量 | 内容 |

@@ -199,7 +199,7 @@ def instrument(command, classes, allow_skips=False, platform_vpn=False):
     if not re.fullmatch(r"[A-Za-z0-9_.$#,]+", classes):
         raise RuntimeError("Invalid instrumentation class selector")
     require_idle(command)
-    arguments = [*command, "shell", "am", "instrument", "-w", "-e", "class", classes]
+    arguments = [*command, "shell", "am", "instrument", "-w", "-r", "-e", "class", classes]
     if platform_vpn:
         arguments.extend(("-e", "platformVPN", "true"))
     output = run([*arguments, f"{PACKAGE}.test/androidx.test.runner.AndroidJUnitRunner"], capture=True)

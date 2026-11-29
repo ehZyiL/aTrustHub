@@ -98,6 +98,14 @@ class ConnectionFlowUiTest {
         compose.onNodeWithText("登录信息").assertDoesNotExist()
     }
 
+    @Test fun gatewayAuthenticationRejectionShowsItsCodeWithoutCertificateAdvice() {
+        val rejected = point.copy(state = "error", hasError = true, failureCode = "gateway_auth_rejected_1")
+        compose.setContent { HubTheme { ConnectionCard(CoreSnapshot(active = true, ready = true), rejected, true,
+            {}, {}, {}, {}, {}, {}, false) } }
+        compose.onNodeWithText("网关拒绝登录（错误码 1），请检查账号、密码或验证码后重新连接。").assertIsDisplayed()
+        compose.onNodeWithText("读取网关证书").assertDoesNotExist()
+    }
+
     @Test fun passwordLoginRequiresAnAvailableOrEnteredPassword() {
         val source = JSONObject().put("id", point.id).put("name", point.name).put("server", "vpn.example")
             .put("port", 443).put("protocol", point.protocol).put("username", "fixture").put("authMode", "psw")

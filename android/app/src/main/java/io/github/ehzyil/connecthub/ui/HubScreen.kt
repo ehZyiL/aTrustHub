@@ -132,7 +132,7 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
     fun connect(point: PointStatus, credentialsConfirmed: Boolean = false) {
         if (!state.ready) { pendingAction = point.id; pendingCredentialsConfirmed = credentialsConfirmed; start(); return }
         val auth = configuration[point.id]?.optString("authMode", "psw").orEmpty()
-        val credentialsRejected = point.hasError && point.failureCode in setOf("action_required", "authentication_failed", "auth_failed", "invalid_credentials", "no_credentials", "credentials_required")
+        val credentialsRejected = point.hasError && isCredentialFailure(point.failureCode)
         if (!credentialsConfirmed && (!point.passwordAvailable || credentialsRejected) && auth !in listOf("sso", "wecom")) {
             editingID = point.id; connectAfterEditing = true; editing = true
         } else if (!state.captureConfigured) confirmConnection = point.id

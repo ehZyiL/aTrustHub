@@ -3,6 +3,13 @@ package io.github.ehzyil.connecthub.ui
 import io.github.ehzyil.connecthub.core.CoreSnapshot
 import io.github.ehzyil.connecthub.core.PointStatus
 
+private val gatewayAuthenticationFailure = Regex("gateway_auth_rejected_([0-9]{1,8})")
+
+internal fun gatewayAuthenticationCode(code: String): String? = gatewayAuthenticationFailure.matchEntire(code)?.groupValues?.get(1)
+
+internal fun isCredentialFailure(code: String): Boolean = gatewayAuthenticationCode(code) != null ||
+    code in setOf("action_required", "authentication_failed", "auth_failed", "invalid_credentials", "no_credentials", "credentials_required")
+
 internal fun failureMessage(code: String): String = when (code) {
     "" -> ""
     "busy" -> "操作正在处理中，请稍后重试。"
@@ -29,7 +36,8 @@ internal fun failureMessage(code: String): String = when (code) {
     "resources_too_large" -> "发布服务超出手机加载上限，当前只显示已读取的部分服务。"
     "capture_failed" -> "内网接管未能应用，请重新应用范围；仍失败可在诊断中查看原因。"
     "recovery_intent_corrupt" -> "连接恢复记录无法读取，请在诊断中确认后处理。"
-    else -> "操作未完成，请重试；详细原因可在诊断中查看。"
+    else -> gatewayAuthenticationCode(code)?.let { "网关拒绝登录（错误码 $it），请检查账号、密码或验证码后重新连接。" }
+        ?: "操作未完成，请重试；详细原因可在诊断中查看。"
 }
 
 internal fun captureScopeLabel(mode: String, count: Int): String = when (mode) {

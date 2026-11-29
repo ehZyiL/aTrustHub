@@ -83,6 +83,24 @@ func TestRecoveryFailureCodeAuthenticationRejectionNeedsUserAction(t *testing.T)
 	}
 }
 
+func TestRecoveryFailureCodeOnlyExtractsBoundedWorkerAuthenticationCode(t *testing.T) {
+	for _, code := range []string{"1", "99999999"} {
+		message := "网关拒绝认证，错误码 " + code + "；请检查密码或验证码后重新连接"
+		if got := RecoveryFailureCode(errors.New(message)); got != "gateway_auth_rejected_"+code {
+			t.Fatalf("authentication rejection code = %q", got)
+		}
+	}
+	for _, message := range []string{
+		"网关拒绝认证，错误码 123456789；请检查密码或验证码后重新连接",
+		"网关拒绝认证，错误码 private；请检查密码或验证码后重新连接",
+		"网关拒绝认证，错误码 1；请检查密码或验证码后重新连接\nprivate",
+	} {
+		if got := RecoveryFailureCode(errors.New(message)); got != "action_required" {
+			t.Fatalf("unrecognized rejection code = %q", got)
+		}
+	}
+}
+
 func TestConnectToClosedPortFails(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

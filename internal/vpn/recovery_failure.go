@@ -4,13 +4,23 @@ import (
 	"context"
 	"errors"
 	"net"
+	"regexp"
 
 	"github.com/ehzyil/connect-hub/internal/vpn/contract"
 )
 
+// The Worker has already removed upstream XML and secrets. Only its exact,
+// bounded authentication-rejection message can contribute a gateway code.
+var workerAuthenticationRejection = regexp.MustCompile(`^网关拒绝认证，错误码 ([0-9]{1,8})；请检查密码或验证码后重新连接$`)
+
 // RecoveryFailureCode is deliberately conservative. Unknown protocol/auth
 // errors require user action; no retry policy depends on localized log text.
 func RecoveryFailureCode(err error) string {
+	if err != nil {
+		if match := workerAuthenticationRejection.FindStringSubmatch(err.Error()); len(match) == 2 {
+			return "gateway_auth_rejected_" + match[1]
+		}
+	}
 	switch {
 	case err != nil && IsGatewayCertificateError(err.Error()):
 		return "gateway_certificate"

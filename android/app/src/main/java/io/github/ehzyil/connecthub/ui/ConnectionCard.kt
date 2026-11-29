@@ -57,8 +57,9 @@ internal fun ConnectionCard(state: CoreSnapshot, point: PointStatus, enabled: Bo
         }
         if (connection?.state == "failed") Text(failureMessage(connection.code), color = MaterialTheme.colorScheme.error)
         else if (point.hasError) Text(failureMessage(point.failureCode), color = MaterialTheme.colorScheme.error)
-        if (point.protocol == "easyconnect" && point.hasError) {
-            Text("若连接失败与证书有关，可读取证书并核对指纹。", style = MaterialTheme.typography.bodySmall,
+        if (point.protocol == "easyconnect" && point.hasError && point.failureCode in setOf("gateway_certificate", "action_required")) {
+            Text(if (point.failureCode == "gateway_certificate") "请读取网关证书，核对来源与指纹后再连接。"
+                else "若连接失败与证书有关，可读取证书并核对指纹。", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick = repairCertificate, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                 Text("读取网关证书")

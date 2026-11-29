@@ -54,6 +54,10 @@ func init() {
 	if answer.Answer != "test-code" || answer.ChallengeID != "one" {
 		os.Exit(4)
 	}
+	if mode == "login-rejected" {
+		emit(workeripc.Message{Type: "error", Error: "网关拒绝认证，错误码 1；请检查密码或验证码后重新连接"})
+		os.Exit(1)
+	}
 	if mode == "flows" {
 		runFlowWorkerFixture(start, decoder, emit)
 		os.Exit(0)
@@ -120,6 +124,24 @@ func init() {
 	replies.Wait()
 	_ = server.Close()
 	os.Exit(0)
+}
+
+func TestEasyConnectRejectedLoginPreservesSafeGatewayCode(t *testing.T) {
+	t.Setenv("EASYCONNECT_TEST_WORKER", "login-rejected")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = NewEasyConnectConnector(exe)(ctx, model.AccessPoint{Server: "gateway.invalid", Port: 443},
+		Credentials{Login: "test-password", Challenge: func(context.Context, Challenge) (string, error) { return "test-code", nil }})
+	if err == nil {
+		t.Fatal("rejected login succeeded")
+	}
+	if got := RecoveryFailureCode(err); got != "gateway_auth_rejected_1" {
+		t.Fatalf("recovery code = %q", got)
+	}
 }
 
 func TestEasyConnectWorkerRoundtripAndLifetime(t *testing.T) {

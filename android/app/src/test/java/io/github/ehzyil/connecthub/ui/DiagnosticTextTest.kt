@@ -56,6 +56,37 @@ class DiagnosticTextTest {
         assertTrue(text.endsWith(" · share.candidates · invalid_request"))
     }
 
+    @Test fun repeatedOperationsCollapseIntoOneGroup() {
+        val records = listOf(
+            io.github.ehzyil.connecthub.core.SafeDiagnostic(3_000, "point.connect", "network_transient"),
+            io.github.ehzyil.connecthub.core.SafeDiagnostic(2_000, "point.connect", "network_transient"),
+            io.github.ehzyil.connecthub.core.SafeDiagnostic(1_000, "auth.get", "accepted"),
+        )
+        val groups = diagnosticGroups(records)
+        assertEquals(2, groups.size)
+        assertEquals("point.connect", groups[0].operation)
+        assertEquals(2, groups[0].count)
+        assertEquals(3_000, groups[0].latest.time)
+        assertEquals(2_000, groups[0].earliest.time)
+        assertEquals("auth.get", groups[1].operation)
+        assertEquals(1, groups[1].count)
+    }
+
+    @Test fun groupCopyKeepsEveryRawAttemptInTimeOrder() {
+        val records = listOf(
+            io.github.ehzyil.connecthub.core.SafeDiagnostic(3_000, "point.connect", "network_transient"),
+            io.github.ehzyil.connecthub.core.SafeDiagnostic(2_000, "point.connect", "network_transient"),
+        )
+        val text = diagnosticGroupCopyText(diagnosticGroups(records).single(), records)
+        assertEquals("2000 · point.connect · network_transient\n3000 · point.connect · network_transient", text)
+    }
+
+    @Test fun severityMarksAreVisibleWithoutColour() {
+        assertEquals("", diagnosticSeverityMark("accepted"))
+        assertEquals("⚠ ", diagnosticSeverityMark("stale"))
+        assertEquals("✕ ", diagnosticSeverityMark("invalid_request"))
+    }
+
     @Test fun timestampsAreReadableAndKeepTheDateForOlderRecords() {
         val now = at(2026, 11, 29, 23, 30, 0)
         assertEquals("22:41:14", diagnosticTimeLabel(at(2026, 11, 29, 22, 41, 14), now, zone))

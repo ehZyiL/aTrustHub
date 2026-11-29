@@ -62,6 +62,9 @@ internal object HubColors {
     val Muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
     val Edge: Color @Composable get() = MaterialTheme.colorScheme.outlineVariant
     val Wash: Color @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = .06f)
+    // Warning is deliberately not colorScheme.primary: in the dark theme primary
+    // equals onBackground, so an "emphasis" colour would be invisible.
+    val Warning: Color @Composable get() = if (LocalDarkTheme.current) Color(0xFFF5C451) else Color(0xFF9A6A00)
     val Violet = Color(0xFF663AF3)
 }
 

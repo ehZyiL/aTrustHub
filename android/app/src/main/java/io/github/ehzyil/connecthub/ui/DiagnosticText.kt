@@ -108,6 +108,13 @@ internal fun diagnosticSeverity(code: String): DiagnosticSeverity = when {
     else -> DiagnosticSeverity.FAILURE
 }
 
+// diagnosticSeverityMark makes the level visible without relying on colour.
+internal fun diagnosticSeverityMark(code: String): String = when (diagnosticSeverity(code)) {
+    DiagnosticSeverity.SUCCESS -> ""
+    DiagnosticSeverity.TRANSIENT -> "⚠ "
+    DiagnosticSeverity.FAILURE -> "✕ "
+}
+
 // diagnosticHint is the one sentence the detail dialog offers: what the code
 // means and what the user can actually do about it.
 internal fun diagnosticHint(code: String): String = when (code) {
@@ -139,6 +146,33 @@ internal fun diagnosticHint(code: String): String = when (code) {
     "accepted", "completed", "pending", "" -> "记录用于追踪操作时序，无需处理。"
     else -> "没有针对该结果码的建议；可导出诊断并附上操作名与结果码。"
 }
+
+// DiagnosticGroup collapses repeated (operation, code) pairs so a retry loop does
+// not fill the panel. The newest member provides the timestamp; the count and the
+// first occurrence stay available in the detail dialog.
+internal data class DiagnosticGroup(
+    val operation: String, val code: String, val count: Int,
+    val latest: io.github.ehzyil.connecthub.core.SafeDiagnostic,
+    val earliest: io.github.ehzyil.connecthub.core.SafeDiagnostic,
+)
+
+// diagnosticGroups groups newest-first input and returns groups in the order of
+// their newest member, so the list stays chronological.
+internal fun diagnosticGroups(records: List<io.github.ehzyil.connecthub.core.SafeDiagnostic>): List<DiagnosticGroup> {
+    val grouped = LinkedHashMap<Pair<String, String>, MutableList<io.github.ehzyil.connecthub.core.SafeDiagnostic>>()
+    records.forEach { record -> grouped.getOrPut(record.operation to record.code) { mutableListOf() }.add(record) }
+    return grouped.map { (key, members) ->
+        val byTime = members.sortedByDescending { it.time }
+        DiagnosticGroup(key.first, key.second, members.size, byTime.first(), byTime.last())
+    }
+}
+
+// diagnosticGroupCopyText copies every raw line of a group, so a report still
+// carries each attempt even though the panel shows one row.
+internal fun diagnosticGroupCopyText(group: DiagnosticGroup, records: List<io.github.ehzyil.connecthub.core.SafeDiagnostic>): String =
+    records.filter { it.operation == group.operation && it.code == group.code }
+        .sortedBy { it.time }
+        .joinToString("\n") { diagnosticRecordText(it.time, it.operation, it.code) }
 
 // diagnosticRecordText is the raw line used by "copy this record": operation and
 // code stay exactly as recorded so a report can be matched against the code.

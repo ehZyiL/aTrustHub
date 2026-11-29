@@ -129,6 +129,11 @@ func (s *Service) credentials(ctx context.Context, id string) (vpn.Credentials, 
 	return Credentials(ctx, *point, s.options.Credentials, host)
 }
 
+// SyncConfig applies configuration that a host-side adapter committed directly
+// to the store (a relay history marker, for example). Without it the applied
+// revision would lag and every revision-gated command would answer "stale".
+func (s *Service) SyncConfig() ConfigStatus { return s.config.Sync() }
+
 func (s *Service) Commit(expectedRevision uint64, edit func(*model.Config) error) (ConfigStatus, error) {
 	s.commands.Lock()
 	defer s.commands.Unlock()

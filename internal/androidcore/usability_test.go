@@ -29,7 +29,7 @@ func TestAccessParseUsesSharedGatewayAddressRules(t *testing.T) {
 		{"[2001:db8::1]:443", "2001:db8::1", 443},
 	} {
 		payload, _ := json.Marshal(map[string]string{"address": input.address})
-		value, err, _ := controlCommand(context.Background(), coreipc.Message{Operation: "access.parse", Payload: payload}, nil, nil, nil, nil, nil)
+		value, err, _ := controlCommand(context.Background(), coreipc.Message{Operation: "access.parse", Payload: payload}, controlDeps{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +44,7 @@ func TestAccessParseUsesSharedGatewayAddressRules(t *testing.T) {
 	}
 	for _, address := range []string{"", "ftp://vpn.example/", "https://user:secret@vpn.example/", "vpn.example:70000", strings.Repeat("x", 2049)} {
 		payload, _ := json.Marshal(map[string]string{"address": address})
-		if _, err, _ := controlCommand(context.Background(), coreipc.Message{Operation: "access.parse", Payload: payload}, nil, nil, nil, nil, nil); err == nil {
+		if _, err, _ := controlCommand(context.Background(), coreipc.Message{Operation: "access.parse", Payload: payload}, controlDeps{}); err == nil {
 			t.Fatal("invalid gateway address accepted")
 		}
 	}

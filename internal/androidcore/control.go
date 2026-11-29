@@ -8,12 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ehzyil/connect-hub/internal/appcore"
 	"github.com/ehzyil/connect-hub/internal/coreipc"
 	"github.com/ehzyil/connect-hub/internal/model"
+	"github.com/ehzyil/connect-hub/internal/relay/discovery"
 	"github.com/ehzyil/connect-hub/internal/store"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 	"github.com/ehzyil/connect-hub/internal/vpn/contract"
@@ -58,7 +61,13 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 		return err
 	}
 	_, configStatErr := os.Stat(filepath.Join(options.Directory, "config.json"))
-	st, err := store.Open(options.Directory, store.NewMemorySecrets())
+	// Share identities persist in a private file; every other secret keeps the
+	// host-mediated memory policy of the current core.
+	secrets, err := OpenShareSecrets(options.Directory)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(options.Directory, secrets)
 	if err != nil {
 		return err
 	}
@@ -77,6 +86,13 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	} else if configStatErr != nil {
 		return configStatErr
 	}
+	// Android never restores a listener on its own: an enabled share becomes
+	// paused before any controller exists. A failed write aborts the start
+	// instead of restoring what the policy forbids.
+	startupPaused, err := PrepareShareStartup(st)
+	if err != nil {
+		return err
+	}
 	if err := validateMobileConfig(st.Config()); err != nil {
 		return err
 	}
@@ -90,7 +106,7 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	}
 	connection.Start(ctx)
 	defer func() { connection.Close(nil); connection.Wait() }()
-	hello, _ := json.Marshal(coreipc.Hello{Capabilities: []string{"application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll", "resources_page", "vpn_ip_resources", "vpn_mapped_dns"}, WorkerVersion: workeripc.Version, WorkerSHA256: options.WorkerSHA256, MaxMessage: coreipc.MaxMessage})
+	hello, _ := json.Marshal(coreipc.Hello{Capabilities: []string{"application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll", "resources_page", "vpn_ip_resources", "vpn_mapped_dns", "lan_share", "lan_relay"}, WorkerVersion: workeripc.Version, WorkerSHA256: options.WorkerSHA256, MaxMessage: coreipc.MaxMessage})
 	if err := connection.Send(coreipc.Message{Type: "hello", Operation: "hello", Payload: hello}); err != nil {
 		return err
 	}
@@ -130,9 +146,13 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	states := vpn.NewSessionStates(host)
 	underlay := UnderlayFactory(options.Network)
 	authentication := appcore.NewAuthentication(nil)
+	// The relay connector is built before the manager exists; the callback is
+	// late-bound so SaveSnapshot can seed the live protection gate.
+	var liveManager atomic.Pointer[vpn.Manager]
 	service, err := appcore.New(appcore.Options{Store: st, Credentials: host,
-		Connector: vpn.NewProtocolConnectorWithWorker(vpn.ZJUOptions{UnderlayFactory: underlay, SessionStates: states, SessionRefreshInterval: 5 * time.Minute}, options.Worker),
-		Manager:   vpn.ManagerOptions{UnderlayFactory: underlay, SessionStates: states}, RecoverTransient: true, PersistOnClose: true,
+		Connector: vpn.NewProtocolConnectorWithWorker(vpn.ZJUOptions{UnderlayFactory: underlay, SessionStates: states, SessionRefreshInterval: 5 * time.Minute}, options.Worker,
+			relayRegistration(st, func() *vpn.Manager { return liveManager.Load() })),
+		Manager: vpn.ManagerOptions{UnderlayFactory: underlay, SessionStates: states}, RecoverTransient: true, PersistOnClose: true,
 		Authentication: func(_ model.AccessPoint, scope appcore.LoginScope) appcore.AuthenticationHost {
 			return authentication.Host(scope)
 		}, PendingAuthentication: authentication.Pending})
@@ -155,6 +175,37 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	if err != nil {
 		return err
 	}
+	liveManager.Store(manager)
+	// Receiver history must be in place before any relay node can start.
+	seedRelayHistory(st, manager)
+	share, err := NewShareHost(work, options.RunID, st, manager, func(_ uint64, edit func(*model.Config) error) error {
+		// The application service requires the current revision and applies the
+		// configuration synchronously. Retry a concurrent commit instead of
+		// leaving the share intent unsaved.
+		for attempt := 0; attempt < 3; attempt++ {
+			_, revision := st.ConfigSnapshot()
+			_, err := service.Commit(revision, edit)
+			if !errors.Is(err, store.ErrConfigConflict) {
+				return err
+			}
+		}
+		return store.ErrConfigConflict
+	}, nil, nil)
+	if err != nil {
+		return err
+	}
+	share.StartupPaused(startupPaused)
+	receiverDiscovery := NewRelayDiscovery(share.LANInterfaces, share.LocalShareID,
+		discovery.NewMDNSBackend(func(format string, args ...any) {}), nil)
+	receiverDiscovery.SetKnownShares(share.KnownRelayShares)
+	receiverPairing := NewRelayPairing()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = share.Close(ctx)
+		receiverDiscovery.Close()
+		receiverPairing.Close()
+	}()
 	tunnel := NewTUNController(work, manager, options.Network, func() uint64 { _, revision := st.ConfigSnapshot(); return revision })
 	defer tunnel.Close()
 	objects := coreipc.NewObjects()
@@ -174,6 +225,11 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 		if request.Operation == "core.stop" {
 			cancelWork()
 			_ = tunnel.Close()
+			closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = share.Close(closeCtx)
+			closeCancel()
+			receiverDiscovery.Close()
+			receiverPairing.Close()
 			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			operationErr := service.Close(cleanup)
 			cancel()
@@ -201,7 +257,10 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 			defer func() { <-slots }()
 			operation, cancel := context.WithTimeout(work, budget)
 			defer cancel()
-			payload, operationErr, _ := controlCommand(operation, request, st, service, authentication, objects, tunnel, options)
+			payload, operationErr, _ := controlCommand(operation, request, controlDeps{
+				store: st, service: service, authentication: authentication, objects: objects,
+				tunnel: tunnel, share: share, discovery: receiverDiscovery, pairing: receiverPairing,
+			}, options)
 			if err := connection.Reply(request, payload, controlFault(operationErr)); err != nil {
 				connection.Close(err)
 			}
@@ -215,7 +274,11 @@ func controlFault(err error) *coreipc.Fault {
 	}
 	var fault *coreipc.Fault
 	if errors.As(err, &fault) {
-		return &coreipc.Fault{Code: fault.Code, Retryable: fault.Retryable}
+		detail := fault.Detail
+		if len(detail) > coreipc.MaxDetail {
+			detail = detail[:coreipc.MaxDetail]
+		}
+		return &coreipc.Fault{Code: fault.Code, Retryable: fault.Retryable, Detail: detail}
 	}
 	code := "operation_failed"
 	switch {
@@ -251,7 +314,23 @@ func offered(objects *coreipc.Objects, value any) (any, error) {
 	}{object}, nil
 }
 
-func controlCommand(ctx context.Context, request coreipc.Message, st *store.Store, service *appcore.Service, authentication *appcore.Authentication, objects *coreipc.Objects, tunnel *TUNController, options ...ControlOptions) (any, error, bool) {
+// controlDeps is the set of components one command may reach. It travels as one
+// value so adding a component does not rewrite every call site (and so a test
+// can supply exactly what the command under test needs).
+type controlDeps struct {
+	store          *store.Store
+	service        *appcore.Service
+	authentication *appcore.Authentication
+	objects        *coreipc.Objects
+	tunnel         *TUNController
+	share          *ShareHost
+	discovery      *RelayDiscovery
+	pairing        *RelayPairing
+}
+
+func controlCommand(ctx context.Context, request coreipc.Message, deps controlDeps, options ...ControlOptions) (any, error, bool) {
+	st, service, authentication, objects := deps.store, deps.service, deps.authentication, deps.objects
+	tunnel, share, discovery, pairing := deps.tunnel, deps.share, deps.discovery, deps.pairing
 	if err := ctx.Err(); err != nil {
 		return nil, err, false
 	}
@@ -300,10 +379,16 @@ func controlCommand(ctx context.Context, request coreipc.Message, st *store.Stor
 		value, err := previewRoute(service, preview)
 		return value, err, false
 	case "snapshot.get":
+		// Some host-side adapters (relay history) commit the store directly; the
+		// poll is the synchronization point that lets the applied revision catch
+		// up before the host plans a capture against it.
+		service.SyncConfig()
 		value, err := offered(objects, struct {
 			appcore.Snapshot
-			TUN TUNStatus `json:"tun"`
-		}{service.Snapshot(), tunnel.Snapshot()})
+			TUN   TUNStatus   `json:"tun"`
+			Share ShareStatus `json:"share"`
+			Relay RelayStatus `json:"relay"`
+		}{service.Snapshot(), tunnel.Snapshot(), share.Status(), relayStatus(discovery, pairing)})
 		return value, err, false
 	case "vpn.prepare":
 		status := service.Snapshot().Config
@@ -442,7 +527,20 @@ func controlCommand(ctx context.Context, request coreipc.Message, st *store.Stor
 		if err := validateMobileConfig(cfg); err != nil {
 			return nil, err, false
 		}
+		previous := st.Config()
+		preserveShareSettings(&cfg, st.Config())
 		status, err := service.Commit(update.ExpectedRevision, func(current *model.Config) error { *current = cfg.Clone(); return nil })
+		if err == nil {
+			// Removing a relay node removes its attribution history too: a stale
+			// cache for a node that no longer exists could otherwise keep a gate
+			// closed for an address nobody shares any more. Best effort: the
+			// configuration is already saved and must not be reported as failed.
+			for _, point := range previous.Points {
+				if point.Protocol == model.ProtocolLANRelay && cfg.Find(point.ID) == nil {
+					_ = st.DeleteRelayKnown(point.ID)
+				}
+			}
+		}
 		return status, err, false
 	case "point.connect", "point.disconnect", "point.logout":
 		if !coreipc.ValidID(request.PointID) {
@@ -486,14 +584,29 @@ func controlCommand(ctx context.Context, request coreipc.Message, st *store.Stor
 		}
 		return nil, authentication.Answer(answer.ID, scope, answer.Value, request.Operation == "auth.cancel"), false
 	default:
+		if strings.HasPrefix(request.Operation, "share.") {
+			return shareCommand(ctx, request, st, share)
+		}
+		if strings.HasPrefix(request.Operation, "relay.") {
+			return relayCommand(request, discovery, pairing)
+		}
 		return nil, &coreipc.Fault{Code: "unsupported"}, false
 	}
+}
+
+// preserveShareSettings keeps the share intent owned by share.*. A generic
+// configuration edit may change access points and unrelated settings, never the
+// share identity, switch state, bound address or discovery preference.
+func preserveShareSettings(cfg *model.Config, current model.Config) {
+	cfg.Settings.LANShare = current.Settings.LANShare
 }
 
 func validateMobileConfig(cfg model.Config) error {
 	// The initial host is application control only; it must not activate desktop
 	// listeners, launchers, relay services or saved automatic logins on startup.
-	if cfg.Settings.AggregateEnabled || cfg.Settings.LANShare.Enabled || len(cfg.LocalApps) > 0 || cfg.Settings.TunEnabled || cfg.Settings.ProxyPassword != "" || cfg.Settings.AutoReconnect {
+	// LAN sharing is assembled by the Android core (host side only); the
+	// desktop proxy, launcher, relay client types and automatic logins stay out.
+	if cfg.Settings.AggregateEnabled || len(cfg.LocalApps) > 0 || cfg.Settings.TunEnabled || cfg.Settings.ProxyPassword != "" || cfg.Settings.AutoReconnect {
 		return coreipc.ErrProtocol
 	}
 	if len(cfg.Points) > 64 {
@@ -501,7 +614,13 @@ func validateMobileConfig(cfg model.Config) error {
 	}
 	seen := make(map[string]bool)
 	for _, point := range cfg.Points {
-		if !coreipc.ValidID(point.ID) || seen[point.ID] || point.AutoConnect || point.SocksPort != 0 || point.Protocol == model.ProtocolLANRelay || len(point.Name) > 256 || len(point.Server) > 253 || len(point.Username) > 1024 {
+		if !coreipc.ValidID(point.ID) || seen[point.ID] || point.AutoConnect || point.SocksPort != 0 || len(point.Name) > 256 || len(point.Server) > 253 || len(point.Username) > 1024 {
+			return coreipc.ErrProtocol
+		}
+		// LAN relay points are the receiver side of the same feature. Their
+		// identity fields are validated by the model; a point without them can
+		// never connect.
+		if point.Protocol == model.ProtocolLANRelay && point.Relay == nil {
 			return coreipc.ErrProtocol
 		}
 		seen[point.ID] = true

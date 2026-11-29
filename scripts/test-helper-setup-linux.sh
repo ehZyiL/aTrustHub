@@ -22,6 +22,23 @@ for tool in bash dirname install getent stat flock mktemp rm mv cat mkdir chmod 
     cp -L "$library" "$test_root$library"
   done < <(ldd "$tool_path" | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}')
 done
+mv "$test_root/usr/bin/rm" "$test_root/usr/bin/rm.real"
+cat > "$test_root/usr/bin/rm" <<'MOCK'
+#!/bin/bash
+# 删除 control.sock 的那一刻，套接字单元必须已经停下，否则新的监听节点会被
+# 直接抹掉（enable --now 对 active 单元是空操作）。
+for argument in "$@"; do
+  if [[ $argument == */control.sock ]]; then
+    if [[ -f /sockactive ]]; then
+      printf 'rm-socket active\n' >> /rmlog
+    else
+      printf 'rm-socket inactive\n' >> /rmlog
+    fi
+  fi
+done
+exec /usr/bin/rm.real "$@"
+MOCK
+chmod +x "$test_root/usr/bin/rm"
 cp "$app_root/packaging/linux/"{install-capture-helper.sh,uninstall-capture-helper.sh,connect-hub-capture@.service,connect-hub-capture@.socket} "$test_root/bundle/"
 for tool in ip nft busctl systemd-run; do
   printf '#!/bin/bash\nexit 0\n' > "$test_root/usr/bin/$tool"
@@ -34,10 +51,57 @@ printf '%s\n' "$*" >> /calls
 case "$1" in
   list-units) cat /running ;;
   list-unit-files) cat /enabled ;;
-  is-active) [[ -f /active ]] ;;
-  stop) rm -f /active ;;
-  enable) : > /active ;;
-  disable|daemon-reload|reset-failed) ;;
+  is-active)
+    for argument in "$@"; do unit_arg=$argument; done
+    if [[ ${unit_arg:-} == *.socket ]]; then [[ -f /sockactive ]]; else [[ -f /active ]]; fi
+    ;;
+  is-enabled)
+    while IFS= read -r line; do
+      if [[ ${line%% *} == "${2:-}" ]]; then
+        printf 'enabled\n'
+        exit 0
+      fi
+    done < /enabled
+    printf 'disabled\n'
+    exit 1
+    ;;
+  stop)
+    for argument in "$@"; do unit_arg=$argument; done
+    if [[ ${unit_arg:-} == *.socket ]]; then
+      rm -f /sockactive
+      # RemoveOnStop=yes：套接字单元停下时节点就没了。这里用真实 rm，
+      # 免得测试自己的记录包装把 systemd 的动作当成安装脚本的动作。
+      /usr/bin/rm.real -f /run/connect-hub-capture-1000/control.sock
+    else
+      rm -f /active
+    fi
+    ;;
+  enable)
+    for argument in "$@"; do unit_arg=$argument; done
+    if [[ ${unit_arg:-} == *.socket ]]; then
+      : > /sockactive
+      # 单元被（重新）启用时 systemd 会重新创建监听节点。
+      if [[ -d /run/connect-hub-capture-1000 ]]; then : > /run/connect-hub-capture-1000/control.sock; fi
+    else
+      : > /active
+    fi
+    ;;
+  disable)
+    if [[ ${KEEP_ENABLED:-0} == 1 ]]; then exit 0; fi
+    shift
+    lines=()
+    while IFS= read -r line; do lines+=("$line"); done < /enabled
+    : > /enabled
+    for line in "${lines[@]}"; do
+      if [[ -z $line ]]; then continue; fi
+      drop=0
+      for target in "$@"; do
+        if [[ ${line%% *} == "$target" ]]; then drop=1; fi
+      done
+      if [[ $drop == 0 ]]; then printf '%s\n' "$line" >> /enabled; fi
+    done
+    ;;
+  daemon-reload|reset-failed) ;;
   *) exit 99 ;;
 esac
 MOCK
@@ -63,7 +127,8 @@ socket_template=/etc/systemd/system/connect-hub-capture@.socket
 reset_case() {
   rm -rf -- /usr/local/libexec /etc/systemd/system /run/connect-hub-capture /run/easyconnect-hub-capture
   mkdir -p /usr/local/libexec /etc/systemd/system
-  rm -f /active
+  rm -f /active /sockactive
+  rm -f /rmlog
   : > /calls
   : > /running
   : > /enabled
@@ -87,7 +152,8 @@ passed() { printf 'PASS %s\n' "$1"; }
 
 reset_case
 bash /bundle/install-capture-helper.sh --uid 1000 >/result
-[[ -x $helper && -f $template && -f $socket_template && -f /active ]]
+[[ -x $helper && -f $template && -f $socket_template && -f /sockactive ]]
+[[ ! -e /active ]]
 [[ $(cat "$helper") == "$(cat /bundle/core/connect-hub-capture)" ]]
 calls=$(cat /calls)
 [[ $calls == *"enable --now $socket_unit"* ]]
@@ -98,13 +164,15 @@ passed 'fresh install enables the socket unit only'
 reset_case
 old_helper
 : > /active
+printf 'connect-hub-capture@1000.service enabled\n' > /enabled
 mkdir -p /run/connect-hub-capture-1000
 : > /run/connect-hub-capture-1000/control.sock
 bash /bundle/install-capture-helper.sh --uid 1000 >/result
 calls=$(cat /calls)
-[[ $calls == *"stop $unit"*"old-helper --uid=1000 --recover"*"disable $unit"*"enable --now $socket_unit"* ]]
-# 旧服务留下的套接字文件必须清掉，否则套接字单元无法绑定。
-[[ ! -e /run/connect-hub-capture-1000/control.sock ]]
+[[ $calls == *"stop $unit"*"old-helper --uid=1000 --recover"*"disable $unit"* ]]
+# 迁移后旧服务不得再开机启用，套接字单元接管并重新建立节点。
+[[ -z $(cat /enabled) ]]
+[[ -e /run/connect-hub-capture-1000/control.sock ]]
 [[ $(cat "$helper") == "$(cat /bundle/core/connect-hub-capture)" ]]
 passed 'upgrade stops the resident service and hands lifetime to the socket'
 
@@ -114,7 +182,7 @@ expected=$(cat "$helper")
 export RECOVER_FAIL=1
 expect_failure 1 bash /bundle/install-capture-helper.sh --uid 1000
 unset RECOVER_FAIL
-[[ $(cat "$helper") == "$expected" && ! -e $template && ! -e /active ]]
+[[ $(cat "$helper") == "$expected" && ! -e $template && ! -e /active && ! -e /sockactive ]]
 passed 'failed recovery preserves old executable and stops installation'
 
 reset_case
@@ -139,14 +207,34 @@ passed 'another user socket does not block an upgrade'
 # 已经有 socket 激活安装在跑时再升级：必须先停掉监听单元，否则删节点之后
 # enable --now 对 active 单元是空操作，套接字就永久丢失了。
 reset_case
-: > /active
+: > /sockactive
 mkdir -p /run/connect-hub-capture-1000
 : > /run/connect-hub-capture-1000/control.sock
 bash /bundle/install-capture-helper.sh --uid 1000 >/result
 calls=$(cat /calls)
-[[ $calls == *"stop $socket_unit"*"enable --now $socket_unit"* ]]
-[[ ! -e /run/connect-hub-capture-1000/control.sock ]]
+stop_line=0
+enable_line=0
+lineno=0
+while IFS= read -r line; do
+  lineno=$((lineno + 1))
+  if [[ $line == "stop $socket_unit" ]]; then stop_line=$lineno; fi
+  if [[ $line == "enable --now $socket_unit" ]]; then enable_line=$lineno; fi
+done < /calls
+[[ -n $stop_line && -n $enable_line && $stop_line -lt $enable_line ]]
+# 关键不变量：删节点时监听单元必须已经停下。
+[[ $(cat /rmlog) == *"rm-socket inactive"* ]]
+[[ -e /run/connect-hub-capture-1000/control.sock ]]
 passed 'upgrade over a listening socket stops it before replacing the node'
+
+# disable 没生效时必须中止迁移，不能留下开机常驻的旧服务。
+reset_case
+old_helper
+printf 'connect-hub-capture@1000.service enabled\n' > /enabled
+export KEEP_ENABLED=1
+expect_failure 1 bash /bundle/install-capture-helper.sh --uid 1000
+unset KEEP_ENABLED
+[[ $(cat /calls) != *"enable --now $socket_unit"* ]]
+passed 'a still-enabled legacy unit aborts the migration'
 
 reset_case
 old_helper
@@ -172,7 +260,7 @@ chmod +x "$legacy"
 bash /bundle/install-capture-helper.sh --uid 1000 >/result
 calls=$(cat /calls)
 [[ ! -e $legacy && ! -e $legacy_template ]]
-[[ -x $helper && -f $template && -f /active ]]
+[[ -x $helper && -f $template && -f /sockactive ]]
 [[ $calls == *"legacy-helper --uid=1000 --recover"* ]]
 [[ $calls == *"enable --now $socket_unit"* ]]
 passed 'upgrade removes the pre-rename helper before installing the new one'

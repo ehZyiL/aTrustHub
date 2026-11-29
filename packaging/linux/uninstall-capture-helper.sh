@@ -47,7 +47,7 @@ rm -f -- "/run/connect-hub-capture-${capture_uid}/control.sock"
 # A socket unit counts here: it is how an installed user reaches their helper
 # even while the service itself is idle. Both spellings count as well, because
 # an upgrade may still have the pre-rename unit around.
-unit_of_other_user() {
+installed_unit_of_other_user() {
   case "$1" in
     connect-hub-capture@*.service|connect-hub-capture@*.socket|easyconnect-hub-capture@*.service) ;;
     *) return 1 ;;
@@ -61,7 +61,7 @@ capture_running=$(systemctl list-units 'connect-hub-capture@*.service' 'connect-
 for capture_list in "$capture_installed" "$capture_running"; do
   while read -r capture_name capture_rest; do
     [[ -n "$capture_name" ]] || continue
-    if unit_of_other_user "$capture_name"; then
+    if installed_unit_of_other_user "$capture_name"; then
       capture_other=true
     fi
   done <<< "$capture_list"

@@ -151,13 +151,14 @@ func TestServeExitsWhenIdle(t *testing.T) {
 		t.Fatalf("newService() error = %v", err)
 	}
 	defer s.Close()
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(context.Background()) }()
-	waitForListener(t, s)
-
+	// The lease exists before Serve starts, so the very first idle check already
+	// sees it: the "must stay resident" window cannot race the ticker.
 	s.mu.Lock()
 	s.sessions["desktop"] = &capturedSession{}
 	s.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(context.Background()) }()
+	waitForListener(t, s)
 	select {
 	case err := <-done:
 		t.Fatalf("helper exited while a lease was open: %v", err)

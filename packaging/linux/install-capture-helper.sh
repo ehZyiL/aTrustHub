@@ -76,7 +76,7 @@ fi
 # underneath another user's running helper or interrupt that user's network
 # leases. Only a running service blocks: every installed user keeps a socket
 # unit active by design, and replacing the binary under a listener is safe.
-unit_of_other_user() {
+running_service_of_other_user() {
   case "$1" in
     connect-hub-capture@*.service|easyconnect-hub-capture@*.service) ;;
     *) return 1 ;;
@@ -86,7 +86,7 @@ unit_of_other_user() {
 capture_units=$(systemctl list-units 'connect-hub-capture@*.service' 'easyconnect-hub-capture@*.service' --state=active,activating,deactivating,reloading --plain --no-legend --no-pager)
 while read -r capture_name capture_rest; do
   [[ -n "$capture_name" ]] || continue
-  if unit_of_other_user "$capture_name"; then
+  if running_service_of_other_user "$capture_name"; then
     printf 'Another user helper is running (%s); stop it before upgrading the shared helper.\n' "$capture_name" >&2
     exit 1
   fi
@@ -134,6 +134,10 @@ systemctl reset-failed "$capture_unit" "$capture_socket_unit" >/dev/null 2>&1 ||
 # Older installs enabled the service directly, which kept a root helper resident
 # forever. The socket unit owns that lifetime from now on.
 systemctl disable "$capture_unit" >/dev/null 2>&1 || true
+if [[ $(systemctl is-enabled "$capture_unit" 2>/dev/null || true) == enabled ]]; then
+  printf 'The always-on helper service is still enabled (%s); refusing to install over it.\n' "$capture_unit" >&2
+  exit 1
+fi
 # Take the listener down before touching the node: on an upgrade over an
 # already socket-activated install the unit is still listening and would keep
 # the socket it created, while enable --now cannot restart an active unit.

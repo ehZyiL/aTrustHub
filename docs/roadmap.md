@@ -188,6 +188,22 @@ Windows 防火墙的运行时行为（提权接受/取消、中文/空格路径�
 
 ---
 
+## Android（W07–W14 已实现，门禁 G0–G6 未整体通过）
+
+当前能力、构建方式与逐项边界以 [../android/README.md](../android/README.md) 为准；本节只列“还差什么”。
+
+| 项 | 状态 | 判定方式 |
+|---|---|---|
+| 实网目标页可用 | **未通过**：真实网关登录与两种接管范围已生效，被访问页面返回 HTTP 403，原因未定 | 需用户确认账号权限/站点策略/网关策略后重测，见 [review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md) |
+| Always-on VPN / 系统锁定模式 | 未实现 | 代码可判定：`vpn/HubVpnService.kt` 未声明 `SERVICE_META_DATA_SUPPORTS_ALWAYS_ON` |
+| 实际外部测试签名 | 入口已实现，未用真实材料执行 | 需要仓库外的 keystore 四件套，产物仍是候选 |
+| 局域网分享（作为主机或接收端） | 仅设计 | [plans/android-lan-sharing-2026-11-28.md](plans/android-lan-sharing-2026-11-28.md)，代码无实现 |
+| 多设备 / 多系统版本矩阵 | 只有 NX721J / Android 14 | 需第二台设备与更低系统版本 |
+| 覆盖率 | 未采集 | 需开 cover 报告后再谈 80% 之说 |
+| aTrust UDP | 不支持 | 代码可判定：仅 TCP 严格会话成功 |
+
+---
+
 ## 附：自动化验证矩阵（本轮已在 WSL Debian 跑通）
 
 在 WSL Debian（go 1.27.3 linux/amd64、gcc 可用、16 核）跑通：

@@ -1,67 +1,198 @@
-# Android 开发版
+# Connect Hub · Android
 
-当前已接入 W07–W12：app-core 宿主、TUN、双协议映射 DNS、保护清单、应用选择、可选 Keystore 密文保存、恢复协调、接入点编辑、资源/应用开关、路由预览与安全诊断，保留 W00/W01 平台探针。W13 增加 debug/unsigned release 候选、外部测试签名入口、来源收据和 CI。开发分支为 `feature/android-support`，架构见 [详细方案](../docs/plans/android-core-implementation-2026-11-27.md)，实际证据与未验收项见 [W13 记录](../docs/plans/android-w13-delivery-2026-11-28.md)。完整设备/实网矩阵及 Always-on/lockdown 仍未验收，G0–G6 均未整体通过。
+Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Windows/Linux/macOS，这里负责 Android。
+本目录只服务 Android 构建，不参与桌面打包；Go 侧代码与桌面**共用**
+`internal/`（`vpn`、`appcore`、`coreipc`、`androidcore`、`netpolicy`、`routing`、`dnsmapping` 等）。
 
-2026-11-28 用户已授权恢复自动构建、安装与 ADB 测试。本轮 debug/release/test APK、12 项本地测试、两种 lint 及设备回归已完成；真实 TUN 用例十轮启停通过、无跳过。最新设备用例数和实网边界见 [易用性记录](../docs/plans/android-usability-2026-11-28.md)。
+- 应用 ID：`io.github.ehzyil.connecthub`
+- `versionCode 1` / `versionName 0.1.0-core-debug`（`android/app/build.gradle.kts`）
+- 构建输入唯一真源：[`packaging/build-inputs.json`](../packaging/build-inputs.json)（Go、JDK、SDK、Gradle 及依赖版本）
+- 当前定位：**开发 / 候选构建**。所有 APK 收据均 `release_approved=false`，不构成发行批准。
 
-参照 Windows 的[易用性优化方案](../docs/plans/android-usability-2026-11-28.md)，已接入连接 / 内网服务 / 设置三页、自动加载已有接入点、保存并连接、凭据直接重连、收藏/最近使用、服务搜索/详情/开关、浏览器范围检查和通知操作。局域网分享已完成[设计](../docs/plans/android-lan-sharing-2026-11-28.md)，尚未实现。
+---
 
-[W14 评估记录](../docs/plans/android-w14-refactor-evaluation-2026-11-28.md) 已整理已有静态体积/依赖/符号数据。当前保留两套栈、aTrust/EC 进程分工和桌面退出模型；完整运行资源测量与替代试验另行开展。
+## 1. 现状与边界
 
-构建输入由 [单一版本锁](../packaging/build-inputs.json) 维护。要求 Python 3.9+、JDK 17、Android SDK platform 36 / build-tools 36.0.0、固定 Go 工具链及已初始化的内核子模块；不使用全局最新版本替代锁定值。
+已实现并纳入构建门禁：
 
-在产品根目录执行打包：
+| 能力 | 说明 |
+|---|---|
+| 三页主界面 | 连接 / 内网服务 / 设置（`ui/HubScreen.kt`），深色与浅色主题可切换并持久化（`ui/AppearanceStore.kt`） |
+| 接入点 | 完整接入地址解析、编辑/删除、保存失败保留草稿、按协议与认证方式出字段、高级 DNS/证书/后缀折叠（`ui/PointEditor.kt`） |
+| 连接 | 启动自动加载已保存接入点；保存并连接；凭据直接重连；系统按需申请 VPN 授权（`vpn/HubVpnService.kt`） |
+| 内网服务 | 分页读取网关发布服务（每页 32 条）、搜索、详情与开关；收藏与最近使用网站、临时地址访问、浏览器范围检查（`ui/ServicesPage.kt`、`ui/SiteStore.kt`、`ui/WebsiteLauncher.kt`） |
+| 接管 | IPv4 + 映射 DNS；范围可为「全部应用」或「仅选择的应用」（共享 UID 一起生效，工作资料单独配置，`ui/CapturePage.kt`、`ui/ApplicationPicker.kt`） |
+| 安全存储 | 密码/TOTP/会话默认只在 Service 内存；可分别显式选择设备密钥（Keystore）加密（`security/SecretVault.kt`） |
+| 恢复 | 物理网络/DNS 变化终止旧核心并在稳定窗口后恢复；仅明确网络错误有限重试；跨 Service 恢复需显式勾选保存意图（`recovery/`、`network/UnderlayMonitor.kt`） |
+| 诊断 | 最多 200 条操作名/时间/稳定结果码，用户显式导出，不含秘密与原始协议日志（`ui/Diagnostics.kt`） |
+| 打包与校验 | debug / unsigned release 候选、外部测试签名入口、两层原生完整性校验、来源收据（见 §3） |
 
-```bash
-git submodule update --init --recursive
-export JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk
-# 如果默认 Go 不匹配版本锁，另设 GO=/absolute/path/to/locked/go。
-./scripts/android.sh check
-./scripts/android.sh build
-# 未签名 release 候选，不能直接安装；不会自动签名或发布。
-./scripts/android.sh build --variant release
-# 一次构建两种候选、本地测试、lint 和测试 APK，并校验包内组件。
-./scripts/android.sh test --variant all
-# 已有 APK 和收据的独立校验，不需要构建工具链。
-./scripts/android.sh verify --variant all
+未实现或未验收（不要按"已支持"引用）：
+
+- **局域网分享**：只有[设计](../docs/plans/android-lan-sharing-2026-11-28.md)，Kotlin 与 Go 侧都没有 relay/share 实现（Android 构建只放行 `internal/relay/contract`，其余 relay 包一律拒绝）。
+- **Always-on / 系统锁定模式、完整设备与实网矩阵**：G0–G6 未整体通过，见 [W13 记录](../docs/plans/android-w13-delivery-2026-11-28.md)。
+- **实网目标页验收**：真实网关登录与两种接管范围已在真机生效，但被访问页面返回 HTTP 403，原因未定，见[真机记录](../docs/review/android-device-validation-2026-11-29.md)。
+- **实际外部签名发布**：签名入口已实现，尚未用真实签名材料执行。
+- **覆盖率**：没有采集，不报告覆盖率数字。
+- **IPv6、公网 UDP、Private DNS、IPv6-only 网络**：明确不支持或被拒绝；浏览器 SSO 仍是"外部浏览器 + 手工回填"实验路径。
+
+---
+
+## 2. 架构
+
+```text
+Kotlin + Compose 壳（android/app/src/main/java/io/github/ehzyil/connecthub/）
+  ui/      三页界面、表单、诊断、应用选择
+  core/    进程宿主、IPC 线协议、TUN 计划、内存宿主、平台探针（CoreController/CoreWire/FdBroker/TunPlan）
+  vpn/     HubVpnService：VPN 授权、接口与接管范围
+  recovery/ network/ security/   恢复协调、上行监测、设备密钥
+        │  coreipc（NDJSON，长度有界）
+        ▼
+三个纯 Go PIE 可执行文件，作为 .so 放进 jniLibs（不是 JNI 库）
+  libandroid_probe.so        平台探针      cmd/android-probe
+  libconnect_hub_worker.so   协议引擎      `third_party/zju-connect/cmd/connect-hub-worker`
+  libapp_core.so             核心宿主      cmd/app-core
 ```
 
-需要在未提交源码上开发构建时，脚本增加 `--development`；收据会记录脏树，不能用作干净源码发布证据。脚本要求 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`，Gradle 原有 `android/local.properties` 入口仍保留。PowerShell 7 使用 `./scripts/android.ps1`，参数相同；本轮 Windows 包装入口尚未运行。密钥与生成二进制不提交。
+- **无 NDK、无 cgo**：`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`，用 `GOOS=android GOARCH=arm64` 编译成 PIE 后改名 `.so`；只有 arm64。
+- **边界由构建强制**：`scripts/buildtool` 走 `-profile android-core` 时用 `forbiddenAndroidDependency` 拒绝桌面运行时（`internal/desktop`、`internal/capture`、`internal/wincapture`、`internal/relay`、`internal/localapps`、`internal/cleanup`、`mygo`、`purego`、内核 TUN 栈），只放行 `relay|cleanup|localapps` 的 `contract` 包。
+- **两层完整性校验**：Gradle 任务 `probeReceipt` / `releaseReceipt` 校验 `build-manifest.json`、`inputs_sha256` 与每个 `.so` 的 SHA-256；`scripts/android.py verify` 再校验 APK 内的收据、`assets/build-manifest.json` 和三个 `.so` 的摘要。缺探针、核心、Worker 或摘要不匹配时拒绝打包/安装。
 
-`./scripts/android.sh clean` 清理中间文件和项目缓存，保留 APK、测试报告、原生库及收据；`clean --all` 才删除上述 Android 构建输出。两种清理均不操作 SDK、全局缓存、签名材料、用户配置或手机。清理路径是固定列表，拒绝仓库外的符号链接。
+---
 
-设备安装使用 `./scripts/android.sh install --development`；设备测试使用 `./scripts/android.sh device-test --development`，多设备时加 `--serial SERIAL`。脚本先完整构建和校验，再用 `adb install -r -t` 替换安装，签名不匹配时直接失败，不卸载重装。测试前把现有私有文件备份至仓库外权限受限目录，并用直接 `am instrument` 运行边界、认证 UI、连接 UI 三类测试。已有 Hub VPN 运行时拒绝设备测试；逐项统计通过/跳过，零通过始终失败，部分跳过默认也返回失败；仅用于收集部分证据时可加 `--allow-skips`，输出仍明确保留跳过数量。不要对保存用户数据的手机使用 Gradle `connectedDebugAndroidTest`：其测试清理会卸载目标应用，Keystore 密钥不能靠文件备份恢复。
+## 3. 构建
 
-真实 TUN 专项使用 `./scripts/android.sh device-test --development --class io.github.ehzyil.connecthub.core.AndroidVPNTest --platform-vpn`，需要设备解锁、系统 VPN 授权且没有已有会话或保存的恢复意图。授权通过 debug 专用空白 Activity，不启动首页和已配置的核心；不自动清除用户恢复意图来强跑测试。
+前置：
 
-2026-11-29 增加 Gradle 和最终 APK 两层原生完整性检查；缺少探针、核心、Worker 或匹配收据时拒绝打包/安装。平台启动失败进入诊断并显示稳定结果码。审查与数据恢复边界见[本轮记录](../docs/review/android-usability-review-2026-11-29.md)。
+```bash
+git submodule update --init --recursive      # 内核子模块必须等于 kernel_commit
+export JAVA_HOME=/path/to/jdk17              # 必须是锁定的 JDK 17
+export ANDROID_HOME=/path/to/android-sdk     # 需要 platforms/android-36 与 build-tools/36.0.0
+export GO=/absolute/path/to/go1.27.4/bin/go  # 默认 go 版本不符时显式指定
+```
 
-同日重新连接 NX721J / Android 14 后，修复版已保留数据覆盖安装：基础设备回归 31 项与真实 TUN 专项 1 项全部通过、无跳过，TUN 用例内部执行 10 轮启停；本地 27 项与脚本 15 项通过。另修复测试脚本原始输出参数，并保留 Worker 脱敏的网关认证返回码。实际网关登录与内网 HTTP 验收进度见[真机记录](../docs/review/android-device-validation-2026-11-29.md)，不以这些自动化结果代替实网通过。
+`scripts/android.sh`（bash）、`scripts/android.ps1`（PowerShell 7）都只是
+`scripts/android.py` 的包装，参数一致。脚本先校验 Go 版本、JDK 规格、SDK 组件与内核提交，
+任一项不符立即退出，不会用"最新的"替代锁定值。
 
-外部测试签名入口已实现，本轮 Gradle 编译和默认 unsigned 路径通过；实际外部签名尚未执行。通过秘密管理工具注入以下全部环境变量后，`:app:releaseReceipt -PrequireReleaseSigning=true` 将要求输出签名候选；缺项/空值拒绝，全部未设置则默认输出 unsigned。入口只使用仓库外的现有签名材料，不创建密钥。
+| 命令 | 行为 |
+|---|---|
+| `./scripts/android.sh check` | 只校验工具链与内核是否就位 |
+| `./scripts/android.sh build` | 默认 `--variant debug`：构建原生组件 + `:app:probeReceipt` + APK 并校验 |
+| `./scripts/android.sh build --variant release` | 未签名 release 候选（不自动签名、不发布） |
+| `./scripts/android.sh build --variant all` | 两种候选都构建 |
+| `./scripts/android.sh test --variant all` | 追加 `:app:testDebugUnitTest`、`:app:assembleDebugAndroidTest`、`:app:lintDebug/:app:lintRelease` |
+| `./scripts/android.sh verify --variant all` | 只校验已有 APK 与收据，不需要构建工具链 |
+| `./scripts/android.sh install --development` | 校验后 `adb install -r -t` 覆盖安装 debug |
+| `./scripts/android.sh device-test --development` | 备份私有数据 → 安装 → 直接 `am instrument` |
+| `./scripts/android.sh clean [--all]` | 只清中间件与缓存；`--all` 才删 APK、报告、原生输出（都不动 SDK、全局缓存、签名材料、手机） |
+
+`--development` 允许脏树，脏状态会写进收据，因此**不能**作为干净来源证据。
+
+产物与收据：
+
+| 路径 | 内容 |
+|---|---|
+| `android/app/build/outputs/apk/debug/app-debug.apk` | debug 签名，仅开发测试 |
+| `android/app/build/outputs/apk/release/app-release-unsigned.apk` | 未签名候选，需自行管理测试签名与升级 |
+| `android/app/build/outputs/apk/release/app-release.apk` | 仅在提供完整外部签名配置时生成 |
+| `build/android/core/build-manifest.json` | 三个原生组件、输入、源码状态与摘要 |
+| `build/android/core/android-dependencies.json` | 实际 Android 入口依赖审计 |
+| `build/android/core/apk-receipt.json` / `apk-release-receipt.json` | APK、Manifest、版本锁与原生收据的 SHA-256 |
+
+外部测试签名只使用仓库外的既有材料，缺一项即拒绝，四项都不设则输出 unsigned：
 
 | 环境变量 | 内容 |
 |---|---|
-| `CONNECT_HUB_ANDROID_KEYSTORE` | 仓库外现有 keystore 的绝对路径 |
+| `CONNECT_HUB_ANDROID_KEYSTORE` | 仓库外 keystore 的绝对路径 |
 | `CONNECT_HUB_ANDROID_STORE_PASSWORD` | keystore 密码 |
 | `CONNECT_HUB_ANDROID_KEY_ALIAS` | 私钥 alias |
 | `CONNECT_HUB_ANDROID_KEY_PASSWORD` | 私钥密码 |
 
-打开应用自动初始化连接服务并展示已有接入点；等待核心时仅从原配置读取名称等展示信息，核心就绪后以权威快照替换。系统确实需要时申请 VPN 授权，无需先点击“准备连接”；自动登录仍只遵循用户保存的恢复意图。首次登录前确认接管范围，已有选择继续沿用；网关在线后自动同步 IPv4 与映射 DNS 接管。平台探针收进设置的开发工具。首次无保护历史时只捕获 `198.51.100.0/24` 测试网段，排除自身包；已有历史则先恢复非授权保护。内部名称失败不转公共 DNS；aTrust/EC TCP 使用恢复域名身份的严格会话，aTrust UDP 尚未支持。物理网络/DNS 变化终止旧核心，保留接口并在稳定窗口后恢复；仅明确网络错误有限重试，见 [W11 记录](../docs/plans/android-w11-recovery-2026-11-27.md)。跨 Service 恢复需要显式勾选保存恢复意图。停止全部会取消恢复意图但保留手机应用范围偏好；这些偏好本身不授予连接或恢复权限。密码/TOTP/会话默认只在 Service 内存中保存，可分别显式选择设备密钥加密；断开保留、登出清理，保存错误单独显示，见 [W10 记录](../docs/plans/android-w10-vault-2026-11-27.md)。Private DNS 和 IPv6-only 明确拒绝。core 单独失败保留 Service 原始接口；整个 Service 退出不保证保护。页面操作不代替设备门禁。
+```bash
+:app:releaseReceipt -PrequireReleaseSigning=true   # 要求必须产出签名候选
+```
 
-接入点表单复用核心的完整接入地址解析，按协议和认证方式显示字段，高级 DNS/证书/后缀折叠；保存失败保留草稿。发布服务每页最多 32 条，逐页读取后搜索全部服务摘要，长文本和目标数量超限会提示省略；应用开关通过权威配置提交。网站收藏和最近使用只保存在本机，读取失败暂停写入并保留原文件。打开前检查明确选择的浏览器和共享 UID 是否已接管，扩大范围需确认。应用选择器支持搜索、共享 UID 与缺包提示。诊断仅保留最多 200 项操作名/时间/稳定结果码，由用户显式导出，不包含秘密或原始协议日志。浏览器认证目前是实验性外部浏览器加手工回填，未证明移动 SSO 回调兼容，见 [W12 记录](../docs/plans/android-w12-ui-2026-11-27.md)。
+---
 
-产物和收据：
+## 4. 测试
 
-| 路径 | 内容 |
+```bash
+# JVM 单元测试（10 个文件）+ 两种 lint + 测试 APK
+./scripts/android.sh test --variant all
+# 脚本自身回归（收据/摘要/跳过计数/清理路径等）
+python3 -m unittest discover -s scripts -p test_android.py -v
+# 共用核心竞态
+go test -race ./internal/androidcore/... ./internal/appcore/... ./internal/coreipc/... ./internal/vpn/... \
+  ./internal/netpolicy/... ./internal/packetstack/... ./internal/routing/... ./internal/workeripc ./scripts/buildtool
+```
+
+设备测试的安全约定（脚本已强制，不要绕过）：
+
+- 用 `adb install -r -t` 覆盖安装，**不卸载**、不清数据；签名不匹配直接失败。
+- 测试前把私有文件备份到**仓库外** 0700 目录（`run-as tar`），Keystore 密钥无法靠文件备份恢复，所以绝不能用 `connectedDebugAndroidTest`（它会卸载应用）。
+- 已有 Hub VPN 在运行时拒绝执行；用 `am instrument -w -r` 逐项解析 `INSTRUMENTATION_STATUS_CODE`：零通过失败，存在跳过默认也失败，`--allow-skips` 才放行并照实打印跳过数。
+- 多设备必须显式 `--serial`。
+
+仪器测试类：
+
+| 类 | 用途 |
 |---|---|
-| `android/app/build/outputs/apk/debug/app-debug.apk` | debug 签名，仅供开发测试 |
-| `android/app/build/outputs/apk/release/app-release-unsigned.apk` | 未签名候选，需另行管理测试签名与升级 |
-| `android/app/build/outputs/apk/release/app-release.apk` | 仅在提供完整外部签名配置时生成的测试候选；目前未生成 |
-| `build/android/core/build-manifest.json` | 三个 Go 原生产物、输入、源码状态和摘要 |
-| `build/android/core/android-dependencies.json` | 实际 Android 入口依赖与平台文件审计 |
-| `build/android/core/apk-receipt.json` / `apk-release-receipt.json` | 各自 APK、Manifest、版本锁和原生收据的 SHA-256 |
+| `core.AndroidBoundaryTest` | 探针/核心/Worker 边界、IPC、fd 与生命周期 |
+| `ui.AuthenticationUiTest`、`ui.ConnectionFlowUiTest` | 认证与连接流程 UI |
+| `ui.AppearanceUiTest` | 主题切换（不在默认类集合内，需要时用 `--class` 指定） |
+| `core.AndroidVPNTest` | 真实 TUN 专项，需 `--platform-vpn`、设备解锁与系统 VPN 授权，内部执行 10 轮启停 |
 
-打包收据不会批准发行，`release_approved=false`；设备/网关字段只表示打包过程未执行验收。经锁定 apksigner 验证的 debug 收据已记录证书摘要和 `signature_verified=true`；unsigned release 为 false。收据不含签名材料路径/alias/密码，外部签名仍未验证。开发构建包含脏树，不可替代干净来源证据。内核提交尚未推送，远端干净检出与 CI 未验证。
+```bash
+./scripts/android.sh device-test --development --serial <设备序号>
+./scripts/android.sh device-test --development --class io.github.ehzyil.connecthub.core.AndroidVPNTest --platform-vpn
+```
 
-后续恢复验证时，可执行 `:app:lintDebug :app:lintRelease`、`:app:assembleDebugAndroidTest`。基础设备类为 `io.github.ehzyil.connecthub.core.AndroidBoundaryTest`；真实 TUN 类为 `io.github.ehzyil.connecthub.core.AndroidVPNTest`，另需显式 instrumentation 参数 `platformVPN=true`、设备解锁和用户系统 VPN 授权。它会在已有 VPN、Hub 任务或保存恢复意图存在时跳过；必须看每项状态，不能把输出末尾 `OK` 当作未跳过。测试和实网账号均不进入收据，尚未验收项继续保留。
+真实 TUN 专项使用 debug 专用空白 Activity 申请授权，不启动首页和已配置的核心，也不会为了"跑通"而清除用户已有的恢复意图。
+
+CI 在 [`.github/workflows/android-core.yml`](../.github/workflows/android-core.yml)：`android/**`、`cmd/app-core/**`、`cmd/android-probe/**`、`internal/**`、`scripts/android.*`、`packaging/build-inputs.json`、内核子模块等路径的 PR 触发；跑共享核心 `-race` 测试、脚本单测、`:app:test --variant all`，并上传 APK、lint 报告与收据。
+
+---
+
+## 5. 已记录的结果（2026-11-29）
+
+| 检查 | 结果 |
+|---|---|
+| Android 本地单元测试 | 27 / 27 通过，0 失败 0 跳过 |
+| 构建/设备脚本测试 | 15 / 15 通过 |
+| `go test -race`（共用核心） | 全部通过 |
+| debug 构建、测试 APK、lint | 成功；lint 0 error / 4 warning |
+| 基础真机回归（NX721J / Android 14） | 31 / 31 通过，0 跳过 |
+| 真实 TUN 专项 | 1 / 1 通过，0 跳过（用例内 10 轮启停） |
+| 覆盖安装数据一致性 | 4 个文件与安装前备份逐字节一致 |
+
+复测时本地用例数会随代码增长，以上数字是当时的记录，不是"当前一定是这些条"。所有结论均不替代实际网关与目标页验收，详见
+[易用性审查](../docs/review/android-usability-review-2026-11-29.md) 与
+[真机记录](../docs/review/android-device-validation-2026-11-29.md)。
+
+---
+
+## 6. 上手须知（行为细节）
+
+- 打开应用即初始化连接服务并展示已有接入点；核心未就绪时只用原配置里的名称等信息占位，核心就绪后以权威快照替换。系统确实需要时才申请 VPN 授权，不需要先点"准备连接"。
+- 首次登录前确认接管范围，之后沿用；网关在线后自动同步 IPv4 与映射 DNS。平台探针收进设置的开发工具。
+- 首次没有保护历史时只捕获 `198.51.100.0/24` 测试网段并排除自身包；已有历史则先恢复非授权保护。
+- 内部名称解析失败不回落公共 DNS；aTrust/EasyConnect TCP 使用恢复域名身份的严格会话，**aTrust UDP 尚未支持**。
+- 停止全部会取消恢复意图，但保留手机应用范围偏好；这些偏好本身不授予连接或恢复权限。
+- 密码/TOTP/会话断开后保留、登出时清理；设备密钥失效会在编辑页明确提示并提供重置选择（接入点配置保留）。
+- 页面操作不代替设备门禁：诊断码与自动化结果都不能当作实网验收通过。
+
+## 7. 相关文档
+
+| 文档 | 内容 |
+|---|---|
+| [android-support-2026-11-26.md](../docs/plans/android-support-2026-11-26.md) | 战略方案与 A0–A5 |
+| [android-core-implementation-2026-11-27.md](../docs/plans/android-core-implementation-2026-11-27.md) | 最小核心重构与 W00–W14 工作包、门禁 |
+| [android-w07-host](../docs/plans/android-w07-host-2026-11-27.md) … [w12-ui](../docs/plans/android-w12-ui-2026-11-27.md) | 各工作包的实现与验证边界 |
+| [android-w13-delivery-2026-11-28.md](../docs/plans/android-w13-delivery-2026-11-28.md) | 打包、签名入口、CI 与收据 |
+| [android-w14-refactor-evaluation-2026-11-28.md](../docs/plans/android-w14-refactor-evaluation-2026-11-28.md) | 双 gVisor 栈的体积/依赖采样与保留决策 |
+| [android-usability-2026-11-28.md](../docs/plans/android-usability-2026-11-28.md) | 易用性改造方案 |
+| [android-lan-sharing-2026-11-28.md](../docs/plans/android-lan-sharing-2026-11-28.md) | 局域网分享设计（**未实现**） |
+| [android-usability-review-2026-11-29.md](../docs/review/android-usability-review-2026-11-29.md) | 三轮代码/规格审查与修复 |
+| [android-device-validation-2026-11-29.md](../docs/review/android-device-validation-2026-11-29.md) | 真机回归与实网验收状态 |
+| [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md) | 桌面与共用核心的开发、测试、打包手册 |

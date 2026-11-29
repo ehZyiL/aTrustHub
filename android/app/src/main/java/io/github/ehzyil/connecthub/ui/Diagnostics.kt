@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -47,9 +48,20 @@ internal fun RoutePreview(state: CoreSnapshot, enabled: Boolean) {
 
 @Composable
 internal fun DiagnosticPanel(state: CoreSnapshot) {
+    // The list is a page, not an inline expansion: Settings stays short and the
+    // records get the full dialog height and their own scroll.
+    var open by rememberSaveable { mutableStateOf(false) }
+    val failed = state.diagnostics.count { diagnosticSeverity(it.code) == DiagnosticSeverity.FAILURE }
+    TextButton(onClick = { open = true }, modifier = Modifier.testTag("diagnostics-open")) {
+        Text("诊断记录 · ${state.diagnostics.size}/200" + if (failed > 0) "（失败 $failed）" else "")
+    }
+    if (open) DiagnosticPage(state) { open = false }
+}
+
+@Composable
+private fun DiagnosticPage(state: CoreSnapshot, dismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var expanded by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
     var failuresOnly by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf("") }
@@ -67,12 +79,7 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
             export = ""
         }
     }
-    val failed = state.diagnostics.count { diagnosticSeverity(it.code) == DiagnosticSeverity.FAILURE }
     val now = System.currentTimeMillis()
-    TextButton(onClick = { expanded = !expanded }) {
-        Text("诊断记录 · ${state.diagnostics.size}/200" + if (failed > 0) "（失败 $failed）" else "")
-    }
-    if (!expanded) return
     val filtered = state.diagnostics.asReversed().filter { record ->
         (!failuresOnly || !diagnosticSucceeded(record.code)) &&
             (filter.isBlank() || record.operation.contains(filter, true) || record.code.contains(filter, true) ||
@@ -80,9 +87,26 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
                 diagnosticCodeLabel(record.code).contains(filter, true))
     }
     val groups = diagnosticGroups(filtered).take(40)
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("仅记录操作名与稳定结果码；不包含原始协议日志、认证材料、配置、账号或资源。界面按操作与结果码聚合，导出文件保留逐条原始记录。")
-        OutlinedTextField(filter, { filter = it.take(128) }, modifier = Modifier.fillMaxWidth(), label = { Text("过滤中文说明、操作名或结果码") })
+    FormPage("诊断记录", dismiss, footer = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HubButton(onClick = {
+                val json = diagnosticExportJson(state.diagnostics)
+                scope.launch(Dispatchers.IO) {
+                    exportResult = runCatching { saveDiagnosticsToDownloads(context, json) }
+                        .getOrElse { "导出失败：${it.message ?: "unknown"}" }
+                }
+            }, modifier = Modifier.fillMaxWidth().testTag("diagnostics-export-downloads")) { Text("导出到下载目录") }
+            TextButton(onClick = {
+                export = diagnosticExportJson(state.diagnostics)
+                launcher.launch("connect-hub-diagnostics.json")
+            }) { Text("另存为…") }
+            if (exportResult.isNotEmpty()) Text(exportResult, style = MaterialTheme.typography.bodySmall)
+        }
+    }) {
+        Text("仅记录操作名与稳定结果码；不包含原始协议日志、认证材料、配置、账号或资源。界面按操作与结果码聚合，导出文件保留逐条原始记录。",
+            style = MaterialTheme.typography.bodyMedium, color = HubColors.Muted)
+        OutlinedTextField(filter, { filter = it.take(128) }, modifier = Modifier.fillMaxWidth().testTag("diagnostics-filter"),
+            label = { Text("过滤中文说明、操作名或结果码") })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { failuresOnly = false }) { Text(if (!failuresOnly) "✓ 全部" else "全部") }
             TextButton(onClick = { failuresOnly = true }) { Text(if (failuresOnly) "✓ 仅失败" else "仅失败") }
@@ -91,7 +115,7 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
         val latestFailure = state.diagnostics.lastOrNull { diagnosticSeverity(it.code) == DiagnosticSeverity.FAILURE }
         val failureVisible = latestFailure != null && groups.any { it.operation == latestFailure.operation && it.code == latestFailure.code }
         if (!failuresOnly && latestFailure != null && !failureVisible) {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("最近一次失败", style = MaterialTheme.typography.titleSmall)
                 DiagnosticRow(DiagnosticGroup(latestFailure.operation, latestFailure.code, 1, latestFailure, latestFailure), now) { detail = it }
                 Text(diagnosticHint(latestFailure.code), style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
@@ -99,20 +123,8 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
         }
         if (groups.isEmpty()) Text("没有匹配的诊断记录。", color = HubColors.Muted)
         groups.forEach { group -> DiagnosticRow(group, now) { detail = it } }
-        HubButton(onClick = {
-            val json = diagnosticExportJson(state.diagnostics)
-            scope.launch(Dispatchers.IO) {
-                exportResult = runCatching { saveDiagnosticsToDownloads(context, json) }
-                    .getOrElse { "导出失败：${it.message ?: "unknown"}" }
-            }
-        }, modifier = Modifier.fillMaxWidth().testTag("diagnostics-export-downloads")) { Text("导出到下载目录") }
-        TextButton(onClick = {
-            export = diagnosticExportJson(state.diagnostics)
-            launcher.launch("connect-hub-diagnostics.json")
-        }) { Text("另存为…") }
-        if (exportResult.isNotEmpty()) Text(exportResult)
+        detail?.let { DiagnosticDetail(it, state.diagnostics) { detail = null } }
     }
-    detail?.let { DiagnosticDetail(it, state.diagnostics) { detail = null } }
 }
 
 // saveDiagnosticsToDownloads writes through MediaStore so the file lands in the

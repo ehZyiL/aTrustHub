@@ -1,6 +1,6 @@
 # A0 Android 平台探针实施记录
 
-日期：2026-11-27。分支：`feature/android-support`。对应 [详细方案 W00/W01](android-core-implementation-2026-11-27.md)。
+日期：2026-11-27。分支：`feat/android-support`。对应 [详细方案 W00/W01](android-core-implementation-2026-11-27.md)。
 
 状态：**实现与构建已推进，G0 未整体通过，B 仍需补齐目标设备证据**。本文主体保留 2026-11-27 的编译/打包记录；2026-11-28 的局部设备和回归结果见文末追加与 [W13](android-w13-delivery-2026-11-28.md)，不能将早期“未测”当作当前全部状态。
 

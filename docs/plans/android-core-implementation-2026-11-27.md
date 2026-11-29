@@ -41,7 +41,7 @@
 - A0 需要 Android 10 和至少一台 Android 14+ arm64 真机；16 KiB 页设备/模拟器另列。A1/A2 需要可使用的两种协议账号、至少两个可并发接入点、TCP/UDP/DNS 测试目标。
 - SDK、设备或网关暂不可用时，可以继续无依赖的宿主测试；对应平台门禁保持未完成，不把模拟器、交叉编译或替代网关当作真机证据。
 
-2026-11-28 实施基线补充：产品在 `feature/android-support`，W12 为 `cde7cdf`；内核与 build-inputs 均固定 `ad9e76b9f8088b11e763e2bbdf192f5446cec9f0`。Android 工具链已锁定并有本地开发构建证据。用户授权先完成实现、集中验收后置，因此继续实现不代表 G0 候选路线已对全部目标设备锁定。现有 Android 14 / 4 KiB 证据不能替代 Android 10、16 KiB 或实网矩阵。
+2026-11-28 实施基线补充：产品在 `feat/android-support`，W12 为 `cde7cdf`；内核与 build-inputs 均固定 `ad9e76b9f8088b11e763e2bbdf192f5446cec9f0`。Android 工具链已锁定并有本地开发构建证据。用户授权先完成实现、集中验收后置，因此继续实现不代表 G0 候选路线已对全部目标设备锁定。现有 Android 14 / 4 KiB 证据不能替代 Android 10、16 KiB 或实网矩阵。
 
 ## 2. 阶段依赖、工作量与交付点
 

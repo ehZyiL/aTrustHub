@@ -1,6 +1,6 @@
 # W14：R8–R10 阶段评估与后续决策
 
-日期：2026-11-28。分支：`feature/android-support`。对应 [详细方案 W14](android-core-implementation-2026-11-27.md) 和 [参考分析 R8–R10](android-reference-projects-2026-11-27.md)。
+日期：2026-11-28。分支：`feat/android-support`。对应 [详细方案 W14](android-core-implementation-2026-11-27.md) 和 [参考分析 R8–R10](android-reference-projects-2026-11-27.md)。
 
 结论：**现有静态数据支持保留两套网络栈、现有协议装配和桌面退出模型；不足以批准网络栈统一、协议进程模型变更或桌面常驻服务**。本阶段交付评估记录与后续立项条件，未执行替代试验。W13 完整验收及运行资源测量尚未完成，本文不把 W14 记录完成解释为 Android MVP 已验收。用户要求先实现后续任务、暂停测试，本轮只读取已有产物和源码，不新增构建或测试。
 

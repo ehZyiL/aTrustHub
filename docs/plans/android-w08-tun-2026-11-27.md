@@ -1,6 +1,6 @@
 # W08：TUN 事务与 IPv4 数据面
 
-日期：2026-11-27。分支 `feature/android-support`。代码接线、Android/Linux 编译、APK 打包和 lint 已完成；回归、fd 故障和真实流量测试按用户要求后置。G0/G2/G3 均没有新增的设备通过证据。
+日期：2026-11-27。分支 `feat/android-support`。代码接线、Android/Linux 编译、APK 打包和 lint 已完成；回归、fd 故障和真实流量测试按用户要求后置。G0/G2/G3 均没有新增的设备通过证据。
 
 ## 关联文件
 

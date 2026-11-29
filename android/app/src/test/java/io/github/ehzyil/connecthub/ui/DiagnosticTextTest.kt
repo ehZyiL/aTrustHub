@@ -33,6 +33,29 @@ class DiagnosticTextTest {
         for (code in listOf("stale", "invalid_request", "action_required", "timeout")) assertFalse(code, diagnosticSucceeded(code))
     }
 
+    @Test fun severitySeparatesSelfHealingRacesFromRealFailures() {
+        assertEquals(DiagnosticSeverity.SUCCESS, diagnosticSeverity("accepted"))
+        assertEquals(DiagnosticSeverity.TRANSIENT, diagnosticSeverity("stale"))
+        assertEquals(DiagnosticSeverity.TRANSIENT, diagnosticSeverity("network_transient"))
+        assertEquals(DiagnosticSeverity.FAILURE, diagnosticSeverity("invalid_request"))
+        assertEquals(DiagnosticSeverity.FAILURE, diagnosticSeverity("action_required"))
+    }
+
+    @Test fun everyKnownCodeExplainsWhatToDo() {
+        for (code in listOf("stale", "invalid_code", "already_paired", "secrets", "resume_required", "lan_changed",
+                "discovery_persist", "pair_rejected", "pair_ack_failed", "storage_locked", "accepted")) {
+            assertTrue(code, diagnosticHint(code).isNotBlank())
+        }
+        // An unknown code gets a generic but actionable hint, never an empty line.
+        assertTrue(diagnosticHint("weird_code").contains("导出诊断"))
+    }
+
+    @Test fun theCopiedRecordKeepsTheRawWireValues() {
+        val text = diagnosticRecordText(1795961462956L, "share.candidates", "invalid_request")
+        assertTrue(text.startsWith("1795961462956 · "))
+        assertTrue(text.endsWith(" · share.candidates · invalid_request"))
+    }
+
     @Test fun timestampsAreReadableAndKeepTheDateForOlderRecords() {
         val now = at(2026, 11, 29, 23, 30, 0)
         assertEquals("22:41:14", diagnosticTimeLabel(at(2026, 11, 29, 22, 41, 14), now, zone))

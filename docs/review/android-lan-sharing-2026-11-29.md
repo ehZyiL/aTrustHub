@@ -272,7 +272,7 @@ JVM `RelayStateTest`（解析与超界）与 `RelayDiscoveryPageTest`（候选/�
 | 连接前出现红色“自动更新接管失败：stale” | 配对/导入提交配置后 revision 前移，自动接管用旧 revision 准备被判 `stale` | `stale` 视为自愈竞争：不记诊断、不显示，下一轮自动重试；真失败仍提示 |
 | 重新导入/配对丢失 `pairingUnconfirmed`/`historyInitialized` | 重建 `relay` 对象覆盖了旧标志 | 保留已有标志；只有全新的 v2 节点才标记未确认 |
 
-当前门禁：Go 38 个包通过（含 androidcore 的发现/配对/导入/写入路径测试），JVM **84/84**，lint 与两种 APK 通过。
+当前门禁：Go 38 个包通过（含 androidcore 的发现/配对/导入/写入路径测试），JVM **87/87**，lint 与两种 APK 通过。
 仍未执行的是 T09/L5 发布矩阵、Windows 侧互通与 T11 的映射 DNS/重叠网段实机验收。
 
 ### 八点二、最终设备验收（2026-11-29 深夜，NX721J / Android 14）

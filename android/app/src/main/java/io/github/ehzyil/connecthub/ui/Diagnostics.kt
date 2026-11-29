@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -58,7 +59,9 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
             export = ""
         }
     }
+    var detail by remember { mutableStateOf<io.github.ehzyil.connecthub.core.SafeDiagnostic?>(null) }
     val failed = state.diagnostics.count { !diagnosticSucceeded(it.code) }
+    val now = System.currentTimeMillis()
     TextButton(onClick = { expanded = !expanded }) {
         Text("诊断记录 · ${state.diagnostics.size}/200" + if (failed > 0) "（失败 $failed）" else "")
     }
@@ -70,18 +73,23 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
             TextButton(onClick = { failuresOnly = false }) { Text(if (!failuresOnly) "✓ 全部" else "全部") }
             TextButton(onClick = { failuresOnly = true }) { Text(if (failuresOnly) "✓ 仅失败" else "仅失败") }
         }
+        // The newest failure stays visible even when successes fill the window:
+        // that is the record a user opens the panel for.
+        val latestFailure = state.diagnostics.lastOrNull { diagnosticSeverity(it.code) == DiagnosticSeverity.FAILURE }
+        if (!failuresOnly && latestFailure != null && state.diagnostics.asReversed().take(40).none { it == latestFailure }) {
+            Column {
+                Text("最近一次失败", style = MaterialTheme.typography.titleSmall)
+                DiagnosticRow(latestFailure, now) { detail = it }
+                Text(diagnosticHint(latestFailure.code), style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
+            }
+        }
         state.diagnostics.asReversed().filter { record ->
             (!failuresOnly || !diagnosticSucceeded(record.code)) &&
                 (filter.isBlank() || record.operation.contains(filter, true) || record.code.contains(filter, true) ||
                     diagnosticOperationLabel(record.operation).contains(filter, true) ||
                     diagnosticCodeLabel(record.code).contains(filter, true))
         }.take(40).forEach { record ->
-            val succeeded = diagnosticSucceeded(record.code)
-            Text(
-                "${diagnosticTimeLabel(record.time)} · ${diagnosticOperationLabel(record.operation)} · ${diagnosticCodeText(record.code)}" +
-                    if (diagnosticOperationLabel(record.operation) == record.operation) "（$record.operation）" else "",
-                color = if (succeeded) HubColors.Text else MaterialTheme.colorScheme.error,
-            )
+            DiagnosticRow(record, now) { detail = it }
         }
         HubButton(onClick = {
             val records = JSONArray()
@@ -91,4 +99,48 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
         }) { Text("导出安全诊断") }
         if (exportResult.isNotEmpty()) Text(exportResult)
     }
+    detail?.let { DiagnosticDetail(it) { detail = null } }
+}
+
+// DiagnosticRow keeps the panel scannable: one line per record, coloured by
+// severity, tappable for the raw values and the one-line hint.
+@Composable
+private fun DiagnosticRow(record: io.github.ehzyil.connecthub.core.SafeDiagnostic, now: Long,
+                          open: (io.github.ehzyil.connecthub.core.SafeDiagnostic) -> Unit) {
+    val color = when (diagnosticSeverity(record.code)) {
+        DiagnosticSeverity.SUCCESS -> HubColors.Text
+        DiagnosticSeverity.TRANSIENT -> MaterialTheme.colorScheme.primary
+        DiagnosticSeverity.FAILURE -> MaterialTheme.colorScheme.error
+    }
+    Text(
+        "${diagnosticTimeLabel(record.time, now)} · ${diagnosticOperationLabel(record.operation)} · ${diagnosticCodeText(record.code)}" +
+            if (diagnosticOperationLabel(record.operation) == record.operation) "（${record.operation}）" else "",
+        color = color,
+        modifier = Modifier.fillMaxWidth().clickable { open(record) },
+    )
+}
+
+// DiagnosticDetail shows the wire values next to the localized text and can copy
+// the raw record, so a report keeps the exact operation and code.
+@Suppress("DEPRECATION")
+@Composable
+private fun DiagnosticDetail(record: io.github.ehzyil.connecthub.core.SafeDiagnostic, dismiss: () -> Unit) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    androidx.compose.material3.AlertDialog(onDismissRequest = dismiss, title = { Text("诊断详情") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${diagnosticOperationLabel(record.operation)}（${record.operation}）", style = MaterialTheme.typography.titleSmall)
+                Text(diagnosticCodeText(record.code))
+                Text("时间：" + diagnosticTimeLabel(record.time))
+                Text(diagnosticHint(record.code), color = HubColors.Muted)
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(
+                    diagnosticRecordText(record.time, record.operation, record.code)))
+                dismiss()
+            }) { Text("复制原始记录") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = dismiss) { Text("关闭") } })
 }

@@ -97,6 +97,54 @@ internal fun diagnosticCodeText(code: String): String {
 
 internal fun diagnosticSucceeded(code: String): Boolean = code in setOf("", "accepted", "completed", "pending")
 
+// DiagnosticSeverity separates a real failure from a self-healing race so the
+// panel can colour them differently: a "stale" answer that resolves on the next
+// snapshot is not the same problem as a rejected login.
+internal enum class DiagnosticSeverity { SUCCESS, TRANSIENT, FAILURE }
+
+internal fun diagnosticSeverity(code: String): DiagnosticSeverity = when {
+    diagnosticSucceeded(code) -> DiagnosticSeverity.SUCCESS
+    code in setOf("stale", "busy", "timeout", "canceled", "network_transient") -> DiagnosticSeverity.TRANSIENT
+    else -> DiagnosticSeverity.FAILURE
+}
+
+// diagnosticHint is the one sentence the detail dialog offers: what the code
+// means and what the user can actually do about it.
+internal fun diagnosticHint(code: String): String = when (code) {
+    "stale" -> "配置在操作过程中更新了；下一次快照会自动使用新版本，通常无需处理。"
+    "busy" -> "核心正在处理其他命令；稍后重试即可。"
+    "timeout" -> "等待核心响应超时；确认连接服务仍在运行后重试。"
+    "canceled" -> "操作被取消（可能是页面退出或核心重启）。"
+    "network_transient" -> "系统报告网络暂时不可用；检查 Wi-Fi 或移动网络后重试。"
+    "action_required" -> "需要处理：多为网关认证、证书或凭据问题，请查看接入点提示。"
+    "invalid_request" -> "请求参数不合法；若来自页面操作，请记录操作名并反馈。"
+    "invalid_code" -> "分享口令不完整或已失效；请重新复制当前口令。"
+    "already_paired" -> "该分享已通过配对添加；如要改用口令导入，请先删除原节点。"
+    "secrets" -> "分享身份已关闭，但本地密钥未删除；可在关闭后的提示处重试。"
+    "resume_required" -> "分享因应用重启或换网被暂停；请在分享页手动恢复。"
+    "lan_unavailable" -> "没有可用的局域网地址；确认 Wi-Fi 或以太网已连接。"
+    "lan_changed" -> "局域网地址已变化；需要关闭分享后重新开启并重新分发口令。"
+    "discovery_persist" -> "发现已停止，但偏好保存失败；可以在分享页重试保存。"
+    "pair_rejected" -> "对方拒绝了配对，或邀请码已过期、被取消。"
+    "pair_ack_failed" -> "配对凭据已保存，但回执未送达；可以直接尝试连接。"
+    "browse_failed" -> "搜索分享失败；检查 Wi-Fi 权限与是否在同一局域网。"
+    "not_running" -> "分享尚未运行，口令在真实监听建立前不可用。"
+    "not_retryable" -> "当前失败不能自动重试；请按提示重新开启或关闭分享。"
+    "not_found" -> "对象不存在（接入点或会话可能已被删除）。"
+    "unsupported" -> "当前核心不支持该操作；请安装完整构建版本。"
+    "conflict" -> "配置已被其他操作修改；界面会重新加载后再试。"
+    "not_persisted" -> "未能写入本机存储；检查存储空间与解锁状态后重试。"
+    "storage_locked" -> "设备已锁定，凭据不可读；解锁后重试。"
+    "storage_key_invalidated" -> "设备密钥已失效；需在编辑接入点中重置失效凭据。"
+    "accepted", "completed", "pending", "" -> "记录用于追踪操作时序，无需处理。"
+    else -> "没有针对该结果码的建议；可导出诊断并附上操作名与结果码。"
+}
+
+// diagnosticRecordText is the raw line used by "copy this record": operation and
+// code stay exactly as recorded so a report can be matched against the code.
+internal fun diagnosticRecordText(millis: Long, operation: String, code: String): String =
+    "$millis · $operation · $code"
+
 private val dayFormat = DateTimeFormatter.ofPattern("HH:mm:ss")
 private val dateFormat = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
 

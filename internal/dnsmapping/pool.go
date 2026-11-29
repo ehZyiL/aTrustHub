@@ -197,10 +197,12 @@ func (r *Registry) Stage(key, domain string, aliases []workeripc.DNSAlias) error
 	}
 	updates := map[string]entry{}
 	now := r.clock()
+	entries := make(map[string]entry, len(p.entries)+len(aliases))
 	for address, old := range p.entries {
 		if !now.Before(aliasReusableAt(old.Expires)) {
-			delete(p.entries, address)
+			continue
 		}
+		entries[address] = old
 	}
 	for _, a := range aliases {
 		ip, e1 := netip.ParseAddr(a.Address)
@@ -209,7 +211,7 @@ func (r *Registry) Stage(key, domain string, aliases []workeripc.DNSAlias) error
 			return errors.New("映射超出会话范围")
 		}
 		next := entry{Target: Target{Identity: p.identity, Domain: domain, Original: a.Original, Expires: now.Add(time.Duration(a.TTL) * time.Second)}}
-		for _, old := range []entry{p.entries[a.Address], updates[a.Address]} {
+		for _, old := range []entry{entries[a.Address], updates[a.Address]} {
 			if old.Domain != "" && (old.Domain != domain || old.Original != a.Original) {
 				return errors.New("已发布地址不能改变业务身份")
 			}
@@ -222,16 +224,17 @@ func (r *Registry) Stage(key, domain string, aliases []workeripc.DNSAlias) error
 	}
 	newEntries := 0
 	for ip := range updates {
-		if _, ok := p.entries[ip]; !ok {
+		if _, ok := entries[ip]; !ok {
 			newEntries++
 		}
 	}
-	if len(p.entries)+newEntries > 8192 {
+	if len(entries)+newEntries > 8192 {
 		return errors.New("映射容量不足")
 	}
 	for ip, e := range updates {
-		p.entries[ip] = e
+		entries[ip] = e
 	}
+	p.entries = entries
 	return nil
 }
 

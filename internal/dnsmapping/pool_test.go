@@ -104,6 +104,29 @@ func TestStageRebindsOnlyAfterAliasRetirementWindow(t *testing.T) {
 	}
 }
 
+func TestFailedStageDoesNotPruneExpiredEntries(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := Registry{now: func() time.Time { return now }}
+	id := Identity{Key: "A", GatewayID: "A", Generation: 1, Version: "v1"}
+	finish, err := r.Begin(id, "198.19.0.0/20", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	old := workeripc.DNSAlias{Address: "198.19.0.1", Original: "10.0.0.8", TTL: 1}
+	if err := r.Stage(id.Key, "old.test", []workeripc.DNSAlias{old}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Duration(1+workeripc.CaptureAliasReuseDelaySeconds+1) * time.Second)
+	bad := workeripc.DNSAlias{Address: "not-an-ip", Original: "10.0.0.9", TTL: 1}
+	if err := r.Stage(id.Key, "new.test", []workeripc.DNSAlias{bad}); err == nil {
+		t.Fatal("invalid batch accepted")
+	}
+	if got := r.pools[id.Key].entries[old.Address]; got.Domain != "old.test" || got.Original != old.Original {
+		t.Fatalf("failed stage partially pruned/replaced old entry: %+v", got)
+	}
+}
+
 func TestAllocatorAvoidsOSResourceAndRetiredPools(t *testing.T) {
 	p, err := Choose([]netip.Prefix{netip.MustParsePrefix("198.19.0.0/20")}, []netpolicy.Range{{Min: "198.19.16.1", Max: "198.19.31.255"}})
 	if err != nil || p.String() != "198.19.32.0/20" {

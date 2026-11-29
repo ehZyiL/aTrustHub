@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"reflect"
 )
 
 // Reasons a source cannot be bound. The controller maps them to Waiting or
@@ -20,6 +21,22 @@ var (
 	// ErrPointIsRelay refuses sharing a relay node, which would loop.
 	ErrPointIsRelay = errors.New("不能分享局域网中继接入点")
 )
+
+// IsNil reports whether v holds nothing, including a typed nil pointer stored in
+// an interface. A sink that returns a nil *T together with an error hands the
+// controller an interface that is not nil: closing it would panic inside a
+// constructor that only meant to refuse the access point.
+func IsNil(v any) bool {
+	if v == nil {
+		return true
+	}
+	value := reflect.ValueOf(v)
+	switch value.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Func, reflect.Slice, reflect.Chan:
+		return value.IsNil()
+	}
+	return false
+}
 
 // Source is the sharing host's view of one bound access point. The vpn package
 // implements it; the relay server only knows this narrow shape.

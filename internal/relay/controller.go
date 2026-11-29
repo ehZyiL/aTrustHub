@@ -1008,15 +1008,18 @@ func (c *Controller) detachInstanceLocked() (ServerInstance, Source) {
 }
 
 // closeInstance revokes and stops one instance within the cleanup budget.
+// A typed nil is treated as absent: factories and sinks report a refusal by
+// returning a nil pointer with an error, and closing that would panic here
+// instead of surfacing the original failure.
 func closeInstance(ctx context.Context, server ServerInstance, source Source) error {
 	var errs []error
-	if server != nil {
+	if !contract.IsNil(server) {
 		server.RevokeAll()
 		if err := server.Close(ctx); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if source != nil {
+	if !contract.IsNil(source) {
 		if err := source.Close(); err != nil {
 			errs = append(errs, err)
 		}

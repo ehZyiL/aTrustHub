@@ -22,12 +22,8 @@ func (a *app) setupLANShare() {
 	} else {
 		controller := relay.NewController(
 			store.RelayShareStore{Store: a.store}, relayadapter.SourceAdapter{
-				Acquire: func(ctx context.Context, id string) (relay.Source, error) {
-					if a.mgr == nil {
-						return nil, relay.ErrPointNotReady
-					}
-					return a.mgr.AcquireRelayShareSource(id)
-				}, Config: a.configForBackground,
+				Acquire: a.acquireRelaySource,
+				Config:  a.configForBackground,
 			}, lanAddresses{},
 			func(format string, args ...any) {
 				if a.bus != nil {
@@ -53,6 +49,24 @@ func (a *app) setupLANShare() {
 
 func (a *app) relayConnector() vpn.Registration {
 	return vpn.Registration{Protocol: model.ProtocolLANRelay, Connect: relayprocess.NewConnector(a.relayComponentPath(), a.saveRelaySnapshot)}
+}
+
+// acquireRelaySource binds one access point for sharing. It must return an
+// untyped nil when the manager refuses: the controller closes whatever it
+// receives on the error path, and a typed nil *vpn.RelayShareSource would make
+// that cleanup panic instead of waiting for the access point to connect.
+func (a *app) acquireRelaySource(ctx context.Context, id string) (relay.Source, error) {
+	if a.mgr == nil {
+		return nil, relay.ErrPointNotReady
+	}
+	src, err := a.mgr.AcquireRelayShareSource(id)
+	if err == nil && src == nil {
+		err = relay.ErrPointNotReady
+	}
+	if err != nil {
+		return nil, err
+	}
+	return src, nil
 }
 
 func (a *app) relayComponentPath() string {

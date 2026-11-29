@@ -24,6 +24,18 @@ import (
 
 const leaseTimeout = 35 * time.Second
 
+// idleExitEnv overrides how long a socket-activated helper may stay unused
+// before it exits. Set it to 0 to keep the helper resident for debugging.
+const idleExitEnv = "CONNECT_HUB_CAPTURE_IDLE_EXIT"
+
+// defaultIdleExit lets systemd own the helper's lifetime: once the desktop GUI
+// stops talking to the socket, no privileged process stays resident and the
+// socket unit starts a fresh one on the next connection.
+const defaultIdleExit = 25 * time.Second
+
+// errIdleExit is the cancel cause of a clean shutdown that is not an error.
+var errIdleExit = errors.New("capture: helper has been idle")
+
 type capturedSession struct {
 	lease   ruleLease
 	ingress *TCP
@@ -550,42 +562,109 @@ func (s *Service) handle(ctx context.Context, c *net.UnixConn) {
 	}
 }
 
-func (s *Service) Serve(ctx context.Context) error {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+// controlListener adopts the socket systemd prepared for socket activation, or
+// creates one itself when the helper was started by hand.
+func (s *Service) controlListener() (*net.UnixListener, error) {
+	if fd, ok := systemdListenerFD(os.Getenv, os.Getpid()); ok {
+		file := os.NewFile(fd, "capture-control.sock")
+		if file == nil {
+			return nil, errors.New("capture: the inherited control socket is unavailable")
+		}
+		defer file.Close()
+		listener, err := net.FileListener(file)
+		if err != nil {
+			return nil, err
+		}
+		unixListener, ok := listener.(*net.UnixListener)
+		if !ok {
+			listener.Close()
+			return nil, errors.New("capture: the inherited control socket is not a unix socket")
+		}
+		return unixListener, nil
+	}
 	path := filepath.Join(s.dir, "control.sock")
 	if st, err := os.Lstat(path); err == nil {
 		if st.Mode()&os.ModeSocket == 0 {
-			return errors.New("capture: control path is not a socket")
+			return nil, errors.New("capture: control path is not a socket")
 		}
 		if err := os.Remove(path); err != nil {
-			return err
+			return nil, err
 		}
 	} else if !os.IsNotExist(err) {
-		return err
+		return nil, err
 	}
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	if err := os.Chown(path, s.uid, -1); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
+}
+
+// systemdListenerFD reports the inherited listening socket when socket
+// activation passed exactly one descriptor to this process.
+func systemdListenerFD(getenv func(string) string, pid int) (uintptr, bool) {
+	if getenv("LISTEN_PID") != strconv.Itoa(pid) || getenv("LISTEN_FDS") != "1" {
+		return 0, false
+	}
+	return 3, true
+}
+
+// idleExitTimeout is how long an unused helper waits before it exits. Only a
+// socket-activated helper expires: a foreground run must stay up until it is
+// signalled.
+func idleExitTimeout(getenv func(string) string, pid int) time.Duration {
+	if value, ok := os.LookupEnv(idleExitEnv); ok {
+		window, err := time.ParseDuration(value)
+		if err != nil || window <= 0 {
+			return 0
+		}
+		return window
+	}
+	if _, ok := systemdListenerFD(getenv, pid); ok {
+		return defaultIdleExit
+	}
+	return 0
+}
+
+// idle reports whether no connection, lease or system runtime still depends on
+// this helper. Callers must not hold s.mu.
+func (s *Service) idle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.sessions) == 0 && len(s.aliases) == 0 && s.system == nil
+}
+
+func (s *Service) Serve(ctx context.Context) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	ln, err := s.controlListener()
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
-	if err := os.Chmod(path, 0600); err != nil {
-		return err
-	}
-	if err := os.Chown(path, s.uid, -1); err != nil {
-		return err
-	}
 	var mu sync.Mutex
 	connections := map[*net.UnixConn]bool{}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	finished := make(chan struct{})
 	defer close(finished)
+	// idleAfter is zero for a foreground helper: it only expires when systemd
+	// can start it again, so an unattended run never loses its socket.
+	idleAfter := idleExitTimeout(os.Getenv, os.Getpid())
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
+		var idleSince time.Time
 		for {
 			select {
 			case <-ctx.Done():
@@ -596,6 +675,24 @@ func (s *Service) Serve(ctx context.Context) error {
 			}
 			if err := s.reapAliases(ctx); err != nil && ctx.Err() == nil {
 				cancel(err)
+				return
+			}
+			if idleAfter <= 0 {
+				continue
+			}
+			mu.Lock()
+			connected := len(connections) != 0
+			mu.Unlock()
+			if connected || !s.idle() {
+				idleSince = time.Time{}
+				continue
+			}
+			if idleSince.IsZero() {
+				idleSince = time.Now()
+				continue
+			}
+			if time.Since(idleSince) >= idleAfter {
+				cancel(errIdleExit)
 				return
 			}
 		}
@@ -618,10 +715,11 @@ func (s *Service) Serve(ctx context.Context) error {
 		c, err := ln.AcceptUnix()
 		if err != nil {
 			if ctx.Err() != nil {
-				if errors.Is(context.Cause(ctx), context.Canceled) {
+				cause := context.Cause(ctx)
+				if errors.Is(cause, context.Canceled) || errors.Is(cause, errIdleExit) {
 					return nil
 				}
-				return context.Cause(ctx)
+				return cause
 			}
 			return fmt.Errorf("capture: control listener failed: %w", err)
 		}

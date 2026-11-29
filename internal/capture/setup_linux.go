@@ -134,7 +134,7 @@ func installCommand(executable string, uid int) (*exec.Cmd, error) {
 		return nil, err
 	}
 	dir := filepath.Dir(path)
-	for _, name := range []string{"install-capture-helper.sh", "connect-hub-capture@.service"} {
+	for _, name := range []string{"install-capture-helper.sh", "connect-hub-capture@.service", "connect-hub-capture@.socket"} {
 		st, err := os.Lstat(filepath.Join(dir, name))
 		if err != nil || !st.Mode().IsRegular() {
 			return nil, errors.New("当前目录缺少完整安装文件，请从完整 Linux 软件包启动应用")

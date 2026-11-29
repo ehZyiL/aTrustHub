@@ -1,4 +1,7 @@
 # EasyConnect Hub owned capture helper. One instance per authorized desktop UID.
+# Its lifetime belongs to connect-hub-capture@.socket: systemd starts it on the
+# first connection from the desktop GUI and the helper exits again after the GUI
+# stops using it, so no root process stays resident while the app is closed.
 [Unit]
 Description=Connect Hub capture helper for user %i
 After=network.target
@@ -32,6 +35,3 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictSUIDSGID=yes
 LockPersonality=yes
 ReadWritePaths=/run/connect-hub-capture-%i /run/connect-hub-capture
-
-[Install]
-WantedBy=multi-user.target

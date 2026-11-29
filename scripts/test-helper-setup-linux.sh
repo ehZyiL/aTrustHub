@@ -22,7 +22,7 @@ for tool in bash dirname install getent stat flock mktemp rm mv cat mkdir chmod 
     cp -L "$library" "$test_root$library"
   done < <(ldd "$tool_path" | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}')
 done
-cp "$app_root/packaging/linux/"{install-capture-helper.sh,uninstall-capture-helper.sh,connect-hub-capture@.service} "$test_root/bundle/"
+cp "$app_root/packaging/linux/"{install-capture-helper.sh,uninstall-capture-helper.sh,connect-hub-capture@.service,connect-hub-capture@.socket} "$test_root/bundle/"
 for tool in ip nft busctl systemd-run; do
   printf '#!/bin/bash\nexit 0\n' > "$test_root/usr/bin/$tool"
   chmod +x "$test_root/usr/bin/$tool"
@@ -56,8 +56,10 @@ cat > "$test_root/check.sh" <<'CHECK'
 set -euo pipefail
 [[ ${EASYCONNECT_SETUP_SANDBOX:-} == 1 && -f /.setup-sandbox ]] || exit 99
 unit=connect-hub-capture@1000.service
+socket_unit=connect-hub-capture@1000.socket
 helper=/usr/local/libexec/connect-hub-capture
 template=/etc/systemd/system/connect-hub-capture@.service
+socket_template=/etc/systemd/system/connect-hub-capture@.socket
 reset_case() {
   rm -rf -- /usr/local/libexec /etc/systemd/system /run/connect-hub-capture /run/easyconnect-hub-capture
   mkdir -p /usr/local/libexec /etc/systemd/system
@@ -85,19 +87,26 @@ passed() { printf 'PASS %s\n' "$1"; }
 
 reset_case
 bash /bundle/install-capture-helper.sh --uid 1000 >/result
-[[ -x $helper && -f $template && -f /active ]]
+[[ -x $helper && -f $template && -f $socket_template && -f /active ]]
 [[ $(cat "$helper") == "$(cat /bundle/core/connect-hub-capture)" ]]
-[[ $(cat /calls) == *"enable --now $unit"* ]]
-passed 'fresh install'
+calls=$(cat /calls)
+[[ $calls == *"enable --now $socket_unit"* ]]
+# 只有套接字单元被启用：服务由它按需拉起，不能再开机常驻。
+[[ $calls != *"enable --now $unit"* ]]
+passed 'fresh install enables the socket unit only'
 
 reset_case
 old_helper
 : > /active
+mkdir -p /run/connect-hub-capture-1000
+: > /run/connect-hub-capture-1000/control.sock
 bash /bundle/install-capture-helper.sh --uid 1000 >/result
 calls=$(cat /calls)
-[[ $calls == *"stop $unit"*"old-helper --uid=1000 --recover"*"enable --now $unit"* ]]
+[[ $calls == *"stop $unit"*"old-helper --uid=1000 --recover"*"disable $unit"*"enable --now $socket_unit"* ]]
+# 旧服务留下的套接字文件必须清掉，否则套接字单元无法绑定。
+[[ ! -e /run/connect-hub-capture-1000/control.sock ]]
 [[ $(cat "$helper") == "$(cat /bundle/core/connect-hub-capture)" ]]
-passed 'upgrade cleans old helper before replacement'
+passed 'upgrade stops the resident service and hands lifetime to the socket'
 
 reset_case
 old_helper
@@ -116,6 +125,15 @@ expect_failure 1 bash /bundle/install-capture-helper.sh --uid 1000
 [[ $(cat "$helper") == "$expected" && ! -e $template ]]
 [[ $(cat /calls) != *"old-helper"* ]]
 passed 'another user prevents shared upgrade'
+
+reset_case
+old_helper
+expected=$(cat "$helper")
+printf 'connect-hub-capture@2000.socket loaded active listening\n' > /running
+expect_failure 1 bash /bundle/install-capture-helper.sh --uid 1000
+[[ $(cat "$helper") == "$expected" && ! -e $template ]]
+[[ $(cat /calls) != *"old-helper"* ]]
+passed 'another user socket prevents shared upgrade'
 
 reset_case
 old_helper
@@ -143,7 +161,7 @@ calls=$(cat /calls)
 [[ ! -e $legacy && ! -e $legacy_template ]]
 [[ -x $helper && -f $template && -f /active ]]
 [[ $calls == *"legacy-helper --uid=1000 --recover"* ]]
-[[ $calls == *"enable --now $unit"* ]]
+[[ $calls == *"enable --now $socket_unit"* ]]
 passed 'upgrade removes the pre-rename helper before installing the new one'
 
 reset_case
@@ -152,15 +170,25 @@ old_helper
 printf 'connect-hub-capture@2000.service enabled\n' > /enabled
 bash /bundle/uninstall-capture-helper.sh --uid 1000 >/result
 [[ -x $helper && -f $template ]]
-[[ $(cat /calls) == *"old-helper --uid=1000 --recover"*"disable $unit"* ]]
+calls=$(cat /calls)
+[[ $calls == *"stop $socket_unit"*"old-helper --uid=1000 --recover"*"disable $socket_unit $unit"* ]]
 passed 'uninstall preserves another installed user'
 
 reset_case
 old_helper
 : > "$template"
+printf 'connect-hub-capture@2000.socket enabled\n' > /enabled
 bash /bundle/uninstall-capture-helper.sh --uid 1000 >/result
-[[ ! -e $helper && ! -e $template ]]
-[[ $(cat /calls) == *"old-helper --uid=1000 --recover"*"disable $unit"*"daemon-reload"* ]]
+[[ -x $helper && -f $template ]]
+passed 'uninstall preserves another user that only has a socket'
+
+reset_case
+old_helper
+: > "$template"
+: > "$socket_template"
+bash /bundle/uninstall-capture-helper.sh --uid 1000 >/result
+[[ ! -e $helper && ! -e $template && ! -e $socket_template ]]
+[[ $(cat /calls) == *"stop $socket_unit"*"old-helper --uid=1000 --recover"*"disable $socket_unit $unit"*"daemon-reload"* ]]
 passed 'last-user uninstall recovers before removal'
 
 reset_case

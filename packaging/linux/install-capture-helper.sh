@@ -30,12 +30,14 @@ if [[ ! -x "$capture_helper" ]]; then
   exit 1
 fi
 test -f "$bundle_dir/connect-hub-capture@.service"
+test -f "$bundle_dir/connect-hub-capture@.socket"
 capture_protocol=$("$capture_helper" --protocol-version)
 if [[ "$capture_protocol" != 11 ]]; then
   printf 'Capture helper protocol mismatch: expected 11, got %s. Replace the complete bundle.\n' "$capture_protocol" >&2
   exit 1
 fi
 capture_unit="connect-hub-capture@${capture_uid}.service"
+capture_socket_unit="connect-hub-capture@${capture_uid}.socket"
 
 # Everything the pre-rename helper installed. It is removed in the same
 # transaction as the new one is installed, so an upgrade cannot leave two
@@ -70,13 +72,15 @@ if ! /usr/bin/flock -n "$capture_setup_fd"; then
   exit 75
 fi
 
-# The binary and service template are shared. Do not upgrade them underneath
-# another user's running helper or interrupt that user's network leases.
-capture_units=$(systemctl list-units 'connect-hub-capture@*.service' 'easyconnect-hub-capture@*.service' --state=active,activating,deactivating,reloading --plain --no-legend --no-pager)
+# The binary and both templates are shared. Do not upgrade them underneath
+# another user's running helper or interrupt that user's network leases. A
+# socket unit of another user counts as in use: it is what brings that user's
+# helper back on demand.
+capture_units=$(systemctl list-units 'connect-hub-capture@*.service' 'connect-hub-capture@*.socket' 'easyconnect-hub-capture@*.service' --state=active,activating,deactivating,reloading --plain --no-legend --no-pager)
 while read -r capture_name capture_rest; do
   case "$capture_name" in
-    connect-hub-capture@*.service|easyconnect-hub-capture@*.service)
-      if [[ "$capture_name" != "$capture_unit" && "$capture_name" != "$capture_legacy_unit" ]]; then
+    connect-hub-capture@*.service|connect-hub-capture@*.socket|easyconnect-hub-capture@*.service)
+      if [[ "$capture_name" != "$capture_unit" && "$capture_name" != "$capture_socket_unit" && "$capture_name" != "$capture_legacy_unit" ]]; then
         printf 'Another user helper is running (%s); stop it before upgrading the shared helper.\n' "$capture_name" >&2
         exit 1
       fi
@@ -120,8 +124,15 @@ trap 'rm -f -- "$capture_staging"' EXIT
 install -o root -g root -m 0755 "$capture_helper" "$capture_staging"
 mv -f -- "$capture_staging" /usr/local/libexec/connect-hub-capture
 install -o root -g root -m 0644 "$bundle_dir/connect-hub-capture@.service" /etc/systemd/system/connect-hub-capture@.service
+install -o root -g root -m 0644 "$bundle_dir/connect-hub-capture@.socket" /etc/systemd/system/connect-hub-capture@.socket
 systemctl daemon-reload
-systemctl reset-failed "$capture_unit" >/dev/null 2>&1 || true
-systemctl enable --now "$capture_unit"
-systemctl is-active --quiet "$capture_unit"
-printf 'Capture helper installed for UID %s. Programs still run as your desktop user.\n' "$capture_uid"
+systemctl reset-failed "$capture_unit" "$capture_socket_unit" >/dev/null 2>&1 || true
+# Older installs enabled the service directly, which kept a root helper resident
+# forever. The socket unit owns that lifetime from now on.
+systemctl disable "$capture_unit" >/dev/null 2>&1 || true
+# The stopped service preserved its runtime directory, so its socket file is
+# still on disk and the socket unit could not bind over it.
+rm -f -- "/run/connect-hub-capture-${capture_uid}/control.sock"
+systemctl enable --now "$capture_socket_unit"
+systemctl is-active --quiet "$capture_socket_unit"
+printf 'Capture helper installed for UID %s: it starts on first use and exits when unused.\n' "$capture_uid"

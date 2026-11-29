@@ -375,7 +375,7 @@ bash ./scripts/package-linux.sh
 ```
 
 产物存放于 `aTrustHub/build/`：
-- `connect-hub-linux-amd64.tar.gz`：包含主程序、`core/`（Worker / 抓包助手 / relay 边车）、多分辨率图标、`connect-hub-capture@.service` 与安装/卸载脚本。
+- `connect-hub-linux-amd64.tar.gz`：包含主程序、`core/`（Worker / 抓包助手 / relay 边车）、多分辨率图标、`connect-hub-capture@.service`、`connect-hub-capture@.socket` 与安装/卸载脚本。
 
 打包时会自动校验组件协议（capture 必须是 11、relay 必须是 `relay-process-v2`），并跑
 `test-worker.sh` 确认 Worker 能拒绝非法配置。

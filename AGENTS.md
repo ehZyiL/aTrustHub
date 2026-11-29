@@ -75,10 +75,13 @@ go run ./internal/workeripc/cmd/protogen -check \
    → 同一次提交里完成。内核提交没推上去，CI 的 `submodules: recursive` 检出会失败。
 3. **不要手工拼接发布包。** GUI、worker、助手、relay、cleanup 必须是同一次构建的产物；
    混用旧组件会被协议号拒绝。
-4. **不要强杀提权助手/relay 之后不管现场。** Linux 助手由
-   `connect-hub-capture@<uid>.service` 管理，强杀后要跑
+4. **不要强杀提权助手/relay 之后不管现场。** Linux 助手的生命周期归
+   `connect-hub-capture@<uid>.socket`：首次连接时 systemd 拉起
+   `connect-hub-capture@<uid>.service`，空闲约 25 秒后助手自行退出，
+   `ExecStopPost` 会用 `--recover` 回收网络规则。强杀后手动跑
    `/usr/local/libexec/connect-hub-capture --uid=<uid> --recover`；正常路径是界面退出或
-   `systemctl stop`。
+   `systemctl stop`。**不要把 `.socket` 单元改回 `enable` 服务**，那会让 root 进程常驻；
+   改 `Serve` 的监听方式时要同时跑 `scripts/test-helper-setup-linux.sh`。
 5. **手机上存着用户数据时禁止 `connectedDebugAndroidTest`**（它会卸载应用，Keystore 密钥无法备份恢复）。
    设备测试一律走 `./scripts/android.sh device-test`，它先 `run-as tar` 备份到仓库外 0700 目录。
 6. **不要把秘密写进仓库或日志**：签名材料、keystore、口令、token 只放仓库外，用环境变量注入。

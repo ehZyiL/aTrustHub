@@ -49,7 +49,8 @@ connect-hub-linux-amd64/
 │   ├── connect-hub-worker     # VPN 协议引擎 (IPC v7)
 │   ├── connect-hub-capture    # 提权助手 (IPC v11；安装后位于 /usr/local/libexec/)
 │   └── connect-hub-relay      # 局域网分享/导入/DNS-SD 边车 (relay-process-v2)
-├── connect-hub-capture@.service / install-capture-helper.sh / uninstall-capture-helper.sh
+├── connect-hub-capture@.service / connect-hub-capture@.socket   # 服务与按需启动的套接字单元
+├── install-capture-helper.sh / uninstall-capture-helper.sh
 ├── test-worker.sh             # 打包时自检 Worker 的脚本，可手动复跑
 ├── share/icons/hicolor/       # 各尺寸高清应用图标
 ├── resources/                 # 运行时静态资源
@@ -89,10 +90,12 @@ Connect Hub 遵循**最小权限原则**：
 1. 打开 Connect Hub 主界面，进入 **「本机软件」** 或开启 **「全系统 TUN 模式」**。
 2. 界面会提示「辅助服务未安装」或「检测到新版本辅助服务（需要协议 v11）」。
 3. 点击 **「安装 / 更新辅助服务」**，系统将弹出 PolicyKit 认证对话框，输入管理员密码完成配置。
-4. 辅助服务安装后以 `connect-hub-capture@<uid>.service` 常驻（二进制在 `/usr/local/libexec/connect-hub-capture`），通过私有 Unix Domain Socket 与主程序通信，并在主程序退出或心跳超时后自动清理所有临时路由规则。
+4. 安装后由 `connect-hub-capture@<uid>.socket` 持有生命周期：开机只启动这个监听单元，**没有常驻的 root 进程**；主程序第一次连接时 systemd 才拉起 `connect-hub-capture@<uid>.service`（二进制在 `/usr/local/libexec/connect-hub-capture`），主程序停止使用约 25 秒后助手自行退出，网络规则由 `ExecStopPost` 调用 `--recover` 回收。
+   - 空闲窗口可用 `CONNECT_HUB_CAPTURE_IDLE_EXIT`（systemd `Environment=` 或环境变量，Go duration 语法）调整，设为 `0` 表示不自动退出。
+   - 前台手动运行 `sudo /usr/local/libexec/connect-hub-capture --uid=<uid>` 时会一直驻留，直到收到 SIGINT/SIGTERM。
 
 > 没有认证窗口的终端环境（或 PolicyKit 不可用）时，在解压目录手动执行：
-> `sudo ./install-capture-helper.sh`；要彻底移除则 `sudo ./uninstall-capture-helper.sh`。重装包后用 `systemctl status connect-hub-capture@$(id -u)` 确认服务状态。
+> `sudo ./install-capture-helper.sh`；要彻底移除则 `sudo ./uninstall-capture-helper.sh`。重装包后用 `systemctl status connect-hub-capture@$(id -u).socket` 确认监听单元状态；`systemctl status connect-hub-capture@$(id -u).service` 在空闲时显示 `inactive (dead)` 是正常的。
 
 ---
 

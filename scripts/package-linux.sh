@@ -72,6 +72,7 @@ upgrade cannot leave two privileged helpers behind.
 GUI, worker, helper and relay are a matched build from this bundle; do not mix files.
 EOF
 install -m 0644 "$app_root/packaging/linux/connect-hub-capture@.service" "$bundle/connect-hub-capture@.service"
+install -m 0644 "$app_root/packaging/linux/connect-hub-capture@.socket" "$bundle/connect-hub-capture@.socket"
 install -m 0755 "$app_root/packaging/linux/install-capture-helper.sh" "$bundle/install-capture-helper.sh"
 install -m 0755 "$app_root/packaging/linux/uninstall-capture-helper.sh" "$bundle/uninstall-capture-helper.sh"
 install -m 0755 "$app_root/packaging/linux/install-desktop-entry.sh" "$bundle/install-desktop-entry.sh"

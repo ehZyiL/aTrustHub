@@ -1,0 +1,20 @@
+# EasyConnect Hub owned capture socket. It owns the helper's lifetime: the
+# privileged service is started by the first connection and exits once the
+# desktop GUI stops using it, so an idle or closed app leaves no root process
+# behind. Nothing is started at boot beyond this listener.
+[Unit]
+Description=Connect Hub capture socket for user %i
+
+[Socket]
+ListenStream=/run/connect-hub-capture-%i/control.sock
+Accept=no
+SocketMode=0600
+SocketUser=%i
+SocketGroup=root
+RemoveOnStop=yes
+RuntimeDirectory=connect-hub-capture-%i
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=sockets.target

@@ -97,7 +97,7 @@ func TestInstallCommandUsesPackagedFilesAndLiteralArguments(t *testing.T) {
 	if _, err := installCommand(exe, 1000); err == nil {
 		t.Fatal("incomplete bundle accepted")
 	}
-	for _, name := range []string{"install-capture-helper.sh", "connect-hub-capture@.service"} {
+	for _, name := range []string{"install-capture-helper.sh", "connect-hub-capture@.service", "connect-hub-capture@.socket"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0700); err != nil {
 			t.Fatal(err)
 		}

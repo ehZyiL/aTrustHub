@@ -238,7 +238,10 @@ func TestMutationCancellationWaitsForCheckpoint(t *testing.T) {
 
 func TestTaskBoundedSnapshots(t *testing.T) {
 	c, active, _ := fixture(t, "large")
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// The fixture emits hundreds of events through a real child process. A tight
+	// deadline measured process and disk startup on CI, not the bounded snapshot
+	// invariant this test owns.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	s := c.Run(ctx, contract.Request{Request: components.Request{Operation: contract.Scan}}, func(s client.Snapshot) {
 		if len(s.Logs) > contract.MaxLogs || len(s.Findings) > contract.MaxFindings {

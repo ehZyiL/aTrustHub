@@ -112,7 +112,7 @@ docs/
 | [plans/android-w13-delivery-2026-11-28.md](plans/android-w13-delivery-2026-11-28.md) | W13 候选打包、外部测试签名入口/验证收据、CI、边界修复及已有回归/设备结果；新增签名代码未验证，完整验收与实际测试签名待补 |
 | [plans/android-w14-refactor-evaluation-2026-11-28.md](plans/android-w14-refactor-evaluation-2026-11-28.md) | W14 两套 gVisor 的已有依赖/文件/符号采样，R8–R10 保留决策和后续立项条件；运行资源测量及替代试验未完成 |
 | [plans/android-usability-2026-11-28.md](plans/android-usability-2026-11-28.md) | 对照 Windows 优化连接、服务与设置；自动加载接入点、收藏、浏览器范围、操作反馈及本轮 25 项设备 / 12 项本地验证 |
-| [plans/android-lan-sharing-2026-11-28.md](plans/android-lan-sharing-2026-11-28.md) | Android 分享主机、接收端与热点边界、现有 relay/配对复用和分阶段验收；仅设计，未实现 |
+| [plans/android-lan-sharing-2026-11-28.md](plans/android-lan-sharing-2026-11-28.md) | 第 3 版：主机启动/换网策略、文件身份、发现 IPC、接收端映射复用；T01–T11 任务依赖与验收；Android 分享未实现 |
 | [plans/p0-baseline-2026-11-26.md](plans/p0-baseline-2026-11-26.md) | 统一构建入口、固定来源、首次内存对照、生命周期反馈与后续预算（阶段性证据） |
 | [plans/p1-lifecycle-2026-11-26.md](plans/p1-lifecycle-2026-11-26.md) | 按需启停、取消与任务退出、十轮回归、P1 内存复测及平台限制 |
 | [plans/p5-relay-process-2026-11-27.md](plans/p5-relay-process-2026-11-27.md) | Relay 子进程边界、授权数据通道、按需发现生命周期与自动验证结果 |

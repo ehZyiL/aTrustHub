@@ -4,8 +4,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,20 +63,7 @@ private fun DiagnosticPage(state: CoreSnapshot, dismiss: () -> Unit) {
     var filter by remember { mutableStateOf("") }
     var failuresOnly by remember { mutableStateOf(false) }
     var exportResult by remember { mutableStateOf("") }
-    var export by remember { mutableStateOf("") }
     var detail by remember { mutableStateOf<DiagnosticGroup?>(null) }
-    // The picker stays as a fallback for devices whose Downloads collection is
-    // unavailable; the primary action writes straight to 下载/ConnectHub/.
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) scope.launch(Dispatchers.IO) {
-            val succeeded = runCatching {
-                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(export.toByteArray(Charsets.UTF_8)) }
-                    ?: error("export_failed")
-            }.isSuccess
-            exportResult = if (succeeded) "诊断已导出到你选择的文件" else "导出失败"
-            export = ""
-        }
-    }
     val now = System.currentTimeMillis()
     val filtered = state.diagnostics.asReversed().filter { record ->
         (!failuresOnly || !diagnosticSucceeded(record.code)) &&
@@ -96,10 +81,6 @@ private fun DiagnosticPage(state: CoreSnapshot, dismiss: () -> Unit) {
                         .getOrElse { "导出失败：${it.message ?: "unknown"}" }
                 }
             }, modifier = Modifier.fillMaxWidth().testTag("diagnostics-export-downloads")) { Text("导出到下载目录") }
-            TextButton(onClick = {
-                export = diagnosticExportJson(state.diagnostics)
-                launcher.launch("connect-hub-diagnostics.json")
-            }) { Text("另存为…") }
             if (exportResult.isNotEmpty()) Text(exportResult, style = MaterialTheme.typography.bodySmall)
         }
     }) {

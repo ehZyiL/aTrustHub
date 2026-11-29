@@ -273,9 +273,10 @@ func TestStrictCapabilityRejectsPlainSession(t *testing.T) {
 	}
 }
 
-// TestRelayPointIsExcludedFromAppCapture keeps the transparent capture path from
-// silently binding a session that has no ipv4-l3 identity.
-func TestRelayPointIsExcludedFromAppCapture(t *testing.T) {
+// TestRelayPointFeedsAppCapture pins that a LAN relay node is a real pool
+// gateway: its strict TCP session and resource snapshot enter the transparent
+// capture path instead of being rejected as "not logged in".
+func TestRelayPointFeedsAppCapture(t *testing.T) {
 	point := model.AccessPoint{
 		ID: "r1", Name: "同事分享", Protocol: model.ProtocolLANRelay,
 		Server: "192.168.1.50", Port: 23456, InPool: true,
@@ -284,8 +285,12 @@ func TestRelayPointIsExcludedFromAppCapture(t *testing.T) {
 	sess := newFakeSession("r1")
 	sess.info.Resources = shareTestResources()
 	m, _ := startShareTestPointWithSession(t, testConfig(point), sess)
-	if _, err := m.LocalAppConnection("r1"); !errors.Is(err, ErrRelayNotCapturable) {
-		t.Fatalf("relay node entered the capture path: %v", err)
+	connection, err := m.LocalAppConnection("r1")
+	if err != nil {
+		t.Fatalf("relay node must be capturable: %v", err)
+	}
+	if connection.Key == "" || connection.Dial == nil || connection.Resources == nil {
+		t.Fatalf("relay capture connection is incomplete: %+v", connection)
 	}
 }
 

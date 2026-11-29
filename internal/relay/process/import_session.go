@@ -52,6 +52,17 @@ var (
 	_ vpncontract.DNSExchanger   = (*importedSession)(nil)
 )
 
+// The alias table lives in connect-hub-relay; the Hub only receives the
+// rewritten packet and the aliases the platform has to publish.
+var _ vpncontract.MappedDNSExchanger = (*importedSession)(nil)
+
+// mappedDNSResponse is the broker representation of one capture DNS exchange.
+// DNS is base64 in JSON; the alias batch is bounded by the capture contract.
+type mappedDNSResponse struct {
+	DNS     []byte               `json:"dns"`
+	Aliases []workeripc.DNSAlias `json:"aliases,omitempty"`
+}
+
 // NewConnector runs imported LAN relay sessions in connect-hub-relay. A missing
 // or mismatched component is a hard error; the Hub never reconnects directly.
 func NewConnector(executable string, saveSnapshot func(string, contract.RelaySnapshotSource, *workeripc.ResourceSnapshot) error) vpncontract.Connector {
@@ -268,6 +279,16 @@ func (s *importedSession) ExchangeDNS(ctx context.Context, query []byte) ([]byte
 	revision := s.revision
 	s.infoMu.RUnlock()
 	return s.data.ExchangeDNS(ctx, revision, query)
+}
+
+func (s *importedSession) ExchangeMappedDNS(ctx context.Context, query []byte, prefix string) (workeripc.Message, error) {
+	if s.closed.Load() {
+		return workeripc.Message{}, net.ErrClosed
+	}
+	s.infoMu.RLock()
+	revision := s.revision
+	s.infoMu.RUnlock()
+	return s.data.ExchangeMappedDNS(ctx, revision, query, prefix)
 }
 
 func (s *importedSession) Done() <-chan struct{}                     { return s.done }

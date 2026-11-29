@@ -316,7 +316,8 @@ type Source interface {
 - **构造阶段 context 不等于会话生命周期**：现有 Manager 在 Connector 返回后取消连接 context。relaySession 必须有独立、由 Close 控制的运行 context，不能让初次连接成功即导致心跳被取消。
 - 同理 `DialVPN` 的 context 只限制本次建连；成功返回的 net.Conn 不能因为 Manager 随后取消拨号 context 就被关闭。取消监听需在交付连接前解除；连接由调用方、会话 Close、租约或撤销控制。
 - 实现 Session、StrictSession、SessionWatcher、DNSExchanger/DNSProber（按能力）；`Dial` 与 `DialVPN` 均不进行原网络兜底。
-- 不实现 StrictUDPSession，不伪造 `ipv4-l3` 能力。应用捕获生成配置时显式排除 relay，UI 说明首版支持本地入口/系统代理；不能因 Strict=true 就误认为它具备透明 DNS 映射能力。
+- 不实现 StrictUDPSession，不伪造 `ipv4-l3` 能力。应用捕获（系统 TUN）按平台分配的本地 synthetic 前缀接管 relay 的 TCP 与 DNS：`ExchangeMappedDNS` 从分享会话取答案、按资源规则校验后改写 A 记录，`DialVPN` 再把 synthetic 地址还原成声明的域名或原始 IP。UDP、ICMP 与 DoH 仍不在能力声明内；平台前缀、别名发布和确认沿用现有 worker 映射池流程。
+- **已知限制（接管期间的资源更新）**：relay 资源版本变化会改变 `dnsmapping.Identity`，现有映射池身份保护拒绝重绑定（与 worker 会话一致），状态栏显示「部分资源未接管：会话映射池身份已变化…」，接管继续使用旧规则。恢复路径是重新连接该分享后重新开启应用接管；不得为此放宽映射池身份校验。
 
 ### 9.2 资源更新发布
 
@@ -350,7 +351,7 @@ relaySession 也保存相同序号的不可变 Info 供 `Info()` 读取；源认
 
 ### 10.1 对端资源验证
 
-TLS 固定身份不等于对端数据必然合法。逐项检查版本、IPv4 范围顺序、端口 1–65535、协议、域名合法性、静态 DNS 地址及条目上限；拒绝本机 synthetic alias 身份混入协议。未知能力不能转为授权。
+TLS 固定身份不等于对端数据必然合法。逐项检查版本、IPv4 范围顺序、端口 1–65535、协议、域名合法性、静态 DNS 地址及条目上限；拒绝本机 synthetic alias 身份混入协议：IP 范围必须按区间判断是否与 `198.18.0.0/15` 重叠（不能只看端点），静态 DNS 地址与 DNS 服务器地址也必须落在该块外。未知能力不能转为授权。
 
 仅发布当前可严格验证的 TCP 权限；UDP-only 规则不产生 TCP 权限，`all` 只能缩窄成 TCP，不扩展为其他能力。静态 DNS 与内部域名仅用于归属/DNS。
 
@@ -380,7 +381,7 @@ TLS 固定身份不等于对端数据必然合法。逐项检查版本、IPv4 �
 - DNS API 只接受单问题、IN class、有界标准查询；拒绝传输区、任意 DNS 服务器参数及不属于此分享源的域名。
 - 请求/响应 ID、问题、响应标记和大小校验沿用现有 DNS 安全边界；查询期间源/revision 变化则丢弃迟到结果。
 - API 能力不足时返回明确不支持；不能回退 B 公网 DNS 查询内部名称。
-- 首版不接管 B 全局 DNS、不透传 A 的 synthetic-IP，不声称能修复所有应用提前解析或 DoH 的行为。需要系统 DNS/透明映射支持时另开后续任务。
+- 应用接管模式下，B 的 split DNS 只为分享声明的内部名字工作：平台分配 B 本地 synthetic 前缀，relay 会话改写 A 记录并登记别名，A 的 synthetic-IP 永不透传。仍不声称能修复所有应用提前解析或 DoH 的行为；未命中的公网名字不走此路径。
 
 ## 11. UI 状态、事件及线程约定
 
@@ -465,7 +466,7 @@ HTTP 服务设置 ReadHeaderTimeout、MaxHeaderBytes 等边界；数据隧道建
 
 建议开发批次：A = T01/T02；B = T03/T04；C = T05/T06/T07（无 UI 端到端）；D = T08；E = T09/T10。阶段交付允许内部并行准备，但未完成前置安全边界不能作为可用分享版本发布。
 
-`resource_tun.go` 需要显式排除 relay；旧全局 TUN 移交与分享运行互相约束，切换到该模式前说明分享会停止并执行清理。现有 aTrust/EasyConnect 路由、应用停用和映射池回归必须保持通过。
+`resource_tun.go` 把在线 relay 视为统一资源池网关：登录判定与“能否接管”分开，relay 的 TCP/DNS 资源进入应用接管，UDP/ICMP 仍不声明。旧全局 TUN 移交与分享运行互相约束，切换到该模式前说明分享会停止并执行清理。现有 aTrust/EasyConnect 路由、应用停用和映射池回归必须保持通过。
 
 ## 15. 测试清单及验收依据
 
@@ -545,7 +546,8 @@ go test -race ./internal/relay ./internal/vpn ./internal/store
 - **最小窗口**：`TestLANSharePanelAtMinimumWindow` 在 720×520 下仍渲染开启按钮与导入动作。
 - **B 端系统代理是独立显式动作**：`TestRelayPointOffersExplicitSystemProxy` 证明打开中继详情不会改变系统代理，面板只在在线时给出显式入口（不支持平台给出原因）。
 - **展示不误导**：relay 节点的地址显示为 `host:port`（不是 `https://`），协议分组显示「局域网中继」而不是 aTrust（`TestRelayProtocolLabel`）。
-- **应用接管排除**：`TestRelayPointIsExcludedFromAppCapture` 与 `resourceCaptureConfigs` 的显式跳过。
+- **应用接管包含 relay**：`TestRelayPointFeedsAppCapture`、`TestResourceCaptureConfigsAcceptsOnlineLANRelay` 证明在线 relay 参与应用接管且不再被误报为未登录；`TestHeadlessLanRelayEndToEnd` 覆盖 mapped DNS → synthetic 地址 → 还原域名拨号；`TestResourceCaptureConfigsKeepsUsableGatewayWhenAnotherIsSkipped` 钉住“部分网关未接管”时仍保留可用配置。
+- **平台安装层**：relay 的 mapped-DNS 已由 `TestHeadlessLanRelayEndToEnd`/`TestImportedSessionSidecarUsesStrictBroker` 验证到会话与进程边界；`StartSystemCapture`/`wincapture` 的提权安装仍沿用既有平台测试，不在无特权单测中伪造。
 - **UI 文案与流程**：`TestLANShareWording`、`TestOpeningSharePanelDoesNotListen`、`TestRelayImportPreviewIsLocalAndAddsDisabledAutoconnect`、`TestRelayImportRejectsDuplicates`、`TestRelayImportRollsBackOnSaveFailure`、`TestRelayImportRejectsBrokenCodes`、`TestRelayNodeNeverOpensVPNEditor`、`TestDeletingRelayNodeDropsCache`。
 - **恢复策略边界**：`TestBlockedNeedsExplicitRetry` 证明 Blocked 不会被 2 秒巡检偷偷拉起，只能由「重试恢复」推进；`TestRestoreBindConflictIsBlocked` 证明端口冲突在恢复路径是 Blocked 而不是静默换端口。
 - **B 端重启保护**：`TestLoadRelayKnownProtectsAcrossRestart` 在同一个数据目录上重开 store/manager，证明缓存会把托管目标判为「不可直连」，而缓存缺失（标记仍在）会把门控打开，并把该节点移出自动登录集合（手动登录仍是修复路径）；`TestBlockedRelayNodeSkipsAutoConnect` 证明被暂停的节点不会随启动自动连接、但可手动登录。

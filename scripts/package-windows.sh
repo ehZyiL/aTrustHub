@@ -61,8 +61,8 @@ if [[ "$cleanup_protocol" != 2 || "$cleanup_capability" != cleanup-task-v1 ]]; t
   exit 1
 fi
 relay_protocol=$("$bundle/core/connect-hub-relay.exe" --protocol-version)
-if [[ "$relay_protocol" != relay-process-v1 ]]; then
-  printf 'Relay component protocol mismatch: expected relay-process-v1, got %s\n' "$relay_protocol" >&2
+if [[ "$relay_protocol" != relay-process-v2 ]]; then
+  printf 'Relay component protocol mismatch: expected relay-process-v2, got %s\n' "$relay_protocol" >&2
   exit 1
 fi
 if [[ "$bundle_profile" == test ]]; then

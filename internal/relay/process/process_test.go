@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,15 +18,17 @@ import (
 	contract "github.com/ehzyil/connect-hub/internal/relay/contract"
 	vpncontract "github.com/ehzyil/connect-hub/internal/vpn/contract"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
+	"github.com/miekg/dns"
 )
 
 type testSource struct {
-	mu       sync.RWMutex
-	snapshot contract.SourceSnapshot
-	changes  chan struct{}
-	done     chan struct{}
-	closed   sync.Once
-	echo     string
+	mu        sync.RWMutex
+	snapshot  contract.SourceSnapshot
+	changes   chan struct{}
+	done      chan struct{}
+	closed    sync.Once
+	echo      string
+	mappedDNS bool
 }
 
 func newTestSource(echo string) *testSource {
@@ -38,6 +41,19 @@ func newTestSource(echo string) *testSource {
 		snapshot: contract.SourceSnapshot{Epoch: 1, Revision: resources.Revision(caps), Resources: resources, Capabilities: caps},
 		changes:  make(chan struct{}, 1), done: make(chan struct{}), echo: echo,
 	}
+}
+
+// newMappedTestSource adds one declared name and real DNS answers for the
+// mapped-capture case without changing what other sidecar tests see.
+func newMappedTestSource(echo string) *testSource {
+	s := newTestSource(echo)
+	s.mu.Lock()
+	s.mappedDNS = true
+	s.snapshot.Resources.InternalDomains = []string{"mapped.test"}
+	s.snapshot.Resources.Normalize()
+	s.snapshot.Revision = s.snapshot.Resources.Revision(s.snapshot.Capabilities)
+	s.mu.Unlock()
+	return s
 }
 
 func (s *testSource) Snapshot(ctx context.Context) (contract.SourceSnapshot, error) {
@@ -64,10 +80,24 @@ func (s *testSource) ExchangeDNS(ctx context.Context, revision string, query []b
 		return nil, err
 	}
 	s.mu.RLock()
-	current := s.snapshot.Revision
+	current, mapped := s.snapshot.Revision, s.mappedDNS
 	s.mu.RUnlock()
 	if revision != current || string(query) == "denied" {
 		return nil, relay.NewError(relay.CodeResourceDenied, "DNS query refused")
+	}
+	question := new(dns.Msg)
+	if mapped && question.Unpack(query) == nil && len(question.Question) == 1 {
+		reply := new(dns.Msg).SetReply(question)
+		if strings.EqualFold(question.Question[0].Name, "mapped.test.") {
+			rr, err := dns.NewRR("mapped.test. 60 IN A 10.1.2.3")
+			if err != nil {
+				return nil, err
+			}
+			reply.Answer = []dns.RR{rr}
+		} else {
+			reply.SetRcode(question, dns.RcodeNameError)
+		}
+		return reply.Pack()
 	}
 	return append([]byte("answer:"), query...), nil
 }
@@ -244,7 +274,7 @@ func TestImportedSessionSidecarUsesStrictBroker(t *testing.T) {
 			go func() { defer conn.Close(); _, _ = io.Copy(conn, conn) }()
 		}
 	}()
-	source := newTestSource(echo.Addr().String())
+	source := newMappedTestSource(echo.Addr().String())
 	identity, err := relay.GenerateIdentity("127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
@@ -285,6 +315,33 @@ func TestImportedSessionSidecarUsesStrictBroker(t *testing.T) {
 		t.Fatal("refused DNS query unexpectedly succeeded")
 	}
 	strict := session.(vpncontract.StrictSession)
+	// Capture DNS crosses the same process boundary as every other session
+	// capability: the alias table stays in the relay child, and a synthetic
+	// dial is restored to the address the source authorized.
+	mappedSession, ok := session.(interface {
+		ExchangeMappedDNS(context.Context, []byte, string) (workeripc.Message, error)
+	})
+	if !ok {
+		t.Fatal("imported session does not expose mapped DNS")
+	}
+	query := new(dns.Msg).SetQuestion("mapped.test.", dns.TypeA)
+	packet, err := query.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapped, err := mappedSession.ExchangeMappedDNS(ctx, packet, "198.19.64.0/20")
+	if err != nil {
+		t.Fatalf("mapped DNS through the sidecar failed: %v", err)
+	}
+	if len(mapped.DNSAliases) != 1 || mapped.DNSAliases[0].Original != "10.1.2.3" || !strings.HasPrefix(mapped.DNSAliases[0].Address, "198.19.64.") {
+		t.Fatalf("unexpected aliases: %+v", mapped.DNSAliases)
+	}
+	aliasConn, err := strict.DialVPN(ctx, "tcp", net.JoinHostPort(mapped.DNSAliases[0].Address, "443"))
+	if err != nil {
+		t.Fatalf("synthetic address did not cross the broker: %v", err)
+	}
+	_ = aliasConn.Close()
+
 	conn, err := strict.DialVPN(ctx, "tcp", "10.1.2.3:443")
 	if err != nil {
 		t.Fatal(err)

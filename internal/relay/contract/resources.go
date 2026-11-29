@@ -261,8 +261,11 @@ func (s *ResourceSnapshot) Validate() error {
 		if !validProtocol(r.Protocol) {
 			return NewError(CodeInvalidRequest, "资源协议无效")
 		}
-		if isCaptureAlias(lo) || isCaptureAlias(hi) {
-			return NewError(CodeInvalidRequest, "资源包含本机会话合成地址")
+		if overlapsCaptureAlias(lo, hi) {
+			// Checking only the endpoints let a range that enclosed the whole
+			// synthetic block through; it then made every local DNS mapping pool
+			// look occupied.
+			return NewError(CodeInvalidRequest, "资源范围包含本机会话合成地址")
 		}
 	}
 	for _, r := range s.DomainRules {
@@ -288,6 +291,9 @@ func (s *ResourceSnapshot) Validate() error {
 			if err != nil || !ip.Unmap().Is4() {
 				return NewError(CodeInvalidRequest, "静态 DNS 地址无效")
 			}
+			if isCaptureAlias(ip.Unmap()) {
+				return NewError(CodeInvalidRequest, "静态 DNS 地址属于本机会话合成地址")
+			}
 		}
 	}
 	for _, d := range s.InternalDomains {
@@ -299,6 +305,9 @@ func (s *ResourceSnapshot) Validate() error {
 		ip, err := netip.ParseAddr(s.DNSServer)
 		if err != nil || !ip.Unmap().Is4() {
 			return NewError(CodeInvalidRequest, "DNS 服务器地址无效")
+		}
+		if isCaptureAlias(ip.Unmap()) {
+			return NewError(CodeInvalidRequest, "DNS 服务器地址属于本机会话合成地址")
 		}
 	}
 	if b, err := json.Marshal(s); err == nil && len(b) > MaxSnapshotBytes {
@@ -392,11 +401,30 @@ func validateDomain(name string) error {
 	return nil
 }
 
-// captureAliasPrefix is the local synthetic block. A peer snapshot must never
-// inject it: those addresses are session-local mapping identities.
+// captureAliasPrefix covers both the upstream resolver's fake-IP range
+// (198.18.0.0/16) and the local capture alias block (198.19.0.0/16). A peer
+// snapshot must never inject either: those addresses are synthetic identities.
 var captureAliasPrefix = netip.MustParsePrefix("198.18.0.0/15")
 
 func isCaptureAlias(ip netip.Addr) bool { return captureAliasPrefix.Contains(ip) }
+
+// overlapsCaptureAlias reports whether the inclusive IPv4 range intersects the
+// synthetic block. Endpoint-only checks miss a range that encloses the block.
+func overlapsCaptureAlias(lo, hi netip.Addr) bool {
+	if !lo.Is4() || !hi.Is4() {
+		return false
+	}
+	blockLo := captureAliasPrefix.Addr()
+	blockHi := lastAddr(captureAliasPrefix)
+	return lo.Compare(blockHi) <= 0 && hi.Compare(blockLo) >= 0
+}
+
+func lastAddr(p netip.Prefix) netip.Addr {
+	b := p.Addr().As4()
+	v := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+	v |= (uint32(1) << (32 - p.Bits())) - 1
+	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+}
 
 // Revision is the SHA-256 of the normalized effective published content,
 // including the capability set. It identifies one epoch's content; it is not the

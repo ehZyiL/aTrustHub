@@ -16,6 +16,7 @@
 | Windows 提权助手 | **v7** | `internal/wincapture/protocol.go` `ProtocolVersion = 7` |
 | Linux 提权助手 | **v11** | `internal/capture/protocol_linux.go` `ProtocolVersion = 11` |
 | 局域网分享协议 | **v1** | `internal/relay/protocol.go` `ProtocolVersion = 1` |
+| 局域网分享边车 | **v2** | `internal/relay/process/process.go` `ProtocolVersion = "relay-process-v2"`（新增应用接管 mapped-DNS 通道） |
 | 局域网发现草案 | **v1** | `internal/relay/discovery/types.go` `DraftVersion = 1` |
 | Hub 模块 | `GO 1.27.3` | `aTrustHub/go.mod` |
 | 应用构建标识 | `0.2.0` | `internal/desktop/app.go` `version` / `appBuild` |

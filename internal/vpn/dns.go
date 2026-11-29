@@ -155,3 +155,5 @@ func (s *processSession) exchangeDNSReply(ctx context.Context, packet []byte, ca
 }
 
 type DNSExchanger = session.DNSExchanger
+
+type MappedDNSExchanger = session.MappedDNSExchanger

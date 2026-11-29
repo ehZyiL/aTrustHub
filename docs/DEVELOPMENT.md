@@ -453,6 +453,6 @@ GitHub Actions 自动化流水线：
 - **对策**：正常从界面退出。脚本/CI 里需要强制结束时用 `pkill -KILL -x connect-hub`
   （硬杀会走租约超时回收，不要把硬杀当成正常退出的验证）。
 
-### 7. `build: Go must be 1.27.4 (found …)` 
+### 7. `build: Go must be 1.27.4 (found …)`
 - **原因**：门禁比对 `go env GOVERSION` 的完整字符串；发行版重编译的 Go 会带后缀（如 `-X:nodwarf5`）。
 - **对策**：用官方构建并指定 `GO=/absolute/path/to/go1.27.4/bin/go`，不要改门禁绕过。

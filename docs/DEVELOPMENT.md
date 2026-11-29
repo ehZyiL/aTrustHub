@@ -335,7 +335,7 @@ relay 边车协议为 `relay-process-v2`（新增应用接管的 mapped-DNS 通�
 | `bash scripts/test-capture-host-linux.sh <本机非回环 IPv4>` | 真实宿主网卡抓包与接管 | 必须传本机非回环 IPv4 |
 | `bash scripts/test-resolved-linux.sh` | `internal/resolved` 的 systemd-resolved 链路用例 | Linux + `probe-resolved-namespace.py` |
 | `bash scripts/test-system-tun-linux.sh` | `TestSystem*`：TUN 设备、系统接管与回收（平时因需 root/netns 被跳过） | `/dev/net/tun`；root 或 `unshare` |
-| `bash scripts/test-helper-setup-linux.sh` | 在 chroot 里跑 `packaging/linux/` 的安装/卸载脚本（10 项），不动宿主 systemd | 无 root |
+| `bash scripts/test-helper-setup-linux.sh` | 在 chroot 里跑 `packaging/linux/` 的安装/卸载脚本（11 项），不动宿主 systemd | 无 root（用 `unshare --user`） |
 | `pwsh scripts/test-share-ui.ps1` | 用 `go test -overlay` 注入 `scripts/diagnostics/share_ui_test.go.txt`，跑局域网分享 UI 探针 | 桌面 UI 运行环境 |
 | `pwsh scripts/measure-idle.ps1`、`scripts/measure-process-tree.ps1` | 空闲内存与进程树采样（P0/P3/P5/P6 的证据工具） | Windows |
 | `python3 scripts/probe-resolved-namespace.py` | 上面几个脚本的 resolved 隔离执行器 | 一般由脚本调用 |

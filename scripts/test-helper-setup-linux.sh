@@ -16,7 +16,10 @@ for tool in bash dirname install getent stat flock mktemp rm mv cat mkdir chmod 
   tool_path=$(command -v "$tool")
   cp -L "$tool_path" "$test_root/usr/bin/$tool"
   while read -r library; do
-    cp -L --parents "$library" "$test_root"
+    # cp --parents 会照抄父目录的模式，而 /usr/lib64 这类目录是 0555：
+    # 之后的拷贝和 trap 里的 rm 都会失败。这里自己建目录、用默认权限。
+    mkdir -p "$test_root$(dirname "$library")"
+    cp -L "$library" "$test_root$library"
   done < <(ldd "$tool_path" | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}')
 done
 cp "$app_root/packaging/linux/"{install-capture-helper.sh,uninstall-capture-helper.sh,connect-hub-capture@.service} "$test_root/bundle/"

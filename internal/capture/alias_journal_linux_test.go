@@ -23,7 +23,7 @@ func TestAliasJournalRoundtripBoundsAndOwnership(t *testing.T) {
 	if err != nil || got.Entries["198.19.64.2"] != j.Entries["198.19.64.2"] {
 		t.Fatal(got, err)
 	}
-	if got.retirement() != now+int64(35*time.Second) {
+	if got.retirement() != j.Entries["198.19.64.2"].Expires+int64(aliasRetireGrace) {
 		t.Fatal("retirement window lost")
 	}
 	if _, err := readAliasJournal(path, 1001); err == nil {

@@ -18,7 +18,11 @@ import (
 )
 
 const aliasJournalLimit = 1 << 20
-const aliasRetireGrace = 5 * time.Second
+const aliasRetireGrace = time.Duration(workeripc.CaptureAliasRetireGraceSeconds) * time.Second
+
+func aliasJournalRetired(expires, now int64) bool {
+	return expires+int64(aliasRetireGrace) <= now
+}
 
 type aliasRecord struct {
 	Original string `json:"original"`
@@ -146,7 +150,7 @@ func (j aliasJournal) retirement() int64 {
 // then publish the map, then allow the DNS response out of the process. A
 // failed publication may reserve an unused address but never loses recovery.
 func (a *aliasRoute) publishSaved(ctx context.Context, run commandFunc, dir string, j *aliasJournal, aliases []workeripc.DNSAlias) error {
-	if len(aliases) > 32 {
+	if len(aliases) > workeripc.MaxCaptureAliases {
 		return errors.New("capture: alias publication batch too large")
 	}
 	if j.ID != a.ID || j.UID != a.UID || j.Prefix != a.Prefix {
@@ -159,13 +163,15 @@ func (a *aliasRoute) publishSaved(ctx context.Context, run commandFunc, dir stri
 	prepared := *j
 	prepared.Entries = make(map[string]aliasRecord, len(j.Entries)+len(aliases))
 	for address, r := range j.Entries {
-		prepared.Entries[address] = r
+		if !aliasJournalRetired(r.Expires, now) {
+			prepared.Entries[address] = r
+		}
 	}
 	for _, alias := range aliases {
-		if alias.TTL < 1 || alias.TTL > 60 {
+		if alias.TTL < 1 || alias.TTL > workeripc.MaxCaptureAliasTTL {
 			return errors.New("capture: invalid alias lifetime")
 		}
-		entry := aliasRecord{Original: alias.Original, Expires: now + int64((time.Duration(alias.TTL)+2)*time.Second)}
+		entry := aliasRecord{Original: alias.Original, Expires: now + int64((time.Duration(alias.TTL)+time.Duration(workeripc.CaptureAliasExpiryMarginSeconds))*time.Second)}
 		if old, ok := prepared.Entries[alias.Address]; ok {
 			if old.Original != entry.Original {
 				return errors.New("capture: cannot retarget a journalled alias")
@@ -205,7 +211,10 @@ func restoreAliasJournal(ctx context.Context, run commandFunc, j aliasJournal, n
 	}
 	script.WriteString(a.installScript())
 	for address, entry := range j.Entries {
-		a.issued[address] = entry.Original
+		if !aliasJournalRetired(entry.Expires, now) {
+			a.issued[address] = entry.Original
+			a.expires[address] = entry.Expires
+		}
 		if entry.Expires <= now {
 			continue
 		}
@@ -215,7 +224,6 @@ func restoreAliasJournal(ctx context.Context, run commandFunc, j aliasJournal, n
 		}
 		seconds := int64((remaining + time.Second - 1) / time.Second)
 		fmt.Fprintf(&script, "add element ip %s real { %s timeout %ds : %s }\n", a.table(), address, seconds, entry.Original)
-		a.expires[address] = entry.Expires
 	}
 	if _, err = run(ctx, "nft", script.String(), "-f", "-"); err != nil {
 		return nil, err

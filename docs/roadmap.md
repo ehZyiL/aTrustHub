@@ -226,7 +226,7 @@ Linux 侧顺带修掉一个真实缺陷：`resource_proxy_linux.go` / `resource_
 | Windows helper v7 / Linux helper v11，两侧都拒绝混装 | 常量 + 打包脚本 `--protocol-version` 自检 + 安装脚本候选校验 |
 | 独立 `internal/routing` 决策层（归属/授权/策略/预算） | `Decide` / `DecideDNS` / `applyPolicy` |
 | 不可变资源快照 + 代次隔离 | `Manager.routeSnapshot` / `currentRoute` 的 gen+endpoint+sess 三元校验 |
-| 合成地址映射池（Session 绑定、不可改绑、TTL/容量/退役） | `internal/dnsmapping/pool.go` |
+| 合成地址映射池（Session 绑定、TTL + 统一退役窗口后回收、容量/退役） | `internal/dnsmapping/pool.go` |
 | 打包链路：staging 目录 + SHA256 清单 + 协议自检 + 旧文件哨兵 | `scripts/package-{windows,linux}.sh` |
 | Linux 安装/卸载 10 项隔离用例 | `scripts/test-helper-setup-linux.sh` |
 | 非回环监听强制认证（SOCKS5 用户名口令 / HTTP 407 / 拒 SOCKS4 / 凭据不转发） | `internal/proxy`、`Manager.settingsProxyAuth`、`Settings.AuthRequired` |

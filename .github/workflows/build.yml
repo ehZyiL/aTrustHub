@@ -214,6 +214,94 @@ jobs:
           path: connect-hub/build/connect-hub-linux-*.tar.gz
           if-no-files-found: error
 
+  build-android:
+    name: 构建 Android 候选 APK (arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出 Connect Hub (主仓库)
+        uses: actions/checkout@v4
+        with:
+          path: connect-hub
+          submodules: recursive
+          token: ${{ secrets.GH_PAT || github.token }}
+
+      - name: 读取固定构建输入
+        id: inputs
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os
+          with open('connect-hub/packaging/build-inputs.json', encoding='utf-8') as f:
+              inputs = json.load(f)
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+              print(f'go={inputs["go"]}', file=f)
+              for key in ('jdk', 'compile_sdk', 'build_tools'):
+                  print(f'{key}={inputs["android"][key]}', file=f)
+          PY
+
+      - name: 配置 Go 运行环境
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.inputs.outputs.go }}
+          cache: true
+          cache-dependency-path: |
+            connect-hub/go.sum
+            connect-hub/third_party/zju-connect/go.sum
+            connect-hub/third_party/zju-connect/third_party/utls/go.sum
+
+      - name: 配置 JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: ${{ steps.inputs.outputs.jdk }}
+
+      - name: 配置锁定的 Android SDK
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "$sdk" ]]; then
+            printf 'runner 上没有 Android SDK: %s\n' "$sdk" >&2
+            exit 1
+          fi
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          platform="platforms/android-${{ steps.inputs.outputs.compile_sdk }}/android.jar"
+          signer="build-tools/${{ steps.inputs.outputs.build_tools }}/lib/apksigner.jar"
+          # 镜像通常已带锁定组件；缺了才联网装，避开已下架的 'tools' 包。
+          if [[ -f "$sdk/$platform" && -f "$sdk/$signer" ]]; then
+            printf '锁定的 SDK 组件已就位：%s\n' "$sdk"
+            exit 0
+          fi
+          manager=$(ls -d "$sdk"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1)
+          if [[ -z "$manager" ]]; then
+            printf '缺少 sdkmanager：%s/cmdline-tools\n' "$sdk" >&2
+            exit 1
+          fi
+          yes | "$manager" --licenses > /dev/null 2>&1 || true
+          "$manager" --install "platforms;android-${{ steps.inputs.outputs.compile_sdk }}" "build-tools;${{ steps.inputs.outputs.build_tools }}"
+          [[ -f "$sdk/$platform" && -f "$sdk/$signer" ]]
+
+      - name: 构建 debug 与未签名 release 候选
+        working-directory: connect-hub
+        run: |
+          set -euo pipefail
+          ./scripts/android.sh test --variant all
+          install -m 0644 android/app/build/outputs/apk/debug/app-debug.apk build/connect-hub-android-debug.apk
+          install -m 0644 android/app/build/outputs/apk/release/app-release-unsigned.apk build/connect-hub-android-release-unsigned.apk
+
+      - name: 上传 Android 产物 (APK 与收据)
+        uses: actions/upload-artifact@v4
+        with:
+          name: connect-hub-android-arm64
+          path: |
+            connect-hub/build/connect-hub-android-debug.apk
+            connect-hub/build/connect-hub-android-release-unsigned.apk
+            connect-hub/build/android/core/build-manifest.json
+            connect-hub/build/android/core/android-dependencies.json
+            connect-hub/build/android/core/apk-receipt.json
+            connect-hub/build/android/core/apk-release-receipt.json
+          if-no-files-found: error
+
   build-macos:
     name: 构建 macOS 应用程序 (${{ matrix.arch }})
     runs-on: macos-latest
@@ -278,7 +366,7 @@ jobs:
   release:
     name: 发布 GitHub Release
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release)
-    needs: [build-windows, build-linux, build-macos]
+    needs: [build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
     steps:
       - name: 下载全部构建产物
@@ -286,6 +374,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: 标注 Android 收据来源
+        run: |
+          set -euo pipefail
+          mv dist/build-manifest.json dist/android-native-receipt.json
+          mv dist/apk-receipt.json dist/android-debug-receipt.json
+          mv dist/apk-release-receipt.json dist/android-release-unsigned-receipt.json
 
       - name: 列出已准备产物
         run: ls -lh dist/
@@ -305,12 +400,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_tag.outputs.tag }}
+          # 新标签要落在实际构建的提交上，否则 Release 会指向默认分支的旧提交。
+          target_commitish: ${{ github.sha }}
           name: "Connect Hub ${{ steps.release_tag.outputs.tag }}"
           files: |
             dist/*.zip
             dist/*.tar.gz
             dist/*.exe
             dist/*.dmg
+            dist/connect-hub-android-*.apk
+            dist/android-*-receipt.json
+            dist/android-dependencies.json
           generate_release_notes: true
           draft: false
           prerelease: false

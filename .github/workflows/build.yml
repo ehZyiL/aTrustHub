@@ -392,6 +392,28 @@ jobs:
             echo "tag=v0.1.0-$(date +'%Y%m%d%H%M')" >> $GITHUB_OUTPUT
           fi
 
+      - name: 清理旧资产（只保留发布需要的文件）
+        if: startsWith(steps.release_tag.outputs.tag, 'v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.release_tag.outputs.tag }}"
+          if ! gh release view "$tag" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            printf 'Release %s 尚不存在，跳过清理\n' "$tag"
+            exit 0
+          fi
+          # 发布集合：各平台安装包/便携包 + Android APK；其余（如收据 json）一并清掉。
+          keep='^(connect-hub[^/]*\.(zip|tar\.gz|exe|dmg)|connect-hub-android[^/]*\.apk)$'
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
+          while IFS= read -r name; do
+            [[ -z "$name" ]] && continue
+            if [[ ! "$name" =~ $keep ]]; then
+              printf '删除过期资产：%s\n' "$name"
+              gh release delete-asset "$tag" "$name" -R "$GITHUB_REPOSITORY" --yes
+            fi
+          done
+
       - name: 创建并发布 Release
         uses: softprops/action-gh-release@v2
         with:
@@ -405,7 +427,6 @@ jobs:
             dist/*.exe
             dist/*.dmg
             dist/connect-hub-android-*.apk
-            dist/android-*.json
           generate_release_notes: true
           draft: false
           prerelease: false

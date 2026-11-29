@@ -286,20 +286,23 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/android.sh test --variant all
-          install -m 0644 android/app/build/outputs/apk/debug/app-debug.apk build/connect-hub-android-debug.apk
-          install -m 0644 android/app/build/outputs/apk/release/app-release-unsigned.apk build/connect-hub-android-release-unsigned.apk
+          # 全部摊平到同一目录：upload-artifact 按路径的公共前缀决定产物内部层级，
+          # 摊平后 release 端拿到的就是不带子目录的文件名。
+          assets=build/release-assets
+          mkdir -p "$assets"
+          install -m 0644 android/app/build/outputs/apk/debug/app-debug.apk "$assets/connect-hub-android-debug.apk"
+          install -m 0644 android/app/build/outputs/apk/release/app-release-unsigned.apk "$assets/connect-hub-android-release-unsigned.apk"
+          install -m 0644 build/android/core/build-manifest.json "$assets/android-native-receipt.json"
+          install -m 0644 build/android/core/apk-receipt.json "$assets/android-debug-receipt.json"
+          install -m 0644 build/android/core/apk-release-receipt.json "$assets/android-release-unsigned-receipt.json"
+          install -m 0644 build/android/core/android-dependencies.json "$assets/android-dependencies.json"
+          ls -l "$assets"
 
       - name: 上传 Android 产物 (APK 与收据)
         uses: actions/upload-artifact@v4
         with:
           name: connect-hub-android-arm64
-          path: |
-            connect-hub/build/connect-hub-android-debug.apk
-            connect-hub/build/connect-hub-android-release-unsigned.apk
-            connect-hub/build/android/core/build-manifest.json
-            connect-hub/build/android/core/android-dependencies.json
-            connect-hub/build/android/core/apk-receipt.json
-            connect-hub/build/android/core/apk-release-receipt.json
+          path: connect-hub/build/release-assets/*
           if-no-files-found: error
 
   build-macos:
@@ -375,13 +378,6 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: 标注 Android 收据来源
-        run: |
-          set -euo pipefail
-          mv dist/build-manifest.json dist/android-native-receipt.json
-          mv dist/apk-receipt.json dist/android-debug-receipt.json
-          mv dist/apk-release-receipt.json dist/android-release-unsigned-receipt.json
-
       - name: 列出已准备产物
         run: ls -lh dist/
 
@@ -409,8 +405,7 @@ jobs:
             dist/*.exe
             dist/*.dmg
             dist/connect-hub-android-*.apk
-            dist/android-*-receipt.json
-            dist/android-dependencies.json
+            dist/android-*.json
           generate_release_notes: true
           draft: false
           prerelease: false

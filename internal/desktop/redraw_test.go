@@ -164,3 +164,34 @@ func TestAppInvalidatePaths(t *testing.T) {
 		t.Errorf("可见时交互请求应当画一帧，实际 %d", draws)
 	}
 }
+
+// TestStopWithoutPendingFrameIsSafe 复现退出时的崩溃：停掉调度器时通常没有
+// 待发帧，stop 字段就是 nil，把它当方法调用会直接段错误。
+func TestStopWithoutPendingFrameIsSafe(t *testing.T) {
+	draws := 0
+	s, _ := newTestScheduler(redrawFastInterval, func() bool { return true }, &draws)
+	s.stop()
+	s.stop() // 幂等：退出流程可能重复经过
+}
+
+func TestStopCancelsPendingFrameAndRefusesNewOnes(t *testing.T) {
+	draws := 0
+	s, fake := newTestScheduler(redrawFastInterval, func() bool { return true }, &draws)
+	s.request()
+	if !fake.armed() {
+		t.Fatal("request did not arm a frame")
+	}
+	s.stop()
+	if fake.armed() {
+		t.Fatal("stop left a frame armed for a window that is going away")
+	}
+	s.request()
+	s.requestNow()
+	fake.fire()
+	if fake.armed() {
+		t.Fatal("stopped scheduler armed another frame")
+	}
+	if draws != 0 {
+		t.Fatalf("stopped scheduler drew %d frames", draws)
+	}
+}

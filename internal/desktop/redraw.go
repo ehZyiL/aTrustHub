@@ -33,7 +33,7 @@ type redrawScheduler struct {
 
 	mu      sync.Mutex
 	pending bool
-	stop    func()
+	cancel  func()
 
 	// stopped 置位后不再排新的帧（退出时用）。
 	stopped atomic.Bool
@@ -69,7 +69,7 @@ func (r *redrawScheduler) request() {
 		return
 	}
 	r.pending = true
-	r.stop = r.schedule(r.interval, r.fire)
+	r.cancel = r.schedule(r.interval, r.fire)
 }
 
 // requestNow 由交互路径调用：取消待发的合并帧，立刻画。
@@ -82,21 +82,36 @@ func (r *redrawScheduler) requestNow() {
 		return
 	}
 	r.mu.Lock()
-	stop := r.stop
+	cancel := r.cancel
 	r.pending = false
-	r.stop = nil
+	r.cancel = nil
 	r.mu.Unlock()
-	if stop != nil {
-		stop()
+	if cancel != nil {
+		cancel()
 	}
 	r.paint()
+}
+
+// stop 退出时用：取消待发的帧，并拒绝之后的 request / requestNow。
+// 没有待发帧时 cancel 是 nil，所以这里先判断再调用；退出流程几乎总是
+// 在没有待发帧时经过这里。
+func (r *redrawScheduler) stop() {
+	r.stopped.Store(true)
+	r.mu.Lock()
+	cancel := r.cancel
+	r.pending = false
+	r.cancel = nil
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // fire 是定时器到点后的回调。
 func (r *redrawScheduler) fire() {
 	r.mu.Lock()
 	r.pending = false
-	r.stop = nil
+	r.cancel = nil
 	r.mu.Unlock()
 	r.paint()
 }

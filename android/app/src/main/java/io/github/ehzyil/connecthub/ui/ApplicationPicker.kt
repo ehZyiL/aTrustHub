@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,10 +52,10 @@ internal fun ApplicationPicker(initial: Set<String>, save: (Set<String>) -> Unit
     val chosen = selection.toSet()
     var query by rememberSaveable { mutableStateOf("") }
     FormPage("选择手机应用", dismiss, footer = {
-        Button(enabled = applications != null && !failure && chosen.size <= 256,
+        HubButton(enabled = applications != null && !failure && chosen.size <= 256,
             onClick = { save(chosen); dismiss() }, modifier = Modifier.fillMaxWidth()) { Text("确认选择 · ${chosen.size} 个包") }
     }) {
-            Text("VPN 按 UID 生效；共享 UID 的包会一起选择。其他工作资料需在对应资料中配置。自身 UID 始终绕过。")
+            Text("共享 UID 的应用会一起选择。工作资料需单独配置。", style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
             OutlinedTextField(query, { query = it.take(256) }, label = { Text("搜索名称或包名") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             if (applications == null) Text("正在读取应用")
             if (failure) Text("无法读取应用列表，请返回后重试。", color = MaterialTheme.colorScheme.error)

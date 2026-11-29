@@ -1,14 +1,23 @@
 package io.github.ehzyil.connecthub.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +47,8 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
     var filter by rememberSaveable { mutableStateOf("all") }
     var address by remember { mutableStateOf("") }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var openingAddress by rememberSaveable { mutableStateOf(false) }
+    var siteMenu by remember { mutableStateOf<String?>(null) }
     var editingSiteID by rememberSaveable { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<Pair<String, String>?>(null) }
     var serviceLimit by remember(query, filter) { mutableIntStateOf(64) }
@@ -68,41 +79,55 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
     val filteredSites = sites.filter { matches(it.name, it.url) && (filter != "favorites" || it.favorite) }
         .sortedWith(compareByDescending<SavedSite> { it.favorite }.thenByDescending { it.lastOpened })
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("内网服务", style = MaterialTheme.typography.headlineSmall)
+        PageHeading("WORKSPACE", "内网工作台", "常用网站与网关服务，集中在这里。")
         OutlinedTextField(query, { query = it.take(256) }, label = { Text("搜索网站、服务名称或地址") },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
             singleLine = true, modifier = Modifier.fillMaxWidth().testTag("service-search"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("all" to "全部", "favorites" to "收藏", "enabled" to "已启用").forEach { (value, label) ->
-                FilterChip(filter == value, { filter = value }, { Text(label) })
+                FilterChip(filter == value, { filter = value }, { Text(label) }, shape = CircleShape)
             }
         }
-        SectionCard("打开网站") {
-            OutlinedTextField(address, { address = it.take(4096) }, label = { Text("内网地址") }, singleLine = true,
-                supportingText = { Text("保留你填写的 http / https 和端口；省略协议时使用 https") }, modifier = Modifier.fillMaxWidth())
-            Button(onClick = { websiteURL(address)?.let(open) }, enabled = websiteURL(address) != null,
-                modifier = Modifier.fillMaxWidth()) { Text("选择浏览器并打开") }
-            TextButton(onClick = { editingSiteID = null; adding = true }, enabled = canSave && sites.size < 100) { Text("添加网站收藏") }
-        }
-        if (filteredSites.isNotEmpty()) SectionCard("收藏与最近使用") {
-            filteredSites.forEach { site ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { openSaved(site) }, modifier = Modifier.fillMaxWidth()) { Text(site.name) }
-                    Text(site.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row {
-                        TextButton(onClick = { save(sites.map { if (it.id == site.id) it.copy(favorite = !it.favorite) else it }) {} }, enabled = canSave) {
-                            Text(if (site.favorite) "取消收藏" else "收藏")
+        SectionCard("收藏与最近使用") {
+            if (filteredSites.isEmpty()) Text(if (sites.isEmpty()) "把常用内网网站放在这里，下次直接打开。" else "没有匹配的网站。",
+                style = MaterialTheme.typography.bodyMedium, color = HubColors.Muted)
+            filteredSites.forEachIndexed { index, site ->
+                HubActionRow(site.name, site.url, onClick = { openSaved(site) }, icon = Icons.Outlined.Star, trailing = {
+                    Box {
+                        IconButton(onClick = { siteMenu = site.id }, modifier = Modifier.testTag("site-menu-${site.id}")) {
+                            Icon(Icons.Default.MoreVert, "网站操作：${site.name}")
                         }
-                        TextButton(onClick = { editingSiteID = site.id; adding = true }, enabled = canSave) { Text("编辑") }
+                        DropdownMenu(siteMenu == site.id, { siteMenu = null }) {
+                            DropdownMenuItem({ Text(if (site.favorite) "取消收藏" else "收藏") }, {
+                                siteMenu = null
+                                save(sites.map { if (it.id == site.id) it.copy(favorite = !it.favorite) else it }) {}
+                            }, enabled = canSave)
+                            DropdownMenuItem({ Text("编辑网站") }, { siteMenu = null; editingSiteID = site.id; adding = true }, enabled = canSave)
+                        }
                     }
-                    HorizontalDivider()
-                }
+                })
+                if (index < filteredSites.lastIndex) HorizontalDivider(color = HubColors.Edge)
+            }
+            TextButton(onClick = { editingSiteID = null; adding = true }, enabled = canSave && sites.size < 100) {
+                Icon(Icons.Default.Add, null)
+                Text("添加网站收藏")
             }
         }
-        if (online.isEmpty()) SectionCard("连接后查看发布服务", "网站收藏保留在本机。登录网关后，会显示服务器发布的服务。") {
-            Button(onClick = goConnect) { Text("去连接") }
+        SectionCard("临时访问") {
+            HubActionRow("打开其他网站", "输入内网地址，选择浏览器访问", onClick = { openingAddress = !openingAddress })
+            if (openingAddress) {
+                OutlinedTextField(address, { address = it.take(4096) }, label = { Text("内网地址") }, singleLine = true,
+                    supportingText = { Text("保留 http / https 和端口；省略协议时使用 https") }, modifier = Modifier.fillMaxWidth().testTag("temporary-address"))
+                HubButton(onClick = { websiteURL(address)?.let(open) }, enabled = websiteURL(address) != null,
+                    modifier = Modifier.fillMaxWidth()) { Text("选择浏览器并打开") }
+            }
+        }
+        if (online.isEmpty()) SectionCard("尚未连接网关", "连接后自动载入网关发布的服务。") {
+            HubButton(onClick = goConnect, modifier = Modifier.fillMaxWidth()) { Text("去连接") }
         } else {
-            Text(if (complete) "发布服务 · 共 $loaded 项，搜索覆盖全部已加载的服务摘要" else "正在读取发布服务 · 已加载 $loaded 项，搜索结果尚不完整",
-                style = MaterialTheme.typography.labelLarge)
+            Text(if (complete) "网关发布 · $loaded 项服务" else "正在读取网关服务 · 已加载 $loaded 项",
+                style = MaterialTheme.typography.titleSmall)
+            if (!complete) Text("读取完成前，搜索结果可能不完整。", style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
             if (abbreviated) Text("部分长文本或服务目标仅显示摘要，搜索不包含省略的内容。", style = MaterialTheme.typography.bodySmall)
             failures.forEach { (_, code) -> Text(failureMessage(code), color = MaterialTheme.colorScheme.error) }
             if (failures.isNotEmpty() || !complete) TextButton(enabled = !state.busy, onClick = { requested = emptySet() }) { Text("重试读取服务") }
@@ -119,18 +144,14 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
                     SectionCard(point.name, "${rows.size} 项匹配服务") {
                         if (complete && pages[point.id]?.total == 0) Text("服务器没有发布服务。你仍可保存并打开有权访问的内网网站。")
                         shown.forEach { row ->
-                            TextButton(onClick = { detail = point.id to row.applicationID }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(row.label, style = MaterialTheme.typography.titleSmall)
-                                    Text("${row.type} · ${if (row.disabled) "已停用" else "已启用"}", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            HorizontalDivider()
+                            HubActionRow(row.label, "${row.type} · ${if (row.disabled) "已停用" else "已启用"}",
+                                onClick = { detail = point.id to row.applicationID })
+                            HorizontalDivider(color = HubColors.Edge)
                         }
                         TextButton(onClick = { rules(point.id) }, enabled = state.ready && !state.busy) { Text("网络规则与诊断") }
                     }
                 }
-                if (found > serviceLimit) OutlinedButton(onClick = { serviceLimit += 64 }, modifier = Modifier.fillMaxWidth()) { Text("继续显示服务 · 剩余 ${found - serviceLimit} 项") }
+                if (found > serviceLimit) HubButton(onClick = { serviceLimit += 64 }, modifier = Modifier.fillMaxWidth()) { Text("继续显示服务 · 剩余 ${found - serviceLimit} 项") }
                 if (complete && found == 0 && query.isNotEmpty()) Text("没有匹配的服务，试试其他名称或地址。")
             }
         }
@@ -153,7 +174,7 @@ private fun WebsiteEditor(source: SavedSite?, suggestedURL: String, sites: List<
     var failure by remember { mutableStateOf("") }
     val url = websiteURL(address)
     FormPage(if (source == null) "添加内网网站" else "编辑网站", dismiss, footer = {
-        Button(enabled = enabled && url != null && (source != null || sites.size < 100), onClick = {
+        HubButton(enabled = enabled && url != null && (source != null || sites.size < 100), onClick = {
             val site = SavedSite(source?.id ?: UUID.randomUUID().toString(), name.trim().ifEmpty { url!!.toUri().host.orEmpty() },
                 url!!, pointID, source?.favorite ?: true, source?.lastOpened ?: 0)
             save(sites.filterNot { it.id == source?.id } + site) { success ->
@@ -190,7 +211,7 @@ private fun ServiceDetails(state: CoreSnapshot, pointID: String, row: ResourceRo
     val toggleResult = state.operations.firstOrNull { it.id == toggleOperation }
     val probe = state.serviceProbe?.takeIf { it.pointID == pointID && it.applicationID == row?.applicationID && it.operationID == probeOperation }
     FormPage("服务详情", dismiss, footer = {
-        if (row != null && row.url.isNotEmpty()) Button(enabled = !row.disabled && !state.busy, onClick = { open(row.url) }, modifier = Modifier.fillMaxWidth()) { Text("打开网站") }
+        if (row != null && row.url.isNotEmpty()) HubButton(enabled = !row.disabled && !state.busy, onClick = { open(row.url) }, modifier = Modifier.fillMaxWidth()) { Text("打开网站") }
         else TextButton(onClick = dismiss, modifier = Modifier.fillMaxWidth()) { Text("返回") }
     }) {
         if (row == null) Text("服务信息已更新，返回列表重新选择。")
@@ -219,7 +240,7 @@ private fun ServiceDetails(state: CoreSnapshot, pointID: String, row: ResourceRo
             ToggleRow("允许通过隧道访问", "更改通过核心配置保存，对新连接生效。", !row.disabled, state.ready && !state.busy) {
                 toggleOperation = CoreStatus.disableApplication(pointID, row.applicationID, !it)
             }
-            OutlinedButton(enabled = state.ready && !state.busy && !row.disabled, onClick = {
+            HubButton(enabled = state.ready && !state.busy && !row.disabled, onClick = {
                 probeOperation = CoreStatus.probeService(pointID, row.applicationID)
             }, modifier = Modifier.fillMaxWidth()) { Text(if (probeResult?.state == "pending") "正在检查…" else "检查服务 TCP 连接") }
             if (probeResult?.state == "failed") Text(failureMessage(probeResult.code), color = MaterialTheme.colorScheme.error)

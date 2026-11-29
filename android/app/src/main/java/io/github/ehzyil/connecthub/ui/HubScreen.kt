@@ -16,18 +16,19 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -66,7 +68,7 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
               savePoint: (String, String, CredentialUpdate) -> String = { point, address, credentials -> CoreStatus.savePoint(point, address, credentials) },
               connectPoint: (PointStatus, Boolean) -> Unit = { point, confirmed ->
                   CoreStatus.connect(point.id, "", "", point.saveCredentials, point.saveSessions, confirmCapture = confirmed)
-              }) {
+              }, darkTheme: Boolean = true, changeTheme: ((Boolean) -> Boolean)? = null) {
     val context = LocalContext.current
     val library = remember { SiteStore(context) }
     val scope = rememberCoroutineScope()
@@ -174,17 +176,22 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
         }
     }
     fun open(url: String, siteID: String? = null) { openingURL = url; openingSite = siteID }
-    Scaffold(
-        topBar = { TopAppBar(title = { Text("Connect Hub", style = MaterialTheme.typography.titleLarge) }) },
+    HubBackdrop { Scaffold(
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        topBar = { TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+            title = { Text("Connect Hub", style = MaterialTheme.typography.titleMedium) }, actions = {
+                if (destination == Destination.Points && state.ready && sorted.isNotEmpty()) {
+                    IconButton(onClick = ::add) { Icon(Icons.Default.Add, "添加接入点") }
+                }
+            }) },
         bottomBar = {
-            NavigationBar { Destination.entries.forEach { item ->
-                NavigationBarItem(destination == item, { destinationName = item.name }, { Icon(item.icon, null) }, label = { Text(item.label) })
+            NavigationBar(containerColor = HubColors.Canvas, tonalElevation = 0.dp) { Destination.entries.forEach { item ->
+                NavigationBarItem(destination == item, { destinationName = item.name }, { Icon(item.icon, null) }, label = { Text(item.label) },
+                    colors = NavigationBarItemDefaults.colors(indicatorColor = HubColors.Elevated,
+                        selectedIconColor = HubColors.Heading, selectedTextColor = HubColors.Heading,
+                        unselectedIconColor = HubColors.Muted, unselectedTextColor = HubColors.Muted))
             } }
-        },
-        floatingActionButton = {
-            if (destination == Destination.Points && state.ready && sorted.isNotEmpty()) {
-                FloatingActionButton(onClick = ::add) { Icon(Icons.Default.Add, "添加接入点") }
-            }
         },
     ) { padding ->
         // Keep each page's state outside lazy items: dynamic status rows can retain
@@ -197,7 +204,7 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                         Destination.Services -> servicesScroll
                         Destination.Settings -> settingsScroll
                     }, verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 96.dp)) {
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 28.dp)) {
                     if (state.busy || (!state.ready && !explicitlyStopped && state.preparationFailure.isEmpty() && !probe.running)) {
                         item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     }
@@ -219,10 +226,13 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                     }
                     when (destination) {
                         Destination.Points -> {
+                            item(key = "connections-heading") {
+                                PageHeading("CONNECTIONS", "你的连接", if (sorted.isEmpty()) "添加接入点，开始访问内网。" else "选择已保存的接入点，一键连接内网。")
+                            }
                             if (sorted.isEmpty()) item {
                                 if (state.ready) {
                                     SectionCard("连接你的私有网络", "还没有接入点，添加后即可登录并访问内网服务。") {
-                                        Button(onClick = ::add, modifier = Modifier.fillMaxWidth()) { Text("添加接入点") }
+                                        HubButton(onClick = ::add, modifier = Modifier.fillMaxWidth()) { Text("添加接入点") }
                                     }
                                 } else {
                                     SectionCard(when {
@@ -263,9 +273,9 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                                     }, pinned = pinned == point.id)
                             }
                             if (sites.isNotEmpty()) item {
-                                SectionCard("常用网站", "连接网关后，选择网站即可在浏览器打开。") {
+                                SectionCard("常用网站") {
                                     sites.sortedWith(compareByDescending<SavedSite> { it.favorite }.thenByDescending { it.lastOpened }).take(8).forEach { site ->
-                                        TextButton(onClick = { open(site.url, site.id) }, modifier = Modifier.fillMaxWidth()) { Text(site.name) }
+                                        HubActionRow(site.name, site.url, onClick = { open(site.url, site.id) })
                                     }
                                     TextButton(onClick = { destinationName = Destination.Services.name }) { Text("查看全部内网服务") }
                                 }
@@ -279,13 +289,13 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                                 rules = { resourcePoint = it; CoreStatus.resources(it) })
                         }
                         Destination.Settings -> item(key = Destination.Settings.name) {
-                            HubSettingsPage(state, probe, enabled, start, { explicitlyStopped = true; stop() }, retry, startProbe, notifications)
+                            HubSettingsPage(state, probe, enabled, start, { explicitlyStopped = true; stop() }, retry, startProbe, notifications, darkTheme, changeTheme)
                         }
                     }
                 }
             }
         }
-    }
+    } }
     if (editing && state.ready && editingID?.let { configuration.containsKey(it) } != false) PointEditor(
         editingID?.let { configuration[it]?.toString() }, enabled, { editing = false; certificateRepairID = null }, save = savePoint, state = state, saved = { id, connect ->
         editing = false

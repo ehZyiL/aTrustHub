@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import io.github.ehzyil.connecthub.core.CoreSnapshot
 import io.github.ehzyil.connecthub.core.CoreStatus
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,7 @@ internal fun RoutePreview(state: CoreSnapshot, enabled: Boolean) {
         for (kind in listOf("tcp", "udp", "dns")) TextButton(enabled = enabled, onClick = { network = kind }) { Text(if (network == kind) "✓ $kind" else kind) }
     }
     OutlinedTextField(address, { address = it.take(512) }, modifier = Modifier.fillMaxWidth(), label = { Text(if (network == "dns") "域名" else "主机:端口") }, enabled = enabled)
-    Button(enabled = enabled && address.isNotBlank(), onClick = { CoreStatus.preview(network, address.trim()) }) { Text("查询归属与冲突") }
+    HubButton(enabled = enabled && address.isNotBlank(), onClick = { CoreStatus.preview(network, address.trim()) }) { Text("查询归属与冲突") }
     if (state.preview.isNotEmpty()) Text(state.preview)
 }
 
@@ -57,13 +58,13 @@ internal fun DiagnosticPanel(state: CoreSnapshot) {
     }
     TextButton(onClick = { expanded = !expanded }) { Text("诊断记录 · ${state.diagnostics.size}/200") }
     if (!expanded) return
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("仅记录操作名与稳定结果码；不包含原始协议日志、认证材料、配置、账号或资源。")
         OutlinedTextField(filter, { filter = it.take(128) }, modifier = Modifier.fillMaxWidth(), label = { Text("过滤操作或结果码") })
         state.diagnostics.filter { it.operation.contains(filter, true) || it.code.contains(filter, true) }.takeLast(40).forEach {
             Text("${it.time} · ${it.operation} · ${it.code}")
         }
-        Button(onClick = {
+        HubButton(onClick = {
             val records = JSONArray()
             state.diagnostics.forEach { records.put(JSONObject().put("time", it.time).put("operation", it.operation).put("code", it.code)) }
             export = JSONObject().put("schema", 1).put("records", records).toString(2)

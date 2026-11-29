@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -104,7 +104,7 @@ internal fun PointEditor(source: String?, enabled: Boolean, dismiss: () -> Unit,
     }
     FormPage(if (source == null) "添加接入点" else "编辑接入点", dismiss, footer = {
         val connect = source == null || connectOnSave
-        Button(modifier = Modifier.fillMaxWidth().testTag("save-point"), enabled = enabled && (if (connect) canConnect else valid) && !submitting,
+        HubButton(modifier = Modifier.fillMaxWidth().testTag("save-point"), authentication = connect, enabled = enabled && (if (connect) canConnect else valid) && !submitting,
             onClick = { submit(connect) }) { Text(if (submitting) "正在保存…" else if (connect) "保存并连接" else "保存修改") }
         if (connect) TextButton(onClick = { submit(false) }, enabled = enabled && valid && !submitting, modifier = Modifier.fillMaxWidth()) { Text("仅保存，稍后连接") }
     }) {
@@ -113,12 +113,10 @@ internal fun PointEditor(source: String?, enabled: Boolean, dismiss: () -> Unit,
             Field(name, { name = it.take(256) }, "接入点名称", enabled, tag = "point-name")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf("easyconnect" to "EasyConnect", "atrust" to "aTrust").forEach { (value, label) ->
-                    FilterChip(protocol == value, { if (protocol != value) { protocol = value; auth = "psw"; pin = ""; inspectionOperation = "" } }, { Text(label) }, enabled = enabled)
+                    FilterChip(protocol == value, { if (protocol != value) { protocol = value; auth = "psw"; pin = ""; inspectionOperation = "" } }, { Text(label) }, enabled = enabled, shape = CircleShape)
                 }
             }
-        }
-        SectionCard("服务器") {
-            Field(server, { server = it.take(2048); pin = ""; inspectionOperation = "" }, "接入地址", enabled, "可粘贴 https://vpn.example.com:443 或主机名:端口，默认端口 443；更改地址后需重新确认证书", serverError, tag = "point-server")
+            Field(server, { server = it.take(2048); pin = ""; inspectionOperation = "" }, "接入地址", enabled, "主机名或 https://地址:端口，默认 443", serverError, tag = "point-server")
         }
         SectionCard("登录信息") {
             if (status?.storageFailure == "storage_key_invalidated") {

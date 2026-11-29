@@ -1,10 +1,9 @@
 package io.github.ehzyil.connecthub.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,7 +24,7 @@ internal fun CapturePage(state: CoreSnapshot, enabled: Boolean, dismiss: () -> U
     val result = state.operations.firstOrNull { it.id == operation }
     val dirty = !state.captureConfigured || mode != state.applicationMode || (if (mode == "all") emptySet() else packages.toSet()) != state.packages.toSet()
     FormPage("接管哪些手机应用", dismiss, footer = {
-        Button(onClick = { operation = CoreStatus.capture(mode, if (mode == "all") emptyList() else packages.toList()) },
+        HubButton(onClick = { operation = CoreStatus.capture(mode, if (mode == "all") emptyList() else packages.toList()) },
             enabled = enabled && (mode != "include" || packages.isNotEmpty()), modifier = Modifier.fillMaxWidth()) {
             Text(if (result?.state == "pending") "正在应用…" else if (dirty) "应用更改" else "应用接管设置")
         }
@@ -36,12 +35,15 @@ internal fun CapturePage(state: CoreSnapshot, enabled: Boolean, dismiss: () -> U
         if (result?.state == "failed") Text(failureMessage(result.code), color = MaterialTheme.colorScheme.error)
         if (result?.state == "accepted" && state.tunState == "running") Text("接管设置已生效")
         if (state.tunFailure.isNotEmpty()) Text(failureMessage(state.tunFailure), color = MaterialTheme.colorScheme.error)
-        listOf("all" to "全部应用", "include" to "仅选择的应用", "exclude" to "排除选择的应用").forEach { (value, label) ->
-            FilterChip(mode == value, { mode = value }, { Text(label) }, enabled = enabled, modifier = Modifier.fillMaxWidth())
+        SectionCard("应用范围", "对所有已连接的网关共同生效。") {
+            listOf("all" to "全部应用", "include" to "仅选择的应用", "exclude" to "排除选择的应用").forEach { (value, label) ->
+                FilterChip(mode == value, { mode = value }, { Text(label) }, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = CircleShape)
+            }
+            if (mode != "all") HubButton(onClick = { picking = true }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth()) { Text("选择手机应用 · ${packages.size} 个包") }
         }
-        if (mode != "all") OutlinedButton(onClick = { picking = true }, enabled = enabled,
-            modifier = Modifier.fillMaxWidth()) { Text("选择手机应用 · ${packages.size} 个包") }
-        Text("范围对所有已连接网关共同生效。只选模式至少需要一个应用；共享 UID 的应用一起生效。当前支持 IPv4 和 DNS，公网 UDP 暂不支持。")
+        Text("仅选择模式至少需要一个应用；共享 UID 的应用一起生效。当前支持 IPv4 和 DNS，公网 UDP 暂不支持。",
+            style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
     }
     if (picking) ApplicationPicker(packages.toSet(), { packages = it.toList() }, { picking = false })
 }

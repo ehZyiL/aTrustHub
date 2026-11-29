@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -114,7 +113,7 @@ internal fun AuthenticationPrompt(
                     }
                     if (details.url.isNotEmpty()) {
                         Text("在浏览器完成认证后，粘贴返回结果。当前支持手动回填。")
-                        Button(onClick = {
+                        HubButton(onClick = {
                             val uri = details.url.toUri()
                             browserFailure = if (uri.scheme in setOf("https", "http") && !uri.host.isNullOrEmpty() && uri.userInfo == null) {
                                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }.isFailure
@@ -134,7 +133,7 @@ internal fun AuthenticationPrompt(
                 TextButton(onClick = ::defer) { Text("稍后处理") }
             }
         }, confirmButton = {
-            TextButton(enabled = !state.busy && details != null && remaining > 0 && value.isNotBlank() && (pending.kind != "captcha" || bitmap != null),
+            HubButton(authentication = true, enabled = !state.busy && details != null && remaining > 0 && value.isNotBlank() && (pending.kind != "captcha" || bitmap != null),
                 onClick = { answer(pending, value, false); value = "" }) { Text("提交验证") }
         }, dismissButton = {
             TextButton(enabled = !state.busy, onClick = { answer(pending, "", true); value = "" }) { Text("取消认证") }

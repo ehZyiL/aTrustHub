@@ -7,13 +7,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,9 +37,16 @@ internal fun ConnectionCard(state: CoreSnapshot, point: PointStatus, enabled: Bo
     val working = point.state in setOf("connecting", "authenticating", "reconnecting")
     val connection = state.operations.lastOrNull { it.pointID == point.id && it.operation == "point.connect" && it.generation == point.generation }
     val submitting = connection?.state == "pending"
-    SectionCard(point.name, (if (point.protocol == "easyconnect") "EasyConnect" else "aTrust") + if (pinned) " · 常用" else "") {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(connectionPhase(state, point), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+    GlassPanel {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            HubIcon(Icons.Outlined.Lock)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(point.name, style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusBadge(if (point.protocol == "easyconnect") "EasyConnect" else "aTrust")
+                    if (pinned) StatusBadge("常用")
+                }
+            }
             Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.testTag("point-menu-${point.id}")) { Icon(Icons.Default.MoreVert, "接入点操作：${point.name}") }
                 DropdownMenu(menu, { menu = false }) {
@@ -55,26 +62,29 @@ internal fun ConnectionCard(state: CoreSnapshot, point: PointStatus, enabled: Bo
                 }
             }
         }
+        HorizontalDivider(color = HubColors.Edge)
+        Text(connectionPhase(state, point), style = MaterialTheme.typography.titleMedium)
         if (connection?.state == "failed") Text(failureMessage(connection.code), color = MaterialTheme.colorScheme.error)
         else if (point.hasError) Text(failureMessage(point.failureCode), color = MaterialTheme.colorScheme.error)
         if (point.protocol == "easyconnect" && point.hasError && point.failureCode in setOf("gateway_certificate", "action_required")) {
             Text(if (point.failureCode == "gateway_certificate") "请读取网关证书，核对来源与指纹后再连接。"
                 else "若连接失败与证书有关，可读取证书并核对指纹。", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = repairCertificate, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+            HubButton(onClick = repairCertificate, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                 Text("读取网关证书")
             }
         }
         if (point.storageFailure.isNotEmpty()) Text(failureMessage(point.storageFailure), color = MaterialTheme.colorScheme.error)
         if (!state.ready && state.active) Text(recoveryLabel(state.recoveryState))
         if (online) {
-            Text(if (state.tunState == "running") "网关已登录，系统接管已生效。网站可用性以实际访问为准。" else "网关已登录，内网接管尚未就绪。")
+            Text(if (state.tunState == "running") captureScopeLabel(state.appliedApplicationMode, state.appliedPackages.size)
+                else "网关已登录，内网接管尚未就绪。", style = MaterialTheme.typography.bodyMedium, color = HubColors.Muted)
             if (state.tunFailure.isNotEmpty()) Text(failureMessage(state.tunFailure), color = MaterialTheme.colorScheme.error)
             if (state.captureFailure.isNotEmpty() && state.captureFailure != state.tunFailure) Text(failureMessage(state.captureFailure), color = MaterialTheme.colorScheme.error)
-            Button(onClick = { CoreStatus.disconnect(point.id) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("断开连接") }
-        } else if (working || submitting) OutlinedButton(onClick = { CoreStatus.disconnect(point.id) }, enabled = enabled,
+            HubButton(onClick = { CoreStatus.disconnect(point.id) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("断开连接") }
+        } else if (working || submitting) HubButton(onClick = { CoreStatus.disconnect(point.id) }, enabled = enabled,
             modifier = Modifier.fillMaxWidth()) { Text("取消连接") }
-        else Button(onClick = connect, enabled = !state.active || enabled,
+        else HubButton(onClick = connect, enabled = !state.active || enabled,
             modifier = Modifier.fillMaxWidth().testTag("point-${point.id}")) { Text("连接") }
     }
 }

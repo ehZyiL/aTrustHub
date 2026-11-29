@@ -7,7 +7,6 @@ import androidx.core.net.toUri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,11 +80,11 @@ internal fun WebsiteLauncher(url: String, state: CoreSnapshot, dismiss: () -> Un
         if (failure.isNotEmpty()) Text(failure, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
         if (state.points.none { it.state == "online" }) {
             Text("请先连接网关，再打开网站。")
-            Button(onClick = { dismiss(); goConnect() }, modifier = Modifier.fillMaxWidth()) { Text("去连接网关") }
+            HubButton(onClick = { dismiss(); goConnect() }, modifier = Modifier.fillMaxWidth()) { Text("去连接网关") }
         }
         if (state.tunState != "running") {
             Text("内网接管尚未生效，先应用已确认的范围。")
-            Button(enabled = state.ready && !state.busy && state.captureConfigured, onClick = {
+            HubButton(enabled = state.ready && !state.busy && state.captureConfigured, onClick = {
                 captureOperation = CoreStatus.capture(state.applicationMode, state.packages)
             }) { Text("重新应用接管") }
         }
@@ -94,7 +93,7 @@ internal fun WebsiteLauncher(url: String, state: CoreSnapshot, dismiss: () -> Un
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(browser.label)
                 Text(if (isCaptured(browser)) "已在当前接管范围内" else "尚未在当前接管范围内")
-                Button(enabled = state.ready && !state.busy && state.points.any { it.state == "online" } && state.tunState == "running", onClick = {
+                HubButton(enabled = state.ready && !state.busy && state.points.any { it.state == "online" } && state.tunState == "running", onClick = {
                     selected = browser
                     if (isCaptured(browser)) launch(browser)
                 }, modifier = Modifier.fillMaxWidth()) { Text(if (isCaptured(browser)) "使用此浏览器打开" else "选择此浏览器并调整范围") }
@@ -104,15 +103,15 @@ internal fun WebsiteLauncher(url: String, state: CoreSnapshot, dismiss: () -> Un
         selected?.takeIf { !isCaptured(it) }?.let { browser ->
             SectionCard("调整接管范围", "将为「${browser.label}」及其共享 UID 应用启用内网访问，应用完成后打开网站。") {
                 if (!scopeSynchronized) Text("接管范围有尚未生效的设置，请返回连接页处理后再调整浏览器。")
-                Button(enabled = state.ready && !state.busy && scopeSynchronized && state.appliedApplicationMode in setOf("include", "exclude"), onClick = {
+                HubButton(enabled = state.ready && !state.busy && scopeSynchronized && state.appliedApplicationMode in setOf("include", "exclude"), onClick = {
                     val related = currentPackages(browser)
-                    if (related == null) { failure = "浏览器已变化，请返回后重新选择。"; return@Button }
+                    if (related == null) { failure = "浏览器已变化，请返回后重新选择。"; return@HubButton }
                     val packages = when (state.appliedApplicationMode) {
                         "include" -> state.appliedPackages.toSet() + related
                         "exclude" -> state.appliedPackages.toSet() - related
-                        else -> { failure = "当前接管范围已变化，请重新选择。"; return@Button }
+                        else -> { failure = "当前接管范围已变化，请重新选择。"; return@HubButton }
                     }
-                    if (packages.size > 256) { failure = "选择的应用超过 256 个包，请先调整接管范围。"; return@Button }
+                    if (packages.size > 256) { failure = "选择的应用超过 256 个包，请先调整接管范围。"; return@HubButton }
                     captureOperation = CoreStatus.capture(state.appliedApplicationMode, packages.toList())
                 }, modifier = Modifier.fillMaxWidth()) { Text("确认调整并打开") }
             }

@@ -70,21 +70,37 @@ func TestPublishShorterRefreshKeepsLongerExpiration(t *testing.T) {
 	}
 }
 
-func TestExpiredPublishedAddressCannotBeRebound(t *testing.T) {
-	s := &captureSession{aliases: netip.MustParsePrefix("198.19.0.0/20"), mappings: make(map[netip.Addr]aliasEntry)}
-	e := &engine{adapter: netip.MustParsePrefix("198.18.0.0/30"), sessions: map[string]*captureSession{"A": s}}
-	e.reserveMapping = func(string, string, time.Time) error { return nil }
-	a := workeripc.DNSAlias{Address: "198.19.0.10", Original: "10.0.0.8", TTL: 1}
-	if err := e.publish("A", []workeripc.DNSAlias{a}); err != nil {
-		t.Fatal(err)
-	}
-	ip := netip.MustParseAddr(a.Address)
-	entry := s.mappings[ip]
-	entry.expires = time.Now().Add(-time.Second)
-	s.mappings[ip] = entry
-	a.Original = "10.0.0.9"
-	if err := e.publish("A", []workeripc.DNSAlias{a}); err == nil {
-		t.Fatal("expired identity rebound")
+func TestExpiredPublishedAddressRebindsOnlyAfterRetireGrace(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		expiresOffset time.Duration
+		wantRebind    bool
+	}{
+		{name: "active TTL", expiresOffset: time.Second},
+		{name: "inside retirement grace", expiresOffset: -time.Duration(workeripc.CaptureAliasReuseDelaySeconds-1) * time.Second},
+		{name: "after retirement grace", expiresOffset: -time.Duration(workeripc.CaptureAliasReuseDelaySeconds+1) * time.Second, wantRebind: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &captureSession{aliases: netip.MustParsePrefix("198.19.0.0/20"), mappings: make(map[netip.Addr]aliasEntry)}
+			e := &engine{adapter: netip.MustParsePrefix("198.18.0.0/30"), sessions: map[string]*captureSession{"A": s}}
+			e.reserveMapping = func(string, string, time.Time) error { return nil }
+			a := workeripc.DNSAlias{Address: "198.19.0.10", Original: "10.0.0.8", TTL: 1}
+			if err := e.publish("A", []workeripc.DNSAlias{a}); err != nil {
+				t.Fatal(err)
+			}
+			ip := netip.MustParseAddr(a.Address)
+			entry := s.mappings[ip]
+			entry.expires = time.Now().Add(tc.expiresOffset)
+			s.mappings[ip] = entry
+			a.Original = "10.0.0.9"
+			err := e.publish("A", []workeripc.DNSAlias{a})
+			if (err == nil) != tc.wantRebind {
+				t.Fatalf("rebind accepted=%v, want %v (err=%v)", err == nil, tc.wantRebind, err)
+			}
+			if tc.wantRebind && s.mappings[ip].original != netip.MustParseAddr(a.Original) {
+				t.Fatalf("recycled identity = %s, want %s", s.mappings[ip].original, a.Original)
+			}
+		})
 	}
 }
 

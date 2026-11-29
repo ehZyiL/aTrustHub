@@ -18,6 +18,7 @@ import (
 	"github.com/ehzyil/connect-hub/internal/relay"
 	"github.com/ehzyil/connect-hub/internal/relay/adapter"
 	vpncontract "github.com/ehzyil/connect-hub/internal/vpn/contract"
+	"github.com/ehzyil/connect-hub/internal/workeripc"
 )
 
 type versionedSession interface {
@@ -143,6 +144,7 @@ func newImportBroker(listener net.Listener, token string, strict vpncontract.Str
 	mux.HandleFunc("/health", b.health)
 	mux.HandleFunc("/dial", b.dial)
 	mux.HandleFunc("/dns", b.dns)
+	mux.HandleFunc("/dns/mapped", b.mappedDNS)
 	b.server = &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second, MaxHeaderBytes: 8 << 10}
 	go func() { _ = b.server.Serve(listener) }()
 	go func() {
@@ -264,6 +266,49 @@ func (b *importBroker) dial(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.streams.BridgeVersion(context.Background(), conn, upstream, version)
+}
+
+// mappedDNS is the capture variant: the Hub asks for the platform-assigned
+// prefix and receives the rewritten packet plus the aliases it must install.
+// The alias table stays in this process, so the later dial to a synthetic
+// address is restored to the share's declared domain here.
+func (b *importBroker) mappedDNS(w http.ResponseWriter, r *http.Request) {
+	if !b.authorized(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method", http.StatusMethodNotAllowed)
+		return
+	}
+	if !b.checkRevision(w, r) {
+		return
+	}
+	exchanger, ok := b.session.(vpncontract.MappedDNSExchanger)
+	if !ok {
+		http.Error(w, "mapped DNS unavailable", http.StatusNotImplemented)
+		return
+	}
+	prefix := strings.TrimSpace(r.Header.Get("X-Capture-Prefix"))
+	if prefix == "" {
+		http.Error(w, "capture prefix required", http.StatusBadRequest)
+		return
+	}
+	query, err := io.ReadAll(io.LimitReader(r.Body, int64(relay.MaxDNSBody)+1))
+	if err != nil || len(query) == 0 || len(query) > relay.MaxDNSBody {
+		http.Error(w, "query too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	msg, err := exchanger.ExchangeMappedDNS(r.Context(), query, prefix)
+	if err != nil {
+		http.Error(w, "mapped DNS failed", http.StatusForbidden)
+		return
+	}
+	if len(msg.DNS) == 0 || len(msg.DNS) > relay.MaxDNSBody || len(msg.DNSAliases) > workeripc.MaxCaptureAliases {
+		http.Error(w, "mapped DNS answer invalid", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(mappedDNSResponse{DNS: msg.DNS, Aliases: msg.DNSAliases})
 }
 
 func (b *importBroker) dns(w http.ResponseWriter, r *http.Request) {

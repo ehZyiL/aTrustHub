@@ -46,7 +46,7 @@ aTrust 迁移到 Worker、Worker 入口迁出 fork、协议栈重写以及自动
 
 - 保留产品仓库和一个 zju-connect fork；产品专用组件继续在产品仓库维护。
 - 补丁归并后，产品的 `third_party/zju-connect` 改为指向该 fork 的固定子模块提交；Hub 和 Worker 都从这一份源码构建。
-- 兄弟 `zju-connect/` 可作为显式开发覆盖。正式构建拒绝未声明的覆盖、漂移的引用和脏内核状态。
+- P4 起正式与开发构建都只从仓内 `third_party/zju-connect` 固定子模块取源；buildtool 明确拒绝外部 `-worker` 覆盖。`-development` 只放宽脏工作树记录，不放宽内核来源。
 - 正式构建明确每个模块的 `GOWORK`、依赖替换、工具链和组件集合。P0 先固定现有双来源，P4 再切换到单一来源。
 - 保留产品主模块；现有 e2e 模块按实际用途维护，不为每个功能新建 Go 模块或仓库。
 

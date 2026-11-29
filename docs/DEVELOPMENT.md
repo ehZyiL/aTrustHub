@@ -271,6 +271,12 @@ env GOWORK=off go run ./internal/workeripc/cmd/protogen -check \
   -src third_party/zju-connect/internal/desktop/protocol.go -out internal/workeripc/protocol.go
 ```
 
+### 7.2.1 Capture DNS 别名契约
+`scripts/buildtool` 还会解析内核 `internal/desktop/capture_alias.go` 的
+`maxAliasTTL` 与 `len(addresses) > N`，并与
+`workeripc.MaxCaptureAliases/MaxCaptureAliasTTL` 比较；任一侧改动而另一侧未同步
+会使构建或 `go test ./scripts/buildtool` 失败。
+
 ### 7.3 助手与核心协议版本校验
 ```bash
 # 校验 Windows 助手协议版本 (当前预期为 7)
@@ -284,6 +290,8 @@ env GOWORK=off go run ./internal/workeripc/cmd/protogen -check \
 ```
 
 分享服务端与导入连接各自启动 relay 子进程；DNS-SD 发布和浏览共享一个按需子进程。Hub 仍拥有 VPN 会话和资源授权，relay 通过带临时令牌的 loopback 通道请求严格拨号与内部 DNS；数据流使用独立 TCP 通道。不得为恢复可用性回退到本机直连。
+
+relay 边车协议为 `relay-process-v2`（新增应用接管的 mapped-DNS 通道）：Hub 与 `core/connect-hub-relay` 必须来自同一次构建/安装；旧边车会被拒绝并提示重新安装完整程序，而不是静默降级。
 
 ---
 

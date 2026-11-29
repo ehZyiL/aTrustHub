@@ -101,13 +101,21 @@ func waitLANBrowse(t *testing.T, a *app) {
 	})
 }
 
+// importUIAction fails when the action cannot finish while the discovery
+// worker is deliberately held. The assertion is about dependency, not frame
+// latency: a frame rasterizes fonts and can legitimately take seconds under
+// -race or on a loaded CI worker, so a short wall-clock budget produced false
+// failures without catching a real block (a blocked action never returns at
+// all). Keep the wait bounded but generous.
+const importUIActionBudget = 10 * time.Second
+
 func importUIAction(t *testing.T, release func(), action func()) {
 	t.Helper()
 	returned := make(chan struct{})
 	go func() { action(); close(returned) }()
 	select {
 	case <-returned:
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(importUIActionBudget):
 		release()
 		<-returned
 		t.Fatal("import UI waited for a background discovery operation")

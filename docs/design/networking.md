@@ -120,7 +120,7 @@
 
 生命周期：`Begin`（在途引用计数）→ `Stage`（记账，未发布）→ `Confirm`（平台装好后才 published）→ `Acquire`（业务连接，引用计数 +1）→ `Retire` + `prune`（在途=0、streams=0、条目全过期才真正回收）。
 
-不变量：**池一旦绑定某会话代次就不能改绑**；已发布地址不能改指向另一个域名或真实 IP；未确认或已过期的地址拒绝 `Acquire`。
+不变量：**池一旦绑定某会话代次就不能改绑**；已发布地址在 DNS TTL、平台 expiry margin 与退役宽限窗口结束前不能改指向另一个域名或真实 IP；未确认或已过期的地址拒绝 `Acquire`。完整复用延迟由 `workeripc.CaptureAliasReuseDelaySeconds` 定义，Hub 和平台 helper 必须一致。
 
 ### 4.4 系统侧 DNS 策略
 

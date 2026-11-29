@@ -13,7 +13,6 @@ import (
 	"github.com/ehzyil/connect-hub/internal/dnsmapping"
 	"github.com/ehzyil/connect-hub/internal/localapps"
 	"github.com/ehzyil/connect-hub/internal/localapps/takeover"
-	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
 )
@@ -103,13 +102,13 @@ func (a *app) resourceCaptureConfigs() ([]localapps.CaptureConfig, error) {
 		if point == nil {
 			continue
 		}
-		// A LAN relay node is excluded from transparent app capture in v1: it has
-		// no ipv4-l3 session identity, and pretending otherwise would silently
-		// break the capture path. It stays usable through the local entry and the
-		// system proxy.
-		if point.Protocol == model.ProtocolLANRelay {
-			skipped = append(skipped, point.Name+"：局域网中继首版不参与应用接管，请用本地入口或系统代理")
-			continue
+		// "Logged in" and "capturable" are different failures. A LAN relay node
+		// is a real pool gateway with a real session even though only its TCP/IP
+		// resources can enter transparent capture; counting it only after the
+		// capture-specific checks made a perfectly connected share look logged
+		// out.
+		if gateway.Online {
+			online++
 		}
 		var connection vpn.AppConnection
 		if gateway.Online {
@@ -123,7 +122,6 @@ func (a *app) resourceCaptureConfigs() ([]localapps.CaptureConfig, error) {
 				skipped = append(skipped, gateway.Name+"："+err.Error())
 				continue
 			}
-			online++
 		} else {
 			if gateway.Known == nil {
 				continue

@@ -33,8 +33,8 @@ if [[ "$helper_protocol" != 11 ]]; then
   exit 1
 fi
 relay_protocol=$("$bundle/core/connect-hub-relay" --protocol-version)
-if [[ "$relay_protocol" != relay-process-v1 ]]; then
-  printf 'Relay component protocol mismatch: expected relay-process-v1, got %s\n' "$relay_protocol" >&2
+if [[ "$relay_protocol" != relay-process-v2 ]]; then
+  printf 'Relay component protocol mismatch: expected relay-process-v2, got %s\n' "$relay_protocol" >&2
   exit 1
 fi
 "$go_tool" list -m all > "$bundle/desktop-modules.txt"

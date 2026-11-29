@@ -211,7 +211,7 @@ func (a *aliasRoute) publish(ctx context.Context, run commandFunc, aliases []wor
 	if err := a.validate(); err != nil {
 		return err
 	}
-	if a.issued == nil || len(aliases) > 32 {
+	if a.issued == nil || len(aliases) > workeripc.MaxCaptureAliases {
 		return errors.New("capture: alias route unavailable or batch oversized")
 	}
 	p := netip.MustParsePrefix(a.Prefix)
@@ -220,11 +220,8 @@ func (a *aliasRoute) publish(ctx context.Context, run commandFunc, aliases []wor
 	for _, alias := range aliases {
 		fake, e1 := netip.ParseAddr(alias.Address)
 		real, e2 := netip.ParseAddr(alias.Original)
-		if e1 != nil || e2 != nil || fake.String() != alias.Address || real.String() != alias.Original || !p.Contains(fake) || !real.Is4() || !real.IsGlobalUnicast() || real.IsLoopback() || real.IsLinkLocalUnicast() || p.Contains(real) || alias.TTL < 1 || alias.TTL > 60 {
+		if e1 != nil || e2 != nil || fake.String() != alias.Address || real.String() != alias.Original || !p.Contains(fake) || !real.Is4() || !real.IsGlobalUnicast() || real.IsLoopback() || real.IsLinkLocalUnicast() || p.Contains(real) || alias.TTL < 1 || alias.TTL > workeripc.MaxCaptureAliasTTL {
 			return errors.New("capture: invalid alias mapping")
-		}
-		if old, ok := a.issued[alias.Address]; ok && old != alias.Original {
-			return errors.New("capture: alias cannot be reassigned in one session")
 		}
 		if old, ok := batch[alias.Address]; ok && old != alias {
 			return errors.New("capture: contradictory alias batch")
@@ -234,6 +231,17 @@ func (a *aliasRoute) publish(ctx context.Context, run commandFunc, aliases []wor
 	now, err := bootNow()
 	if err != nil {
 		return err
+	}
+	for address, expiry := range a.expires {
+		if aliasRouteRetired(expiry, now) {
+			delete(a.expires, address)
+			delete(a.issued, address)
+		}
+	}
+	for address, alias := range batch {
+		if old, ok := a.issued[address]; ok && old != alias.Original {
+			return errors.New("capture: alias cannot be reassigned in one session")
+		}
 	}
 	// 'destroy element' is idempotent for an expired entry. Removing and
 	// adding in one nft transaction refreshes TTL without a missing-map window.
@@ -270,6 +278,10 @@ func (a *aliasRoute) publish(ctx context.Context, run commandFunc, aliases []wor
 		}
 	}
 	return nil
+}
+
+func aliasRouteRetired(expires, now int64) bool {
+	return expires+int64(time.Duration(workeripc.CaptureAliasReuseDelaySeconds)*time.Second) <= now
 }
 
 func (a *aliasRoute) verifyLocked(ctx context.Context, run commandFunc) error {

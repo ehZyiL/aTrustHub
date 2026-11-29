@@ -134,6 +134,10 @@ func (b *DiscoveryBrowser) Close() error {
 	return b.runtime.sendIfRunning(command{Operation: "browse-close"}, true)
 }
 
+// discoveryShutdownBudget bounds the last-resort sidecar shutdown during app
+// exit. It is a variable so tests can shorten it.
+var discoveryShutdownBudget = 5 * time.Second
+
 func (b *DiscoveryBrowser) Shutdown() error {
 	b.runtime.mu.Lock()
 	b.runtime.browseLive = false
@@ -141,7 +145,11 @@ func (b *DiscoveryBrowser) Shutdown() error {
 	closeNow := b.runtime.pubClosed
 	b.runtime.mu.Unlock()
 	if closeNow {
-		return b.runtime.shutdown(context.Background())
+		// A wedged sidecar must not hang application exit: shutdown kills the
+		// child when the budget expires.
+		ctx, cancel := context.WithTimeout(context.Background(), discoveryShutdownBudget)
+		defer cancel()
+		return b.runtime.shutdown(ctx)
 	}
 	return b.runtime.sendIfRunning(command{Operation: "browse-close"}, true)
 }
@@ -351,6 +359,18 @@ func (r *DiscoveryRuntime) send(c command, waitAck bool) error {
 	return r.sendExisting(ctx, c, ready, waitAck)
 }
 
+// sendContext lets shutdown apply one budget to both the acknowledgement and
+// the process-exit wait instead of stacking independent timeouts.
+func (r *DiscoveryRuntime) sendContext(ctx context.Context, c command, waitAck bool) error {
+	if err := r.ensure(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	ready := r.ready
+	r.mu.Unlock()
+	return r.sendExisting(ctx, c, ready, waitAck)
+}
+
 func (r *DiscoveryRuntime) sendIfRunning(c command, waitAck bool) error {
 	r.mu.Lock()
 	running := r.cmd != nil && !r.retiring
@@ -421,7 +441,7 @@ func (r *DiscoveryRuntime) shutdown(ctx context.Context) error {
 		}
 		return nil
 	}
-	err := r.send(command{Operation: "shutdown"}, true)
+	err := r.sendContext(ctx, command{Operation: "shutdown"}, true)
 	if done == nil {
 		return err
 	}

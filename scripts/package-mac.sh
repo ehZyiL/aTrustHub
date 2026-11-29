@@ -111,7 +111,7 @@ Connect Hub macOS bundle
 Architecture: $target_arch
 Worker IPC protocol: 7
 Worker source commit: $worker_commit
-Relay process protocol: relay-process-v1
+Relay process protocol: relay-process-v2
 Scope: VPN tunnel, proxy and browser login on macOS.
 Layout: Connect Hub.app/Contents/MacOS/connect-hub with core/connect-hub-worker and core/connect-hub-relay.
 EOF

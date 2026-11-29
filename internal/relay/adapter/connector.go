@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/capturealias"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/relay"
 	relaycontract "github.com/ehzyil/connect-hub/internal/relay/contract"
@@ -157,7 +158,8 @@ func relayInfo(point model.AccessPoint, state *relay.SessionState, raw *workerip
 }
 
 // relaySession is a pure-Go session over the LAN share. It declares only what it
-// can enforce: strict TCP. It never pretends to be a transparent capture source.
+// can enforce: strict TCP. System capture uses the session's scoped DNS to hand
+// applications synthetic addresses; the share still authorizes every dial.
 type relaySession struct {
 	pointID string
 	host    string
@@ -172,6 +174,10 @@ type relaySession struct {
 	raw   *workeripc.ResourceSnapshot
 	info  session.SessionInfo
 	err   error
+	// aliasMu guards the capture alias table. One session owns one platform
+	// prefix; a prefix change requires a new session.
+	aliasMu sync.Mutex
+	aliases *capturealias.Mapping
 	// unreachableSince marks when the host first failed to answer, so a
 	// transient blip cannot turn into an endless retry.
 	unreachableSince time.Time
@@ -208,6 +214,10 @@ var (
 	_ session.DNSExchanger   = (*relaySession)(nil)
 )
 
+// The session rewrites A answers into a platform-owned prefix and keeps the
+// alias table for dialing.
+var _ session.MappedDNSExchanger = (*relaySession)(nil)
+
 func (s *relaySession) Info() session.SessionInfo {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -223,18 +233,19 @@ func (s *relaySession) DialVPN(ctx context.Context, network, addr string) (net.C
 	if s.closed.Load() {
 		return nil, net.ErrClosed
 	}
-	if _, port, err := net.SplitHostPort(addr); err != nil || port == "" {
-		return nil, errors.New("目标必须包含端口")
+	target, err := s.dialTarget(addr)
+	if err != nil {
+		return nil, err
 	}
 	epoch, revision := s.currentVersions()
-	conn, err := s.client.Dial(ctx, s.token, epoch, revision, addr)
+	conn, err := s.client.Dial(ctx, s.token, epoch, revision, target)
 	if err != nil && staleShare(err) {
 		// The share published a new generation since the last heartbeat. The
 		// business request is still valid, so refresh once and retry instead of
 		// failing a user action that a 5s heartbeat would have fixed anyway.
 		if refreshErr := s.refreshAfterStale(ctx); refreshErr == nil {
 			epoch, revision = s.currentVersions()
-			conn, err = s.client.Dial(ctx, s.token, epoch, revision, addr)
+			conn, err = s.client.Dial(ctx, s.token, epoch, revision, target)
 		}
 	}
 	if err != nil {
@@ -446,6 +457,14 @@ func (s *relaySession) refresh(status *relay.StatusResponse) error {
 	}
 	seq := s.seq.Add(1)
 	s.mu.Lock()
+	// A cached synthetic address was authorized by the previous snapshot.
+	// Expire it before publishing the new resource identity; allocations remain
+	// monotonic so platform caches can never observe an address retargeted.
+	s.aliasMu.Lock()
+	if s.aliases != nil {
+		s.aliases.Invalidate()
+	}
+	s.aliasMu.Unlock()
 	s.state.Epoch = resp.Epoch
 	s.state.Revision = resp.Revision
 	s.state.Resources = resp.Resources

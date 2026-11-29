@@ -329,8 +329,13 @@ func (e *engine) publish(sessionID string, aliases []workeripc.DNSAlias) error {
 	}
 	now := time.Now()
 	for addr, entry := range session.mappings {
-		if !now.Before(entry.expires) {
+		if !now.Before(entry.expires.Add(time.Duration(workeripc.CaptureAliasReuseDelaySeconds) * time.Second)) {
 			delete(session.mappings, addr)
+		}
+	}
+	for addr := range session.issued {
+		if _, retained := session.mappings[addr]; !retained {
+			delete(session.issued, addr)
 		}
 	}
 	updates := map[netip.Addr]aliasEntry{}
@@ -340,7 +345,7 @@ func (e *engine) publish(sessionID string, aliases []workeripc.DNSAlias) error {
 	for _, alias := range aliases {
 		a, ea := netip.ParseAddr(alias.Address)
 		o, eo := netip.ParseAddr(alias.Original)
-		if ea != nil || eo != nil || !session.aliases.Contains(a) || !o.Is4() || !o.IsGlobalUnicast() || o.IsLoopback() || o.IsLinkLocalUnicast() || netip.MustParsePrefix("198.18.0.0/15").Contains(o) || alias.TTL == 0 || alias.TTL > 60 {
+		if ea != nil || eo != nil || !session.aliases.Contains(a) || !o.Is4() || !o.IsGlobalUnicast() || o.IsLoopback() || o.IsLinkLocalUnicast() || netip.MustParsePrefix("198.18.0.0/15").Contains(o) || alias.TTL == 0 || alias.TTL > workeripc.MaxCaptureAliasTTL {
 			return errors.New("DNS 映射超出本次会话范围")
 		}
 		if old, ok := session.mappings[a]; ok && old.original != o {

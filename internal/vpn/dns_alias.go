@@ -17,14 +17,14 @@ func validateDNSAliases(prefix string, response *dns.Msg, aliases []workeripc.DN
 		return nil
 	}
 	p, err := netip.ParsePrefix(prefix)
-	if err != nil || p != p.Masked() || p.Bits() < 20 || p.Bits() > 24 || !netip.MustParsePrefix(workeripc.CaptureAliasBlock).Contains(p.Addr()) || len(aliases) > 32 {
+	if err != nil || p != p.Masked() || p.Bits() < 20 || p.Bits() > 24 || !netip.MustParsePrefix(workeripc.CaptureAliasBlock).Contains(p.Addr()) || len(aliases) > workeripc.MaxCaptureAliases {
 		return invalid
 	}
 	byIP := make(map[string]workeripc.DNSAlias)
 	for _, alias := range aliases {
 		a, e1 := netip.ParseAddr(alias.Address)
 		o, e2 := netip.ParseAddr(alias.Original)
-		if e1 != nil || e2 != nil || !p.Contains(a) || !o.Is4() || !o.IsGlobalUnicast() || o.IsLoopback() || o.IsLinkLocalUnicast() || p.Contains(o) || alias.TTL == 0 || alias.TTL > 60 {
+		if e1 != nil || e2 != nil || !p.Contains(a) || !o.Is4() || !o.IsGlobalUnicast() || o.IsLoopback() || o.IsLinkLocalUnicast() || p.Contains(o) || alias.TTL == 0 || alias.TTL > workeripc.MaxCaptureAliasTTL {
 			return invalid
 		}
 		if old, ok := byIP[alias.Address]; ok && old != alias {
@@ -37,7 +37,7 @@ func validateDNSAliases(prefix string, response *dns.Msg, aliases []workeripc.DN
 		for _, rr := range section {
 			if a, ok := rr.(*dns.A); ok {
 				alias, exists := byIP[a.A.String()]
-				if !exists || a.Hdr.Ttl > alias.TTL || a.Hdr.Ttl > 60 {
+				if !exists || a.Hdr.Ttl > alias.TTL || a.Hdr.Ttl > workeripc.MaxCaptureAliasTTL {
 					return invalid
 				}
 				seen[a.A.String()] = true

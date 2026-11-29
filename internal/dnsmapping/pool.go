@@ -44,6 +44,10 @@ func (r *Registry) clock() time.Time {
 	}
 	return time.Now()
 }
+
+func aliasReusableAt(expires time.Time) time.Time {
+	return expires.Add(time.Duration(workeripc.CaptureAliasReuseDelaySeconds) * time.Second)
+}
 func ValidPrefix(p netip.Prefix) bool {
 	return p.IsValid() && p == p.Masked() && p.Addr().Is4() && p.Bits() >= 20 && p.Bits() <= 24 && netip.MustParsePrefix(workeripc.CaptureAliasBlock).Contains(p.Addr())
 }
@@ -101,7 +105,7 @@ func (r *Registry) prune() {
 		}
 		live := false
 		for _, e := range p.entries {
-			if now.Before(e.Expires) {
+			if now.Before(aliasReusableAt(e.Expires)) {
 				live = true
 				break
 			}
@@ -188,19 +192,26 @@ func (r *Registry) Stage(key, domain string, aliases []workeripc.DNSAlias) error
 	if domain == "" {
 		return errors.New("映射缺少原始域名")
 	}
-	if len(aliases) > 32 {
+	if len(aliases) > workeripc.MaxCaptureAliases {
 		return errors.New("映射容量不足")
 	}
 	updates := map[string]entry{}
 	now := r.clock()
+	entries := make(map[string]entry, len(p.entries)+len(aliases))
+	for address, old := range p.entries {
+		if !now.Before(aliasReusableAt(old.Expires)) {
+			continue
+		}
+		entries[address] = old
+	}
 	for _, a := range aliases {
 		ip, e1 := netip.ParseAddr(a.Address)
 		real, e2 := netip.ParseAddr(a.Original)
-		if e1 != nil || e2 != nil || !p.prefix.Contains(ip) || !real.Is4() || !real.IsGlobalUnicast() || real.IsLoopback() || real.IsLinkLocalUnicast() || netip.MustParsePrefix("198.18.0.0/15").Contains(real) || a.TTL == 0 || a.TTL > 60 {
+		if e1 != nil || e2 != nil || !p.prefix.Contains(ip) || !real.Is4() || !real.IsGlobalUnicast() || real.IsLoopback() || real.IsLinkLocalUnicast() || netip.MustParsePrefix("198.18.0.0/15").Contains(real) || a.TTL == 0 || a.TTL > workeripc.MaxCaptureAliasTTL {
 			return errors.New("映射超出会话范围")
 		}
 		next := entry{Target: Target{Identity: p.identity, Domain: domain, Original: a.Original, Expires: now.Add(time.Duration(a.TTL) * time.Second)}}
-		for _, old := range []entry{p.entries[a.Address], updates[a.Address]} {
+		for _, old := range []entry{entries[a.Address], updates[a.Address]} {
 			if old.Domain != "" && (old.Domain != domain || old.Original != a.Original) {
 				return errors.New("已发布地址不能改变业务身份")
 			}
@@ -213,16 +224,17 @@ func (r *Registry) Stage(key, domain string, aliases []workeripc.DNSAlias) error
 	}
 	newEntries := 0
 	for ip := range updates {
-		if _, ok := p.entries[ip]; !ok {
+		if _, ok := entries[ip]; !ok {
 			newEntries++
 		}
 	}
-	if len(p.entries)+newEntries > 8192 {
+	if len(entries)+newEntries > 8192 {
 		return errors.New("映射容量不足")
 	}
 	for ip, e := range updates {
-		p.entries[ip] = e
+		entries[ip] = e
 	}
+	p.entries = entries
 	return nil
 }
 

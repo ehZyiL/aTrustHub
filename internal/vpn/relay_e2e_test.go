@@ -16,22 +16,55 @@ import (
 	"github.com/ehzyil/connect-hub/internal/relay"
 	"github.com/ehzyil/connect-hub/internal/routing"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
+	"github.com/miekg/dns"
 )
 
 // echoStrictSession is A's VPN session: it authorizes one corporate range and
 // echoes bytes back, so a tunnel that reaches it can be proven end to end.
 type echoStrictSession struct {
 	*fakeSession
-	mu    sync.Mutex
-	seen  []string
-	allow string
+	mu         sync.Mutex
+	seen       []string
+	allow      string
+	extraAllow []string
+}
+
+func (e *echoStrictSession) permits(addr string) bool {
+	if strings.HasPrefix(addr, e.allow) {
+		return true
+	}
+	for _, prefix := range e.extraAllow {
+		if strings.HasPrefix(addr, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ExchangeDNS answers one declared internal name, so the importing side can
+// exercise the same scoped resolver the share exposes in production.
+func (e *echoStrictSession) ExchangeDNS(ctx context.Context, packet []byte) ([]byte, error) {
+	q := new(dns.Msg)
+	if q.Unpack(packet) != nil || len(q.Question) != 1 {
+		return nil, errors.New("invalid DNS query")
+	}
+	if !strings.EqualFold(q.Question[0].Name, "git.corp.test.") {
+		return nil, errors.New("name is not owned by this test session")
+	}
+	reply := new(dns.Msg).SetReply(q)
+	rr, err := dns.NewRR("git.corp.test. 60 IN A 10.5.1.7")
+	if err != nil {
+		return nil, err
+	}
+	reply.Answer = []dns.RR{rr}
+	return reply.Pack()
 }
 
 func (e *echoStrictSession) DialVPN(ctx context.Context, network, addr string) (net.Conn, error) {
 	e.mu.Lock()
 	e.seen = append(e.seen, addr)
 	e.mu.Unlock()
-	if !strings.HasPrefix(addr, e.allow) {
+	if !e.permits(addr) {
 		return nil, errors.New("目标不在 VPN 授权范围内")
 	}
 	client, server := net.Pipe()
@@ -84,7 +117,7 @@ func randomB64(n int) string {
 // tunnel while keeping the known attribution from falling back to direct.
 func TestHeadlessLanRelayEndToEnd(t *testing.T) {
 	// ---- A: sharing host -------------------------------------------------
-	aSess := &echoStrictSession{fakeSession: newFakeSession("a1"), allow: "10.5."}
+	aSess := &echoStrictSession{fakeSession: newFakeSession("a1"), allow: "10.5.", extraAllow: []string{"git.corp.test:"}}
 	aSess.info.Resources = corpResources()
 	aCfg := testConfig(model.AccessPoint{
 		ID: "a1", Name: "公司 VPN", Protocol: model.ProtocolATrust,
@@ -227,6 +260,59 @@ func TestHeadlessLanRelayEndToEnd(t *testing.T) {
 	}
 	if len(aSess.dials()) != 1 {
 		t.Fatalf("A handled a target outside its share: %v", aSess.dials())
+	}
+
+	// ---- B's LAN share feeds system capture ------------------------------
+	// A relay gateway is a real pool gateway: it must expose the same mapped
+	// DNS path the platform installs for a worker session, and an application
+	// that only knows the synthetic address must still reach A by domain.
+	captureConn, err := bMgr.LocalAppConnection("b1")
+	if err != nil {
+		t.Fatalf("relay node must feed app capture: %v", err)
+	}
+	if captureConn.MappedDNS == nil || captureConn.BeginPublication == nil || captureConn.ConfirmAliases == nil {
+		t.Fatal("relay session did not expose the capture DNS path")
+	}
+	query := new(dns.Msg).SetQuestion("git.corp.test.", dns.TypeA)
+	packet, err := query.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapped, err := captureConn.MappedDNS(ctx, packet, "198.19.64.0/20")
+	if err != nil {
+		t.Fatalf("mapped DNS through the share failed: %v", err)
+	}
+	if len(mapped.DNSAliases) != 1 || mapped.DNSAliases[0].Original != "10.5.1.7" {
+		t.Fatalf("unexpected aliases: %+v", mapped.DNSAliases)
+	}
+	alias := mapped.DNSAliases[0].Address
+	if !strings.HasPrefix(alias, "198.19.64.") {
+		t.Fatalf("alias outside the platform prefix: %s", alias)
+	}
+	if err := captureConn.ConfirmAliases(mapped.DNSAliases); err != nil {
+		t.Fatalf("alias confirmation failed: %v", err)
+	}
+	answer := new(dns.Msg)
+	if answer.Unpack(mapped.DNS) != nil || len(answer.Answer) != 1 {
+		t.Fatalf("mapped answer did not carry one A record: %+v", mapped.DNS)
+	}
+	if a, ok := answer.Answer[0].(*dns.A); !ok || a.A.String() != alias {
+		t.Fatalf("answer was not rewritten to the alias: %+v", answer.Answer)
+	}
+	mock, err := captureConn.Dial(ctx, "tcp", net.JoinHostPort(alias, "443"))
+	if err != nil {
+		t.Fatalf("a captured alias did not reach the share: %v", err)
+	}
+	if _, err := mock.Write([]byte("mapped")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(mock, make([]byte, 6)); err != nil {
+		t.Fatal(err)
+	}
+	_ = mock.Close()
+	dials := aSess.dials()
+	if len(dials) == 0 || dials[len(dials)-1] != "git.corp.test:443" {
+		t.Fatalf("the share received the synthetic address instead of the domain: %v", dials)
 	}
 
 	// ---- revocation closes a live tunnel --------------------------------

@@ -86,7 +86,16 @@ func ServeTask(dir string, handle TaskHandler) error {
 			return err
 		}
 		written += len(b) + 1
-		return f.Sync()
+		// Progress events are a live stream: the client reads them through the
+		// page cache as soon as Write returns, and a crash leaves a missing
+		// final event, which is exactly what recovery is looking for. Syncing
+		// every line made a bounded scan (hundreds of findings) pay hundreds of
+		// fsyncs, which on Windows is enough to overrun the task deadline. Only
+		// the final outcome has to survive the process.
+		if final {
+			return f.Sync()
+		}
+		return nil
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), req.Deadline)
 	done := make(chan struct{})

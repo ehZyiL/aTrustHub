@@ -395,7 +395,7 @@ func (r *systemRuntime) apply(ctx context.Context, config SystemConfig, foreign 
 		return err
 	}
 	// Journal imported lifetimes before removing original-destination recovery
-	// tables. A crash can reserve/reject cached addresses, never reassign them.
+	// tables. A crash can reserve/reject cached addresses until their reuse delay.
 	if err := r.reserveSharedAliases(shared); err != nil {
 		return err
 	}
@@ -527,7 +527,7 @@ func (r *systemRuntime) publish(id string, aliases []workeripc.DNSAlias) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	pool := r.pools[id]
-	if pool == nil || pool.Retired || pool.Alias != nil && pool.Alias.owner == "" || len(aliases) > 32 {
+	if pool == nil || pool.Retired || pool.Alias != nil && pool.Alias.owner == "" || len(aliases) > workeripc.MaxCaptureAliases {
 		return errors.New("capture: no active system DNS scope")
 	}
 	now, err := bootNow()
@@ -535,6 +535,11 @@ func (r *systemRuntime) publish(id string, aliases []workeripc.DNSAlias) error {
 		return err
 	}
 	entries := maps.Clone(pool.Entries)
+	for addr, entry := range entries {
+		if entry.Expires+int64(aliasRetireGrace) <= now {
+			delete(entries, addr)
+		}
+	}
 	next := r.journal
 	next.Pools = maps.Clone(r.journal.Pools)
 	if next.Pools == nil {
@@ -549,14 +554,14 @@ func (r *systemRuntime) publish(id string, aliases []workeripc.DNSAlias) error {
 		addr, e1 := netip.ParseAddr(alias.Address)
 		target, e2 := netip.ParseAddr(alias.Original)
 		if e1 != nil || !pool.Prefix.Contains(addr) || e2 != nil || !target.Is4() || !target.IsGlobalUnicast() ||
-			target.IsLinkLocalUnicast() || netip.MustParsePrefix("198.18.0.0/15").Contains(target) || alias.TTL == 0 || alias.TTL > 60 {
+			target.IsLinkLocalUnicast() || netip.MustParsePrefix("198.18.0.0/15").Contains(target) || alias.TTL == 0 || alias.TTL > workeripc.MaxCaptureAliasTTL {
 			return errors.New("capture: invalid system DNS mapping")
 		}
 		old := entries[addr]
 		if old.Original != "" && old.Original != alias.Original {
 			return errors.New("capture: published DNS identity cannot be changed")
 		}
-		expiry := max(old.Expires, now+int64((time.Duration(alias.TTL)+2)*time.Second))
+		expiry := max(old.Expires, now+int64((time.Duration(alias.TTL)+time.Duration(workeripc.CaptureAliasExpiryMarginSeconds))*time.Second))
 		entries[addr] = aliasRecord{Original: alias.Original, Expires: expiry}
 		next.Pools[pool.Prefix.String()] = max(next.Pools[pool.Prefix.String()], expiry+int64(aliasRetireGrace))
 	}

@@ -57,7 +57,7 @@ func TestStageCapacityFailureLeavesWholeBatchUnchanged(t *testing.T) {
 	// Seed the defensive table limit without depending on allocation policy.
 	entries := r.pools["A"].entries
 	for i := 0; i < 8191; i++ {
-		entries[fmt.Sprint(i)] = entry{}
+		entries[fmt.Sprint(i)] = entry{Target: Target{Expires: time.Now().Add(time.Hour)}}
 	}
 	aliases := []workeripc.DNSAlias{
 		{Address: "198.19.0.1", Original: "10.0.0.1", TTL: 60},
@@ -68,6 +68,62 @@ func TestStageCapacityFailureLeavesWholeBatchUnchanged(t *testing.T) {
 	}
 	if len(entries) != 8191 {
 		t.Fatal("failed batch partially changed mappings", len(entries))
+	}
+}
+
+func TestStageRebindsOnlyAfterAliasRetirementWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		want bool
+	}{
+		{name: "active TTL", age: 0, want: false},
+		{name: "inside retirement grace", age: time.Duration(1+workeripc.CaptureAliasReuseDelaySeconds-1) * time.Second, want: false},
+		{name: "after retirement grace", age: time.Duration(1+workeripc.CaptureAliasReuseDelaySeconds+1) * time.Second, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(1000, 0)
+			r := Registry{now: func() time.Time { return now }}
+			id := Identity{Key: "A", GatewayID: "A", Generation: 1, Version: "v1"}
+			finish, err := r.Begin(id, "198.19.0.0/20", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer finish()
+			alias := workeripc.DNSAlias{Address: "198.19.0.1", Original: "10.0.0.8", TTL: 1}
+			if err := r.Stage(id.Key, "old.test", []workeripc.DNSAlias{alias}); err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(tc.age)
+			alias.Original = "10.0.0.9"
+			err = r.Stage(id.Key, "new.test", []workeripc.DNSAlias{alias})
+			if (err == nil) != tc.want {
+				t.Fatalf("rebind accepted=%v, want %v (err=%v)", err == nil, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestFailedStageDoesNotPruneExpiredEntries(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := Registry{now: func() time.Time { return now }}
+	id := Identity{Key: "A", GatewayID: "A", Generation: 1, Version: "v1"}
+	finish, err := r.Begin(id, "198.19.0.0/20", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	old := workeripc.DNSAlias{Address: "198.19.0.1", Original: "10.0.0.8", TTL: 1}
+	if err := r.Stage(id.Key, "old.test", []workeripc.DNSAlias{old}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Duration(1+workeripc.CaptureAliasReuseDelaySeconds+1) * time.Second)
+	bad := workeripc.DNSAlias{Address: "not-an-ip", Original: "10.0.0.9", TTL: 1}
+	if err := r.Stage(id.Key, "new.test", []workeripc.DNSAlias{bad}); err == nil {
+		t.Fatal("invalid batch accepted")
+	}
+	if got := r.pools[id.Key].entries[old.Address]; got.Domain != "old.test" || got.Original != old.Original {
+		t.Fatalf("failed stage partially pruned/replaced old entry: %+v", got)
 	}
 }
 
@@ -131,6 +187,7 @@ func TestMappingIdentityPublicationAndRetirement(t *testing.T) {
 		t.Fatal("pool recycled during live TCP stream")
 	}
 	release()
+	now = now.Add(time.Duration(workeripc.CaptureAliasReuseDelaySeconds) * time.Second)
 	if pools := r.Reservations(b.Key); len(pools) != 0 {
 		t.Fatal("expired drained pool not released", pools)
 	}

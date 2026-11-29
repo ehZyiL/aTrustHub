@@ -31,7 +31,7 @@ import io.github.ehzyil.connecthub.core.PointStatus
 @Composable
 internal fun ConnectionCard(state: CoreSnapshot, point: PointStatus, enabled: Boolean, connect: () -> Unit,
                             edit: () -> Unit, repairCertificate: () -> Unit, delete: () -> Unit, capture: () -> Unit,
-                            pin: () -> Unit, pinned: Boolean) {
+                            pin: () -> Unit, pinned: Boolean, share: () -> Unit = {}) {
     var menu by remember { mutableStateOf(false) }
     val online = point.state == "online"
     val working = point.state in setOf("connecting", "authenticating", "reconnecting")
@@ -43,20 +43,33 @@ internal fun ConnectionCard(state: CoreSnapshot, point: PointStatus, enabled: Bo
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(point.name, style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusBadge(if (point.protocol == "easyconnect") "EasyConnect" else "aTrust")
+                    StatusBadge(when (point.protocol) {
+                        "easyconnect" -> "EasyConnect"
+                        "lan_relay" -> "局域网分享"
+                        else -> "aTrust"
+                    })
                     if (pinned) StatusBadge("常用")
                 }
             }
             Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.testTag("point-menu-${point.id}")) { Icon(Icons.Default.MoreVert, "接入点操作：${point.name}") }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("编辑接入点") }, { menu = false; edit() }, enabled = enabled)
+                    if (point.protocol != "lan_relay") {
+                        DropdownMenuItem({ Text("编辑接入点") }, { menu = false; edit() }, enabled = enabled)
+                    }
                     DropdownMenuItem({ Column {
                         Text("接管哪些手机应用")
                         Text(if (state.tunState == "running") captureScopeLabel(state.appliedApplicationMode, state.appliedPackages.size)
                             else if (state.captureConfigured) "待启用：${captureScopeLabel(state.applicationMode, state.packages.size)}" else "尚未设置",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } }, { menu = false; capture() }, enabled = state.ready)
+                    if (state.shareSupported && point.protocol != "lan_relay") {
+                        DropdownMenuItem({ Column {
+                            Text("分享此连接")
+                            Text("让同一局域网的设备使用这个网关", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } }, { menu = false; share() }, enabled = state.ready)
+                    }
                     DropdownMenuItem({ Text(if (pinned) "取消常用" else "设为常用") }, { menu = false; pin() })
                     DropdownMenuItem({ Text("删除接入点") }, { menu = false; delete() }, enabled = enabled)
                 }
@@ -73,6 +86,13 @@ internal fun ConnectionCard(state: CoreSnapshot, point: PointStatus, enabled: Bo
             HubButton(onClick = repairCertificate, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                 Text("读取网关证书")
             }
+        }
+        if (point.protocol == "lan_relay" && point.hasError && !isCredentialFailure(point.failureCode)) {
+            Text("分享节点连接失败：请确认对方仍在分享、网络可达；必要时删除后重新导入或配对。",
+                color = MaterialTheme.colorScheme.error)
+        }
+        if (point.protocol == "lan_relay" && !point.passwordAvailable) {
+            Text("此分享节点的凭据已丢失。请删除后重新导入分享口令（或重新配对）。", color = MaterialTheme.colorScheme.error)
         }
         if (point.storageFailure.isNotEmpty()) Text(failureMessage(point.storageFailure), color = MaterialTheme.colorScheme.error)
         if (!state.ready && state.active) Text(recoveryLabel(state.recoveryState))

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -42,7 +43,8 @@ import java.util.UUID
 
 @Composable
 internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: Boolean, save: (List<SavedSite>, (Boolean) -> Unit) -> Unit,
-                          open: (String) -> Unit, openSaved: (SavedSite) -> Unit, goConnect: () -> Unit, rules: (String) -> Unit) {
+                          open: (String) -> Unit, openSaved: (SavedSite) -> Unit, goConnect: () -> Unit, rules: (String) -> Unit,
+                          share: (String) -> Unit = {}) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("all") }
     var address by remember { mutableStateOf("") }
@@ -72,8 +74,13 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
     val loaded = online.sumOf { pages[it.id]?.rows?.size ?: 0 }
     val complete = online.all { pages[it.id]?.next == -1 }
     val abbreviated = online.any { pages[it.id]?.rows.orEmpty().any { row -> row.metadataTruncated } }
+    // "stale" is a revision race with a configuration write, not a broken page:
+    // the core retries once, and a second stale answer only means the gateway
+    // session changed under us. It must not paint a permanent red line.
     val failures = online.mapNotNull { point -> state.operations.lastOrNull { it.operation == "resources.page" && it.pointID == point.id }
-        ?.takeIf { it.state == "failed" }?.let { point.id to it.code } }
+        ?.takeIf { it.state == "failed" && it.code != "stale" }?.let { point.id to it.code } }
+    val transient = online.any { point -> state.operations.lastOrNull { it.operation == "resources.page" && it.pointID == point.id }
+        ?.let { it.state == "failed" && it.code == "stale" } == true }
     val terms = query.trim()
     fun matches(vararg values: String) = terms.isEmpty() || values.any { it.contains(terms, true) }
     val filteredSites = sites.filter { matches(it.name, it.url) && (filter != "favorites" || it.favorite) }
@@ -122,6 +129,12 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
                     modifier = Modifier.fillMaxWidth()) { Text("选择浏览器并打开") }
             }
         }
+        if (state.shareSupported && online.any { it.protocol != "lan_relay" }) {
+            SectionCard("局域网分享", "手机作为主机，把已登录的网关分享给同一局域网的设备。") {
+                HubActionRow("分享此连接", "默认选中当前在线网关；同事用口令或配对加入", icon = Icons.Outlined.Share,
+                    onClick = { share(online.firstOrNull { it.protocol != "lan_relay" }?.id.orEmpty()) })
+            }
+        }
         if (online.isEmpty()) SectionCard("尚未连接网关", "连接后自动载入网关发布的服务。") {
             HubButton(onClick = goConnect, modifier = Modifier.fillMaxWidth()) { Text("去连接") }
         } else {
@@ -130,7 +143,7 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
             if (!complete) Text("读取完成前，搜索结果可能不完整。", style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
             if (abbreviated) Text("部分长文本或服务目标仅显示摘要，搜索不包含省略的内容。", style = MaterialTheme.typography.bodySmall)
             failures.forEach { (_, code) -> Text(failureMessage(code), color = MaterialTheme.colorScheme.error) }
-            if (failures.isNotEmpty() || !complete) TextButton(enabled = !state.busy, onClick = { requested = emptySet() }) { Text("重试读取服务") }
+            if (failures.isNotEmpty() || transient || !complete) TextButton(enabled = !state.busy, onClick = { requested = emptySet() }) { Text("重试读取服务") }
             if (filter != "favorites") {
                 var remaining = serviceLimit
                 var found = 0

@@ -36,7 +36,9 @@ internal data class SessionKey(
             json.fields(setOf("pointId", "protocol", "server", "port", "username", "loginDomain"))
             val port = json.integer("port")
             val server = json.text("server")
-            requireCore(validID(json.text("pointId")) && json.text("protocol") in setOf("atrust", "easyconnect"), "scope_mismatch")
+            // lan_relay nodes keep their v1 token or pairing credential in the
+            // same vault, scoped by the imported point identity.
+            requireCore(validID(json.text("pointId")) && json.text("protocol") in setOf("atrust", "easyconnect", "lan_relay"), "scope_mismatch")
             requireCore(port in 1..65535 && server.isNotEmpty() && server.toByteArray().size <= 253 &&
                 server.none { it in "/\\?#@\r\n\u0000 " }, "scope_mismatch")
             requireCore(json.text("username").toByteArray().size <= 1024 && json.text("loginDomain").toByteArray().size <= 1024, "scope_mismatch")

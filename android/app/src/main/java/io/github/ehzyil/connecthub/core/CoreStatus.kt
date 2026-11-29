@@ -77,6 +77,14 @@ data class CoreSnapshot(
     val serviceProbe: ServiceProbeStatus? = null,
     val captureFailure: String = "",
     val nextRetryAt: Long = 0,
+    val share: ShareSnapshot = ShareSnapshot(),
+    val shareSupported: Boolean = false,
+    val shareCode: String = "",
+    val sharePair: SharePairSnapshot? = null,
+    val relaySupported: Boolean = false,
+    val relayImportedPointID: String = "",
+    val relay: RelayState = RelayState(),
+    val relayPreview: RelayImportPreview? = null,
 )
 
 // Only the service attaches a command target. Activities observe immutable
@@ -98,7 +106,9 @@ object CoreStatus {
             authentication = emptyList(), details = null, authenticationLoadingID = "", authenticationFailureID = "",
             authenticationFailure = "", operations = emptyList(), servicePages = emptyMap(), resources = null,
             appliedApplicationMode = "", appliedPackages = emptyList(), preparationFailure = "", captureFailure = "",
-            inspection = null, serviceProbe = null, tunState = "inactive", tunFailure = "", detail = "正在准备连接")
+            inspection = null, serviceProbe = null, tunState = "inactive", tunFailure = "", detail = "正在准备连接",
+            share = ShareSnapshot(), shareSupported = false, shareCode = "", sharePair = null,
+            relaySupported = false, relayImportedPointID = "", relay = RelayState(), relayPreview = null)
     }
 
     @Synchronized
@@ -113,7 +123,9 @@ object CoreStatus {
         mutable.value = mutable.value.copy(ready = false, busy = false, points = emptyList(), authentication = emptyList(), details = null,
             authenticationLoadingID = "", authenticationFailureID = "", authenticationFailure = "", operations = emptyList(),
             servicePages = emptyMap(), resources = null, inspection = null, serviceProbe = null, preview = "",
-            appliedApplicationMode = "", appliedPackages = emptyList(), captureFailure = "", tunState = "inactive", tunFailure = "")
+            appliedApplicationMode = "", appliedPackages = emptyList(), captureFailure = "", tunState = "inactive", tunFailure = "",
+            share = ShareSnapshot(), shareSupported = false, shareCode = "", sharePair = null,
+            relaySupported = false, relayImportedPointID = "", relay = RelayState(), relayPreview = null)
     }
 
     @Synchronized
@@ -177,4 +189,32 @@ object CoreStatus {
     fun probeService(id: String, appID: String): String = controller()?.probeService(id, appID) ?: unavailable("service.probe", id)
     fun disableApplication(id: String, appID: String, disabled: Boolean): String = controller()?.disableApplication(id, appID, disabled) ?: unavailable("application.toggle", id)
     fun preview(network: String, address: String) { controller()?.preview(network, address) }
+
+    // LAN sharing. Every call is refused with a stable code when the core was
+    // built without the capability, so an old core simply hides the entry.
+    private fun shareUnavailable(operation: String): String = unavailable(operation, "")
+    fun shareEnable(pointID: String, interfaceName: String, ipv4: String, port: Int, discovery: Boolean, name: String): String =
+        controller()?.shareEnable(pointID, interfaceName, ipv4, port, discovery, name) ?: shareUnavailable("share.enable")
+    fun sharePause(): String = controller()?.sharePause() ?: shareUnavailable("share.pause")
+    fun shareResume(): String = controller()?.shareResume() ?: shareUnavailable("share.resume")
+    fun shareDisable(): String = controller()?.shareDisable() ?: shareUnavailable("share.disable")
+    fun shareCode(): String = controller()?.shareCode() ?: shareUnavailable("share.code")
+    fun shareRetry(): String = controller()?.shareRetry() ?: shareUnavailable("share.retry")
+    fun shareDiscovery(enabled: Boolean, name: String): String =
+        controller()?.shareDiscovery(enabled, name) ?: shareUnavailable("share.discovery.update")
+    fun shareDiscoveryRetry(): String = controller()?.shareDiscoveryRetry() ?: shareUnavailable("share.discovery.retry")
+    fun sharePair(operation: String, id: String = ""): String =
+        controller()?.sharePair(operation, id) ?: shareUnavailable("share.pair")
+    fun sharePairList() { controller()?.sharePairList() }
+    fun relayImport(code: String): String = controller()?.importRelay(code) ?: unavailable("relay.import", "")
+    fun relayCheck(code: String) { controller()?.relayCheck(code) }
+    fun relayClearPreview() { controller()?.relayClearPreview() }
+    fun relayBrowseStart() { controller()?.relayBrowseStart() }
+    fun relayBrowseStop() { controller()?.relayBrowseStop() }
+    fun relayPairStart(host: String, port: Int, shareID: String, name: String, pin: String, device: String): String =
+        controller()?.relayPairStart(host, port, shareID, name, pin, device) ?: unavailable("relay.pair.start", "")
+    fun relayPairCancel() { controller()?.relayPairCancel() }
+    fun relayPairFinish(): String = controller()?.relayPairFinish() ?: unavailable("relay.pair.finish", "")
+    fun shareClearCode() { controller()?.shareClearCode() }
+    fun shareClearPair() { controller()?.shareClearPair() }
 }

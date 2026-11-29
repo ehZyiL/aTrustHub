@@ -77,12 +77,20 @@ internal class CoreProcess(
 ) : Closeable {
     private data class Pending(val operation: String, val scope: CoreScope, val result: CompletableFuture<CoreMessage>)
     private data class Late(val operation: String, val scope: CoreScope)
-    private val runID = newID()
+    val runID = newID()
     private val process: Process
     private val closed = AtomicBoolean()
     private val stopping = AtomicBoolean()
     private val hello = CompletableFuture<CoreMessage>()
     private var instance = ""
+    // LAN sharing is an optional capability: an older core simply does not
+    // advertise it, and the UI hides the entry instead of refusing to start.
+    var shareCapable: Boolean = false
+        private set
+    // The receiver side is an optional capability too: an older core can share
+    // but cannot import a colleague's code.
+    var relayCapable: Boolean = false
+        private set
     private val pendingLock = Any()
     private val pending = mutableMapOf<String, Pending>()
     private val late = linkedMapOf<String, Late>()
@@ -127,6 +135,8 @@ internal class CoreProcess(
             val capabilities = payload.getJSONArray("capabilities")
             val supported = (0 until capabilities.length()).map { capabilities.getString(it) }.toSet()
             requireCore(supported.containsAll(setOf("application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll")), "incompatible")
+            shareCapable = supported.contains("lan_share")
+            relayCapable = supported.contains("lan_relay")
             val accepted = request("hello", JSONObject().put("workerVersion", 7).put("workerSha256", receipt.workerDigest), timeoutMS = 5000)
             requireCore(accepted.getJSONObject("payload").text("state") == "ready", "incompatible")
         } catch (failure: Throwable) {

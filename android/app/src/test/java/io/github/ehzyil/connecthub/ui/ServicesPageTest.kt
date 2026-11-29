@@ -39,6 +39,18 @@ class ServicesPageTest {
         assertEquals("http://intranet.example:8080/", opened)
     }
 
+    // A stale revision is transient; it must not look like a broken service list.
+    @Test fun aStaleResourcesAnswerDoesNotPaintAPermanentError() {
+        val point = io.github.ehzyil.connecthub.core.PointStatus("p1", "公司 VPN", "easyconnect", "online", 1, "", false)
+        val stale = io.github.ehzyil.connecthub.core.CommandResult("op-1", "resources.page", "p1", "failed", "stale")
+        compose.setContent { HubTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+            ServicesPage(CoreSnapshot(points = listOf(point), operations = listOf(stale)), emptyList(), true, { _, _ -> }, {}, {}, {}, {})
+        } } }
+        compose.onNodeWithText("连接信息已更新，请重试当前操作。").assertDoesNotExist()
+        compose.onNodeWithText("没有匹配的服务，试试其他名称或地址。").assertDoesNotExist()
+        compose.onNodeWithText("重试读取服务").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun websiteMenuChangesFavoriteWithoutOpeningTheWebsite() {
         val site = SavedSite("fixture", "测试工作台", "https://intranet.example/", "")
         var opens = 0

@@ -97,6 +97,11 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
     val deleteResult = state.operations.firstOrNull { it.id == deleteOperation }
     var resourcePoint by rememberSaveable { mutableStateOf<String?>(null) }
     var captureOpen by rememberSaveable { mutableStateOf(false) }
+    var shareOpen by rememberSaveable { mutableStateOf(false) }
+    var relayImportOpen by rememberSaveable { mutableStateOf(false) }
+    var relayDiscoveryOpen by rememberSaveable { mutableStateOf(false) }
+    var relayNotice by remember { mutableStateOf("") }
+    var sharePointID by rememberSaveable { mutableStateOf("") }
     var openingURL by remember { mutableStateOf<String?>(null) }
     var openingSite by rememberSaveable { mutableStateOf<String?>(null) }
     var entryStarted by rememberSaveable { mutableStateOf(false) }
@@ -135,7 +140,7 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
         if (!state.ready) { pendingAction = point.id; pendingCredentialsConfirmed = credentialsConfirmed; start(); return }
         val auth = configuration[point.id]?.optString("authMode", "psw").orEmpty()
         val credentialsRejected = point.hasError && isCredentialFailure(point.failureCode)
-        if (!credentialsConfirmed && (!point.passwordAvailable || credentialsRejected) && auth !in listOf("sso", "wecom")) {
+        if (point.protocol != "lan_relay" && !credentialsConfirmed && (!point.passwordAvailable || credentialsRejected) && auth !in listOf("sso", "wecom")) {
             editingID = point.id; connectAfterEditing = true; editing = true
         } else if (!state.captureConfigured) confirmConnection = point.id
         else connectPoint(point, false)
@@ -264,6 +269,7 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                                         editing = true
                                     }, delete = { deleteOperation = ""; deleting = point },
                                     capture = { captureOpen = true },
+                                    share = { sharePointID = point.id; shareOpen = true },
                                     pin = {
                                         scope.launch {
                                             val id = if (pinned == point.id) "" else point.id
@@ -271,6 +277,16 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                                                 .onFailure { localFailure = "常用接入点保存失败。" }
                                         }
                                     }, pinned = pinned == point.id)
+                            }
+                            if (state.relaySupported) item {
+                                SectionCard("接收同事的分享", "粘贴同事的分享口令，把对方的网关加为接入点。") {
+                                    if (relayNotice.isNotEmpty()) Text(relayNotice, color = HubColors.Muted,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    HubButton(onClick = { relayNotice = ""; relayImportOpen = true }, enabled = state.ready,
+                                        modifier = Modifier.fillMaxWidth().testTag("relay-import-open")) { Text("导入分享口令") }
+                                    TextButton(onClick = { relayNotice = ""; relayDiscoveryOpen = true }, enabled = state.ready,
+                                        modifier = Modifier.testTag("relay-discovery-open")) { Text("发现同事的分享") }
+                                }
                             }
                             if (sites.isNotEmpty()) item {
                                 SectionCard("常用网站") {
@@ -286,7 +302,8 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                         Destination.Services -> item(key = Destination.Services.name) {
                             ServicesPage(state, sites, sitesLoaded && !siteWrite, ::saveSites, { url -> open(url) },
                                 openSaved = { open(it.url, it.id) }, goConnect = { destinationName = Destination.Points.name },
-                                rules = { resourcePoint = it; CoreStatus.resources(it) })
+                                rules = { resourcePoint = it; CoreStatus.resources(it) },
+                                share = { point -> sharePointID = point; shareOpen = true })
                         }
                         Destination.Settings -> item(key = Destination.Settings.name) {
                             HubSettingsPage(state, probe, enabled, start, { explicitlyStopped = true; stop() }, retry, startProbe, notifications, darkTheme, changeTheme)
@@ -312,6 +329,15 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
             dismissButton = { TextButton(onClick = { confirmConnection = null; captureOpen = true }) { Text("设置应用范围") } })
     } }
     if (captureOpen) CapturePage(state, enabled) { captureOpen = false }
+    if (shareOpen) SharePage(state, sharePointID.ifEmpty { null }, enabled && state.shareSupported) { shareOpen = false }
+    if (relayImportOpen) RelayImportPage(state, state.ready) {
+        relayImportOpen = false
+        relayNotice = "已导入：返回列表点击“连接”。"
+    }
+    if (relayDiscoveryOpen) RelayDiscoveryPage(state, state.ready, { relayDiscoveryOpen = false }) {
+        relayNotice = "已加入：返回列表点击“连接”。"
+        CoreStatus.relayBrowseStop()
+    }
     deleting?.let { point -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除接入点？") },
         text = { Column {
             Text("将删除「${point.name}」及保存的认证材料。")

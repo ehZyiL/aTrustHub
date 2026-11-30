@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,6 +20,17 @@ PACKAGE = "io.github.ehzyil.connecthub"
 LIBRARIES = ("libandroid_probe.so", "libapp_core.so", "libconnect_hub_worker.so")
 DEFAULT_CLASSES = ",".join(f"{PACKAGE}.{name}" for name in (
     "core.AndroidBoundaryTest", "ui.AuthenticationUiTest", "ui.ConnectionFlowUiTest"))
+
+# 依赖仓库的限流（Maven Central 返回 429）与连接抖动是上游瞬时故障，重试即可；
+# 编译、lint、测试等真实失败不匹配这些特征，第一次就停下。
+TRANSIENT_GRADLE_FAILURE = re.compile(
+    r"status code (?:429|500|502|503|504)\b"
+    r"|Read timed out|Connection (?:reset|refused|timed out)"
+    r"|Connect to .* failed"
+    r"|Temporary failure in name resolution",
+    re.IGNORECASE)
+GRADLE_ATTEMPTS = 3
+GRADLE_RETRY_DELAY = 15.0
 
 
 def run(arguments, *, capture=False, env=None, stdout=None):
@@ -106,12 +118,37 @@ def environment(lock):
     return env
 
 
-def gradle(tasks, args, env):
+def stream(arguments, env):
+    """Run a command, echoing merged output live, and return (exit code, output)."""
+    process = subprocess.Popen([str(arg) for arg in arguments], cwd=ROOT, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, encoding="utf-8", errors="replace", bufsize=1)
+    lines = []
+    with process.stdout:
+        for line in process.stdout:
+            sys.stdout.write(line)
+            lines.append(line)
+    sys.stdout.flush()
+    return process.wait(), "".join(lines)
+
+
+def gradle(tasks, args, env, attempts=GRADLE_ATTEMPTS, sleep=time.sleep):
     wrapper = ROOT / "android" / ("gradlew.bat" if os.name == "nt" else "gradlew")
     command = [wrapper, "-p", ROOT / "android", *tasks, "--no-daemon", "--console=plain"]
     if args.development:
         command.append("-PdevelopmentNative=true")
-    run(command, env=env)
+    status, output = 0, ""
+    for attempt in range(1, attempts + 1):
+        status, output = stream(command, env)
+        if not status:
+            return
+        if attempt == attempts or not TRANSIENT_GRADLE_FAILURE.search(output):
+            break
+        delay = GRADLE_RETRY_DELAY * 2 ** (attempt - 1)
+        print(f"Android: 依赖下载遇到上游瞬时故障，{delay:.0f}s 后重试 (第 {attempt}/{attempts} 次)",
+              file=sys.stderr, flush=True)
+        sleep(delay)
+    raise RuntimeError(f"gradlew failed (exit {status})")
 
 
 def artifacts(variant):

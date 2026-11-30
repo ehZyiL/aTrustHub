@@ -58,6 +58,17 @@ jobs:
         with:
           distribution: zulu
           java-version: ${{ steps.inputs.outputs.jdk }}
+      # Maven Central 对共享 runner IP 限流（HTTP 429）会让冷启动构建直接失败；
+      # 缓存 Gradle 分发与依赖，配合 scripts/android.py 对 429/超时的重试。
+      - name: 缓存 Gradle 分发与依赖
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'packaging/build-inputs.json') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - name: 配置锁定的 Android SDK
         run: |
           set -euo pipefail

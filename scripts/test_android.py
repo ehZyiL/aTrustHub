@@ -1,14 +1,17 @@
 """Regression checks for APK completeness and safe Android automation."""
 
+import argparse
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import tarfile
+import sys
 import unittest
 import warnings
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 import android
@@ -133,6 +136,78 @@ class AndroidBuildTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "incomplete"):
                         android.instrument(["adb"], android.DEFAULT_CLASSES)
                 self.assertIn("1 passed, 1 skipped", output.getvalue())
+
+    def test_transient_dependency_throttling_is_retried(self):
+        throttled = ("Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/"
+                     "kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom'. Received status code 429 "
+                     "from server: Too Many Requests\nBUILD FAILED\n")
+        cases = (
+            ([(0, "BUILD SUCCESSFUL\n")], 0, []),
+            ([(1, throttled), (0, "BUILD SUCCESSFUL\n")], 1, [15.0]),
+            ([(1, throttled), (1, throttled), (0, "")], 2, [15.0, 30.0]),
+        )
+        for stream, retries, delays in cases:
+            with self.subTest(retries=retries), \
+                    patch.object(android, "stream", side_effect=stream) as streamed, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                sleeper = Mock()
+                android.gradle([":app:assembleDebug"], argparse.Namespace(development=False), {}, sleep=sleeper)
+                self.assertEqual(retries + 1, streamed.call_count)
+                self.assertEqual(delays, [call.args[0] for call in sleeper.call_args_list])
+
+    def test_real_gradle_failure_is_not_retried(self):
+        build_error = "e: file:///repo/android/app/src/main/kotlin/Main.kt:3:1 Unresolved reference\nBUILD FAILED\n"
+        not_found = ("Could not GET 'https://repo.maven.apache.org/maven2/org/example/missing/1.0/"
+                     "missing-1.0.pom'. Received status code 404 from server: Not Found\nBUILD FAILED\n")
+        for output in (build_error, not_found):
+            with self.subTest(output=output[:24]), \
+                    patch.object(android, "stream", return_value=(1, output)) as streamed, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                sleeper = Mock()
+                with self.assertRaisesRegex(RuntimeError, "gradlew failed"):
+                    android.gradle([":app:assembleDebug"], argparse.Namespace(development=False), {}, sleep=sleeper)
+                self.assertEqual(1, streamed.call_count)
+                sleeper.assert_not_called()
+
+    def test_persistent_network_failure_reports_the_gradle_exit(self):
+        refused = ("Could not GET 'https://repo.maven.apache.org/maven2/x.pom'. Connect to "
+                   "repo.maven.apache.org:443 failed: Connection refused\n")
+        with patch.object(android, "stream", return_value=(1, refused)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            sleeper = Mock()
+            with self.assertRaisesRegex(RuntimeError, "exit 1"):
+                android.gradle([":app:assembleDebug"], argparse.Namespace(development=False), {}, sleep=sleeper)
+            self.assertEqual([15.0, 30.0], [call.args[0] for call in sleeper.call_args_list])
+
+    def test_stream_merges_output_and_reports_the_exit_code(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            status, merged = android.stream(
+                [sys.executable, "-c", "import sys; print('stdout-line'); print('stderr-line', file=sys.stderr); sys.exit(3)"],
+                None)
+        self.assertEqual(3, status)
+        for marker in ("stdout-line", "stderr-line"):
+            self.assertIn(marker, output.getvalue())
+            self.assertIn(marker, merged)
+
+    def test_gradle_retries_a_real_wrapper_after_a_throttled_run(self):
+        (self.root / "android").mkdir()
+        wrapper = self.root / "android" / ("gradlew.bat" if os.name == "nt" else "gradlew")
+        marker = self.root / "attempted"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "if [ -e \"$MARKER\" ]; then echo 'BUILD SUCCESSFUL'; exit 0; fi\n"
+            "touch \"$MARKER\"\n"
+            "echo \"Received status code 429 from server: Too Many Requests\"; exit 1\n",
+            encoding="utf-8")
+        wrapper.chmod(0o755)
+        with patch.object(android, "ROOT", self.root), \
+                patch.dict(os.environ, {"MARKER": str(marker)}), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            sleeper = Mock()
+            android.gradle([":app:assembleDebug"], argparse.Namespace(development=False),
+                           dict(os.environ), sleep=sleeper)
+            self.assertEqual([android.GRADLE_RETRY_DELAY], [call.args[0] for call in sleeper.call_args_list])
+        self.assertIn("BUILD SUCCESSFUL", output.getvalue())
 
     def test_device_workflow_only_replaces_install_and_never_uninstalls(self):
         with patch.object(android, "ROOT", self.root), patch.object(android, "environment", return_value={}), \

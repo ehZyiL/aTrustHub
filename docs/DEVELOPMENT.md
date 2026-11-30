@@ -422,6 +422,11 @@ GitHub Actions 自动化流水线：
   `internal/**`、`scripts/android.*`、`packaging/build-inputs.json`、内核子模块等路径的 PR 触发；
   跑共享核心 `-race` 测试、`scripts/test_android.py` 与 `./scripts/android.sh test --variant all`，并上传 APK 与收据。
 
+两个工作流的 Android job 都用 `actions/cache` 缓存 `~/.gradle/caches/modules-2` 与 `~/.gradle/wrapper/dists`
+（key 取 `android/**/*.gradle*`、wrapper 属性与 `packaging/build-inputs.json` 的哈希），冷启动不必每次重下
+全部依赖。缓存只影响下载量，不参与完整性校验：APK、收据与 `android-dependencies.json` 仍由
+`scripts/buildtool` 与 `scripts/android.py verify_apk` 现场生成并校验。
+
 ---
 
 ## 9. 高频开发避坑与排错指南
@@ -464,3 +469,12 @@ GitHub Actions 自动化流水线：
 ### 7. `build: Go must be 1.27.4 (found …)`
 - **原因**：门禁比对 `go env GOVERSION` 的完整字符串；发行版重编译的 Go 会带后缀（如 `-X:nodwarf5`）。
 - **对策**：用官方构建并指定 `GO=/absolute/path/to/go1.27.4/bin/go`，不要改门禁绕过。
+
+### 8. Android：`Received status code 429 from server: Too Many Requests`
+- **原因**：共享 CI runner 的出口 IP 被 Maven Central / plugin 仓库限流，`scripts/android.py` 报
+  `gradlew failed (exit 1)`，日志里是 `Could not resolve … kotlin-stdlib … 429`。这是上游瞬时故障，
+  与源码无关（同一提交重跑往往就过）。
+- **对策**：`gradle()` 只对网络类失败（429/5xx、`Read timed out`、`Connect to … failed`、
+  `Connection reset/refused`、DNS 失败）重试 3 次、退避 15s/30s；编译、lint、单测失败或 404
+  这类真实错误第一次就停下，不会被重试掩盖。CI 另有 Gradle 依赖与分发缓存（见 §8.5）。
+  本地遇到同样报错直接重跑即可，`--offline` 不可用于首次构建。

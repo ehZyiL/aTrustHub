@@ -122,7 +122,8 @@ func (a *app) appsSection(c *ui.Context) {
 			a.catalogSiteOffset, a.catalogOffset = 0, 0
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
-			ui.Column(c).Gap(16).Children(func() {
+			// Keep the overlay scrollbar and its drag target outside the cards.
+			ui.Column(c).Padding(0, 18, 0, 0).Gap(16).Children(func() {
 				a.libraryNotice(c)
 				a.librarySites(c, true)
 				ui.Column(c).Gap(8).Children(func() {

@@ -1,0 +1,86 @@
+package desktop
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/library"
+)
+
+func TestServicesScrollbarLeavesWebsiteMenuClickable(t *testing.T) {
+	for _, size := range []struct{ w, h int }{{720, 520}, {880, 560}, {1120, 780}} {
+		for _, dark := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%dx%d/dark=%v", size.w, size.h, dark), func(t *testing.T) {
+				a := catalogTestApp(t)
+				a.tab = 1
+				for i := 0; i < 24; i++ {
+					if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: fmt.Sprintf("scroll-%02d", i), Name: fmt.Sprintf("Scroll website %02d", i), URL: fmt.Sprintf("https://scroll-%d.test/", i)}) {
+						t.Fatal("save")
+					}
+				}
+				waitDesktopCatalog(t, a)
+				tt := ui.NewTester(a.view, size.w, size.h)
+				tt.SetDark(dark)
+				site := a.librarySnapshot().Shared.Sites[0]
+				r, ok := tt.Find("网站操作 " + site.ID)
+				if !ok {
+					t.Fatal("missing website menu")
+				}
+				// Hover shows the overlay scrollbar. The right edge of the visible
+				// website button must still open its menu rather than move the scrollbar.
+				x, y := r.X+r.W-1, r.Y+r.H/2
+				tt.Move(x, y)
+				tt.ClickAt(x, y)
+				if _, ok := tt.Find("编辑网站"); !ok {
+					t.Fatalf("scrollbar intercepted the website menu at (%v, %v), button=%+v", x, y, r)
+				}
+			})
+		}
+	}
+}
+
+func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
+	a := catalogTestApp(t)
+	a.tab = 1
+	for i := 0; i < 24; i++ {
+		if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: fmt.Sprintf("scroll-%02d", i), Name: fmt.Sprintf("Scroll website %02d", i), URL: fmt.Sprintf("https://scroll-%d.test/", i)}) {
+			t.Fatal("save")
+		}
+	}
+	waitDesktopCatalog(t, a)
+	tt := ui.NewTester(a.view, 720, 520)
+	search, _ := tt.Find("搜索网站和服务")
+	filter, _ := tt.Find("筛选内网服务")
+	footer, _ := tt.Find("统一入口")
+	first, _ := tt.Find("网站操作 " + a.librarySnapshot().Shared.Sites[0].ID)
+	// Drag the actual scrollbar in the clear lane from the top to the bottom.
+	x, y := search.X+search.W-7, filter.Y+filter.H+20
+	tt.Move(x, y)
+	tt.Press(x, y)
+	tt.Move(x, footer.Y-24)
+	tt.Release(x, footer.Y-24)
+	if moved, _ := tt.Find("网站操作 " + a.librarySnapshot().Shared.Sites[0].ID); moved.Y >= first.Y {
+		t.Fatal("scrollbar drag did not move the list")
+	}
+	for label, expected := range map[string]ui.Rect{"搜索网站和服务": search, "筛选内网服务": filter, "统一入口": footer} {
+		if actual, ok := tt.Find(label); !ok || actual != expected {
+			t.Errorf("scrolling moved fixed control %q: %+v, expected %+v", label, actual, expected)
+		}
+	}
+	service := a.catalogPage().Entries[0].Services[0]
+	label := "切换服务 " + service.PointID + "/" + service.ID
+	r, ok := tt.Find(label)
+	if !ok || r.Y <= filter.Y+filter.H || r.Y+r.H >= footer.Y {
+		t.Fatalf("last gateway action is not accessible above footer: %+v", r)
+	}
+	if r.X+r.W >= search.X+search.W-16 {
+		t.Fatalf("gateway action intrudes on scrollbar lane: %+v", r)
+	}
+	x, y = r.X+r.W-1, r.Y+r.H/2
+	tt.Move(x, y)
+	tt.ClickAt(x, y)
+	if a.appEnabled(service.PointID, service.ID) {
+		t.Fatal("hovered scrollbar intercepted the gateway action")
+	}
+}

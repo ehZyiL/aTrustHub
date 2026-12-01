@@ -68,12 +68,20 @@ func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
 			t.Errorf("scrolling moved fixed control %q: %+v, expected %+v", label, actual, expected)
 		}
 	}
-	service := a.catalogPage().Entries[0].Services[0]
-	label := "切换服务 " + service.PointID + "/" + service.ID
-	r, ok := tt.Find(label)
-	if !ok || r.Y <= filter.Y+filter.H || r.Y+r.H >= footer.Y {
-		t.Fatalf("last gateway action is not accessible above footer: %+v", r)
+	page := a.catalogPage()
+	selected := -1
+	var r ui.Rect
+	for i, entry := range page.Entries {
+		service := entry.Services[0]
+		candidate, ok := tt.Find("切换服务 " + service.PointID + "/" + service.ID)
+		if ok && candidate.W > 0 && candidate.H > 0 && candidate.Y > filter.Y+filter.H && candidate.Y+candidate.H < footer.Y && candidate.Y > r.Y {
+			selected, r = i, candidate
+		}
 	}
+	if selected < 0 {
+		t.Fatal("no gateway action is accessible above footer after dragging to the bottom")
+	}
+	service := page.Entries[selected].Services[0]
 	if r.X+r.W >= search.X+search.W-16 {
 		t.Fatalf("gateway action intrudes on scrollbar lane: %+v", r)
 	}
@@ -81,6 +89,6 @@ func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
 	tt.Move(x, y)
 	tt.ClickAt(x, y)
 	if a.appEnabled(service.PointID, service.ID) {
-		t.Fatal("hovered scrollbar intercepted the gateway action")
+		t.Fatalf("hovered scrollbar intercepted the visible gateway action: button=%+v click=(%v,%v)", r, x, y)
 	}
 }

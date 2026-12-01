@@ -291,10 +291,12 @@ func (a *app) launcherBody(c *ui.Context) {
 					quickLaunch(c, a.quickTiles())
 					if len(views) == 0 {
 						a.emptyState(c)
+						a.librarySites(c, false)
 						return
 					}
 					a.statusBanner(c, views)
 					a.groupedPoints(c, views)
+					a.librarySites(c, false)
 					a.recentFailures(c)
 				})
 			})

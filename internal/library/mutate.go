@@ -16,6 +16,7 @@ type Mutation struct {
 	URL          string `json:"url,omitempty"`
 	PointRef     string `json:"pointRef,omitempty"`
 	LocalPointID string `json:"localPointId,omitempty"`
+	LocalAppID   string `json:"localAppId,omitempty"`
 	Favorite     bool   `json:"favorite,omitempty"`
 	Pinned       bool   `json:"pinned,omitempty"`
 	SiteID       string `json:"siteId,omitempty"`
@@ -49,6 +50,18 @@ func (d *Document) Apply(m Mutation, now int64) error {
 		return d.opened(m)
 	case "recent.clear":
 		d.Local.Recents = []Recent{}
+		return nil
+	case "launch.bind":
+		if _, ok := d.Site(m.SiteID); !ok || !ValidID(m.LocalAppID) {
+			return ErrNotFound
+		}
+		for i := range d.Local.LaunchBindings {
+			if d.Local.LaunchBindings[i].LocalAppID == m.LocalAppID {
+				d.Local.LaunchBindings[i].SiteID = m.SiteID
+				return nil
+			}
+		}
+		d.Local.LaunchBindings = append(d.Local.LaunchBindings, LaunchBinding{SiteID: m.SiteID, LocalAppID: m.LocalAppID})
 		return nil
 	default:
 		return ErrInvalid

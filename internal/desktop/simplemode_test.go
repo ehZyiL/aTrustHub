@@ -326,10 +326,12 @@ func TestSiteTarget(t *testing.T) {
 	}{
 		{"", "", false},
 		{"   ", "", false},
-		{"oa.corp.example", "https://oa.corp.example", true},
+		{"oa.corp.example", "https://oa.corp.example/", true},
 		{" https://oa.corp.example/x ", "https://oa.corp.example/x", true},
-		{"http://10.1.1.5:8080", "http://10.1.1.5:8080", true},
-		{"10.1.1.5:8080", "https://10.1.1.5:8080", true},
+		{"http://10.1.1.5:8080", "http://10.1.1.5:8080/", true},
+		{"10.1.1.5:8080", "https://10.1.1.5:8080/", true},
+		{"https://user:secret@portal.test/", "", false},
+		{"javascript:alert(1)", "", false},
 	}
 	for _, c := range cases {
 		got, ok := siteTarget(c.in)

@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/ehzyil/connect-hub/internal/library"
+	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/store"
 )
 
@@ -148,6 +149,20 @@ func (s *LibraryService) Mutate(expected uint64, m library.Mutation) (LibrarySta
 	if m.LocalPointID != "" && cfg.Find(m.LocalPointID) == nil {
 		s.mu.Unlock()
 		return s.Status(), library.ErrNotFound
+	}
+	if m.Operation == "launch.bind" {
+		d := s.store.Snapshot()
+		site, exists := d.Site(m.SiteID)
+		project := cfg.FindLocalApp(m.LocalAppID)
+		matches := false
+		if exists && project != nil && project.Mode == model.LocalAppBrowser {
+			u, err := library.NormalizeURL(project.URL)
+			matches = err == nil && u == site.URL && d.PointRef(project.PointID) == site.PointRef
+		}
+		if !matches {
+			s.mu.Unlock()
+			return s.Status(), library.ErrConflict
+		}
 	}
 	_, err := s.store.Mutate(expected, m)
 	s.mu.Unlock()

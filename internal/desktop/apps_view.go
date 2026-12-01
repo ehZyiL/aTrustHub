@@ -296,7 +296,7 @@ func (a *app) appDetailView(c *ui.Context) {
 									a.testAppConnectivity(app)
 								}
 								if ui.Button(c, "用代理浏览器打开").FontSize(11).Clicked() {
-									if err := openProxyBrowser(proxy, appOpenURL(app)); err != nil {
+									if err := a.launchWebsite(app.Name, appOpenURL(app), a.detailPointID, "", func() error { return openProxyBrowser(proxy, appOpenURL(app)) }); err != nil {
 										a.copyText(proxyBrowserCommand(proxy, appOpenURL(app)))
 										a.toast = "没能直接启动浏览器，已复制命令：" + err.Error()
 									}
@@ -332,7 +332,7 @@ func (a *app) appDetailView(c *ui.Context) {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, app.AccessEntry).FontSize(11).Grow(1).Ellipsis("…")
 						if ui.Button(c, "打开").FontSize(11).Clicked() {
-							if err := mygo.Shell.OpenExternal(app.AccessEntry); err != nil {
+							if err := a.launchWebsite(app.Name, app.AccessEntry, a.detailPointID, "", func() error { return mygo.Shell.OpenExternal(app.AccessEntry) }); err != nil {
 								a.toast = "打不开地址：" + err.Error()
 							}
 						}

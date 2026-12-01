@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/library"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 )
@@ -80,14 +81,8 @@ type siteTile struct {
 
 // siteTarget 把输入框里的东西规整成一个地址：空的不开，缺协议的补 https。
 func siteTarget(raw string) (string, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", false
-	}
-	if !strings.Contains(s, "://") {
-		s = "https://" + s
-	}
-	return s, true
+	target, err := library.NormalizeURL(raw)
+	return target, err == nil
 }
 
 // simpleSiteTiles 汇总这个接入点下能直接打开的地址：网关下发的应用在前，
@@ -125,12 +120,17 @@ func (a *app) simpleSiteTiles(v vpn.View) []siteTile {
 // openSiteInProxyBrowser 用这个接入点的代理打开地址。简单模式下 proxyFor 一律
 // 回统一入口（每点端口被忽略），所以用户只需要知道一个地址。
 func (a *app) openSiteInProxyBrowser(v vpn.View, url string) {
+	current, exists := a.mgr.View(v.ID)
+	if !exists || current.State != vpn.StateOnline {
+		a.setToast("请先连接所选接入点，再打开网站")
+		return
+	}
 	proxy := a.proxyFor(v.ID)
 	if proxy == "" {
 		a.setToast("还没有可用的代理：先登录这个接入点")
 		return
 	}
-	if err := openProxyBrowser(proxy, url); err != nil {
+	if err := a.launchWebsite("", url, v.ID, "", func() error { return openProxyBrowser(proxy, url) }); err != nil {
 		a.setToast("没能启动浏览器：" + err.Error() + "；代理是 " + proxy)
 	}
 }
@@ -163,6 +163,8 @@ func (a *app) simpleEmpty(c *ui.Context) {
 		})
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(8, 6, 8, 4).Children(func() {
 			a.emptyState(c)
+			a.libraryNotice(c)
+			a.librarySites(c, false)
 		})
 	})
 }
@@ -279,27 +281,15 @@ func (a *app) simpleSites(c *ui.Context, v vpn.View) {
 	t := c.Theme()
 	curCapture := a.captureMode()
 	isIntercepted := curCapture != captureOff
-	tiles := a.simpleSiteTiles(v)
-
-	// 系统接管生效时：如果没有任何网关下发磁贴，则完全无需渲染该区域，保持首屏极致简洁
-	if isIntercepted && len(tiles) == 0 {
-		return
-	}
 
 	card := ui.Column(c).Padding(16).Gap(12).Radius(14).Background(t.Surface).
 		Border(1, t.Border)
 	card.Children(func() {
-		if isIntercepted {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "常用内网服务").FontSize(14).Bold()
-				ui.Text(c, "网关已授权的应用，点击直接打开").FontSize(11).TextColor(t.TextMuted)
-			})
-			a.siteTiles(c, v)
-		} else {
+		if !isIntercepted {
 			siteHeading(c, "")
 			a.siteAddressField(c, func() { a.openTypedSite(v) })
-			a.siteTiles(c, v)
 		}
+		a.librarySites(c, false)
 	})
 }
 

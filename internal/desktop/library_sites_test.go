@@ -1,0 +1,125 @@
+package desktop
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/library"
+	"github.com/ehzyil/connect-hub/internal/model"
+)
+
+func TestLibraryWebsiteListFavoritesRecentAndIndependentDeletion(t *testing.T) {
+	a := layoutApp(t)
+	d := a.librarySnapshot()
+	if len(d.Shared.Sites) != 2 {
+		t.Fatal("legacy browser migration missing")
+	}
+	first := d.Shared.Sites[0]
+	item := librarySiteItem{ID: first.ID, SiteID: first.ID, Name: first.Name, URL: first.URL, PointRef: first.PointRef, Favorite: true}
+	a.browserOpened(first.Name, first.URL, d.LocalPointID(first.PointRef), first.ID)
+	a.toggleFavorite(item)
+	d = a.librarySnapshot()
+	if site, ok := d.Site(first.ID); !ok || site.Favorite || len(d.Local.Recents) != 1 {
+		t.Fatal("unfavorite deleted site/history")
+	}
+	if got := librarySiteItems(d, true); len(got) != 1 || got[0].SiteID != first.ID || got[0].Favorite {
+		t.Fatal("recent list ignored independent favorite state")
+	}
+	if !a.libraryMutation(library.Mutation{Operation: "recent.clear"}) || len(a.librarySnapshot().Shared.Sites) != 2 {
+		t.Fatal("clear removed saved sites")
+	}
+	if !a.libraryMutation(library.Mutation{Operation: "site.delete", ID: first.ID}) {
+		t.Fatal("delete failed")
+	}
+	if len(a.cfg.LocalApps) != 3 {
+		t.Fatal("website deletion removed a local project")
+	}
+}
+
+func TestExplicitLauncherBindingValidatesCurrentURLAndPoint(t *testing.T) {
+	a := layoutApp(t)
+	d := a.librarySnapshot()
+	site := d.Shared.Sites[0]
+	launchers, _ := matchingLaunchers(a.cfg, d, librarySiteItem{SiteID: site.ID, URL: site.URL, PointRef: site.PointRef})
+	project := launchers[0]
+	project.ID = "second-browser-project"
+	if _, _, err := a.store.Commit(0, func(cfg *model.Config) error {
+		for i := range cfg.Points {
+			if cfg.Points[i].Username == "" {
+				cfg.Points[i].Username = "test-user"
+			}
+		}
+		cfg.LocalApps = append(cfg.LocalApps, project)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.libraryCommands().Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.libraryCommands().Mutate(0, library.Mutation{Operation: "launch.bind", SiteID: site.ID, LocalAppID: project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	a.setConfig(a.store.Config())
+	d = a.librarySnapshot()
+	launchers, changed := matchingLaunchers(a.cfg, d, librarySiteItem{SiteID: site.ID, URL: site.URL, PointRef: site.PointRef})
+	if changed || len(launchers) != 2 {
+		t.Fatal("lost alternative launch configuration")
+	}
+	if _, _, err := a.store.Commit(0, func(cfg *model.Config) error { cfg.FindLocalApp(project.ID).URL = "https://other.test/"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.libraryCommands().Mutate(0, library.Mutation{Operation: "launch.bind", SiteID: site.ID, LocalAppID: project.ID}); !errors.Is(err, library.ErrConflict) {
+		t.Fatal("bound a changed project", err)
+	}
+}
+
+func TestWebsiteLaunchBindingRejectsEditedProjectWithoutChangingSite(t *testing.T) {
+	a := layoutApp(t)
+	d := a.librarySnapshot()
+	first := d.Shared.Sites[0]
+	item := librarySiteItem{SiteID: first.ID, URL: first.URL, PointRef: first.PointRef}
+	launchers, changed := matchingLaunchers(a.cfg, d, item)
+	if changed || len(launchers) != 1 {
+		t.Fatal("valid project binding not retained")
+	}
+	cfg := a.cfg.Clone()
+	p := cfg.FindLocalApp(launchers[0].ID)
+	p.URL = "https://changed.example.test/"
+	launchers, changed = matchingLaunchers(cfg, d, item)
+	if !changed || len(launchers) != 0 {
+		t.Fatal("changed project reused silently")
+	}
+	if current, ok := d.Site(first.ID); !ok || current.URL != first.URL {
+		t.Fatal("project edit overwrote saved site")
+	}
+}
+
+func TestLibraryEditorAndRecentViewHaveVisibleActions(t *testing.T) {
+	a := layoutApp(t)
+	tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true); a.libraryDialogs(c) }, 1120, 780)
+	tt.Frame()
+	if err := tt.Click("添加网站"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.libraryEditor.open {
+		t.Fatal("site editor absent")
+	}
+	a.libraryEditor.name, a.libraryEditor.url = "新门户", "https://new.example.test/"
+	if err := tt.Click("确认保存网站"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.libraryEditor.open || len(a.librarySnapshot().Shared.Sites) != 3 {
+		t.Fatal("save did not reach shared library", a.libraryEditor.err)
+	}
+	if err := tt.Click("显示最近网站"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.libraryRecent || !tt.HasText("成功启动浏览器后会显示在这里；不代表网站已经连通。") {
+		t.Fatal("recent empty state missing")
+	}
+}

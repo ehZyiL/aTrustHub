@@ -694,6 +694,9 @@ func (a *app) startLocalApp(id string) {
 		return
 	}
 	a.toast = fmt.Sprintf("已启动「%s」", profile.Name)
+	if profile.Mode == model.LocalAppBrowser {
+		a.browserOpened(profile.Name, profile.URL, profile.PointID, "")
+	}
 }
 
 func (a *app) reconcileLocalApps() {

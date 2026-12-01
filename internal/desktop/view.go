@@ -112,6 +112,7 @@ func (a *app) view(c *ui.Context) {
 	a.authenticationView(c)
 	a.localAppEditorView(c)
 	a.localAppDeleteView(c)
+	a.libraryDialogs(c)
 	a.certificateProbeView(c)
 	a.lanShareView(c)
 	a.drainLANDiscovery()

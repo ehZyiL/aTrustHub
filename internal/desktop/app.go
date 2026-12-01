@@ -51,6 +51,12 @@ type app struct {
 	userLibraryOnce    sync.Once
 	libraryCache       library.Document // UI-thread snapshot, refreshed by persisted revision.
 	libraryCacheCode   string
+	libraryRecent      bool
+	libraryListOpen    bool
+	libraryListPage    int
+	libraryEditor      siteEditorDraft
+	libraryOpening     siteOpenDraft
+	libraryDeleting    string
 	// lanShare owns A's 局域网分享 lifecycle; lanShareUI and relayImport are its
 	// panel drafts (UI thread only).
 	lanShare      relayclient.Controller

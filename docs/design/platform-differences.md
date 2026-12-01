@@ -76,7 +76,7 @@
 | 服务连通性检查 | 资源详情提供测试 | 已有“检查服务 TCP 连接”，最多 4 个明确目标；不验证 HTTP、登录权限或 Android 应用接管是否生效 |
 | 路由预览 | 路由 / DNS 视图及策略管理 | 开发工具中可查 TCP / UDP / DNS，显示动作、目标、原因和归属 |
 | 出口组、DNS 默认归属、拨号预算 | 有编辑入口 | 没有完整配置展示与编辑入口；仍复用共享路由引擎，不能写成核心完全没有策略能力 |
-| 网站入口 | 简单模式磁贴；网关发布网站与保存的浏览器项目合并去重 | 独立收藏、最近使用、临时地址；首页展示常用网站 |
+| 网站入口 | 简单/完整模式有收藏/最近与分页网站管理，多个本机启动项目可选择；网关资源仍为独立页面 | 独立收藏、最近使用、临时地址；首页展示常用网站 |
 | 浏览器 | 启动本机 Chrome / Edge / Chromium，使用代理和独立配置目录 | 用户选择外部浏览器；校验实际接管范围，允许明确确认后调整范围并打开 |
 | 业务访问记录 | 成功 / 失败筛选、实际出口和路由详情 | 没有对应业务访问记录界面；操作诊断不等同于访问日志 |
 | 操作诊断 | 运行日志、TUN 日志、复制入口 | 最多 200 条，中文说明、聚合、严重级、失败筛选；导出原始 `time/operation/code` 到下载目录 |
@@ -142,7 +142,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 | 核心配置 | 数据目录 `config.json` | `noBackupFilesDir/app-core/config.json` | 共用 `model.Config` 与 `store.Open`，当前 `version=1`，顶层为 `version/settings/points/localApps`；允许的值与默认值不同 |
 | 接入点元数据 | `points[]` | 同一结构 | 名称、协议、地址、账号、认证方式、DNS、证书指纹等字段共用；移动端另有限长、ID、数量与功能校验；不含网关密码/TOTP |
 | 路由策略 | `settings` 中的出口组、规则、DNS 绑定、预算 | 同一配置模型，缺少桌面的编辑界面 | 数据结构共用不等于有同等 UI，也不表示存在已验收的导入流程 |
-| 网站与收藏 | 运行入口仍用 `localApps`；首次开启资料库会把合法网站元数据迁到 `user-library.json`，保留本机项目关联 | 界面仍使用 `website-shortcuts.json`；Go 核心具备新资料库和迁移命令，宿主接线待完成 | 共同 schema 已定义，收藏/最近界面尚未全部切换，不代表已支持同步 |
+| 网站与收藏 | `user-library.json` 记录收藏和本机最近，原 `localApps` 保留项目启动配置 | 界面仍使用 `website-shortcuts.json`；Go 核心具备新资料库和迁移命令，宿主接线待完成 | 共同 schema 已定义，Android 尚未切换，不代表已支持同步 |
 | 外观 / 常用点 | 外观在 `settings.appearance/theme`；多个置顶存于 `user-library.json.shared.pointPreferences` | `hub-presentation` SharedPreferences 的 `dark-theme/pinned-point` | 当前活动存储仍不同；Android 将迁移单置顶到共同资料库 |
 | 自动恢复 / 应用范围 | 桌面配置中的相关开关与本机项目 | `recovery-intent.json`，含恢复意图、接入点 scope、包名范围 | 不同；Android 包名与桌面进程路径不可直接替代 |
 | 网关凭据 | 系统凭据库；兼容旧 `secrets.json` | 内存或 `secret-vault/*.bin` 加密文件 | 不同；Android 密文依赖本机 Keystore、安装标识和接入点 scope，拷文件不能在 PC 解密 |
@@ -185,11 +185,11 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 以下建议基于现有两端实现，按减少重复操作、缩短失败后的处理路径来评估；它们不是已实施承诺。
 
 已选定的 PC 最近使用、常用点置顶、统一搜索，以及 Android 业务失败详情和共同数据格式，见
-[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。Go 资料库、迁移器和核心命令已加入；PC 多点置顶已接入，收藏/搜索与 Android 详情仍待完成。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[快捷入口](../../internal/desktop/shell_launcher.go)、[交互测试](../../internal/desktop/library_view_test.go)。
+[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。Go 资料库、迁移器和核心命令已加入；PC 置顶、收藏/最近已接入，统一搜索与 Android 详情仍待完成。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[交互测试](../../internal/desktop/library_sites_test.go)。
 
 | 体验能力 | 现有差异 | 可借鉴方向与用户收益 |
 |---|---|---|
-| 收藏 + 最近使用 | Android 有明确收藏、最近打开时间、编辑与搜索；PC 有网站磁贴和浏览器项目，但没有同等收藏模型 | PC 优先补收藏/最近列表，常用服务无需反复找；保留现有浏览器项目的启动能力 |
+| 收藏 + 最近使用 | PC 已接入独立收藏/最近列表与项目关联，Android 仍使用旧网站文件 | PC 操作/失败语义和视图测试通过；Android 同格式接线与真实浏览器验证待完成 |
 | 常用接入点置顶 | Android 仍为单置顶；PC 已接入多点置顶和离线快捷入口 | PC 视图测试通过；Android 多置顶与三桌面实机体验待验 |
 | 首页直接打开常用网站 | Android 首页展示最多 8 个收藏/最近网站；PC 简单模式已有最多 8 个网站磁贴，但来源和排序不同 | 统一“我常用什么”的排序语义；PC 已有入口，无需重新造一个首页 |
 | 同一处搜索网站与网关服务 | Android 服务页搜索用户网站、服务名称和地址；PC 本机项目、资源分属不同页面 | PC 可增加统一查找入口，减少猜测服务属于哪个页面 |

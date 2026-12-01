@@ -385,7 +385,7 @@ jobs:
           esac
           bundle="connect-hub/build/connect-hub-macos-$TARGET_ARCH/Connect Hub.app/Contents/MacOS"
           for component in connect-hub core/connect-hub-worker core/connect-hub-relay; do
-            lipo -verify_arch "$macho_arch" "$bundle/$component"
+            lipo "$bundle/$component" -verify_arch "$macho_arch"
           done
 
       - name: 上传 macOS 产物 (DMG 与便携包)

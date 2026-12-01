@@ -58,8 +58,11 @@ func (a *app) openLoginDevTools() {
 	p.OpenDevTools()
 }
 
-func (a *app) start() {
+func (a *app) start(restoreEnvironment func()) {
 	a.createWindow()
+	// GIO now has its local backend. Restore before connections can launch
+	// authentication browsers or other applications in background goroutines.
+	restoreEnvironment()
 
 	// ZJU-Connect logs through the standard logger. Show its lines in the
 	// app's own log panel, with the time the bus adds, not two timestamps.

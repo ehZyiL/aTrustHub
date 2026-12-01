@@ -282,7 +282,6 @@ type app struct {
 
 // Run starts the Connect Hub desktop application.
 func Run() {
-	prepareDesktopEnvironment()
 	// 软内存上限：将异常膨胀线设为 128MB，GOGC 适度设为 80，兼顾 CPU 调度与堆常驻规模。
 	debug.SetMemoryLimit(memoryLimitBytes)
 	debug.SetGCPercent(80)
@@ -301,6 +300,8 @@ func Run() {
 		}
 		return
 	}
+	restoreEnvironment := prepareDesktopEnvironment()
+	defer restoreEnvironment()
 	mygo.App.SetName(appName)
 	mygo.App.SetVersion(version)
 	if !mygo.App.RequestSingleInstanceLock() {
@@ -318,7 +319,9 @@ func Run() {
 		}
 	})
 	mygo.App.OnSecondInstance(func([]string, string) { a.showWindow() })
-	mygo.App.WhenReady(a.start)
+	mygo.App.WhenReady(func() {
+		a.start(restoreEnvironment)
+	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		// Cmd+Q and the Dock's 退出 land here too. Ask once, then let the
 		// confirmed quit through. If a dialog is already open the request came

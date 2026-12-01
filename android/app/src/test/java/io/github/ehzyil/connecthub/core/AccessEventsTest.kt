@@ -58,4 +58,35 @@ class AccessEventsTest {
             assertThrows(CoreFailure::class.java) { parseAccessPage(root) }
         }
     }
+
+    @Test fun publicTrafficPreservesManagedEvidenceAcrossPagesAndRuns() {
+        val source = parseAccessPage(fixture())
+        for ((outcome, limit) in listOf("failure" to 200, "recovered" to 50)) {
+            val managed = source.events.first { it.outcome == outcome }.copy(sequence = 1, eventID = "fixture-run:1")
+            val initial = source.copy(nextCursor = 1, lastSequence = 1, events = listOf(managed))
+            for (restart in listOf(false, true)) {
+                var state = mergeAccessPage(AccessSnapshot(), initial)
+                val run = if (restart) "new-run" else initial.runID
+                val public = (2L..(limit * 2L + 1)).map {
+                    managed.copy(runID = run, sequence = it, eventID = "$run:$it", managed = false)
+                }
+                for (chunk in public.chunked(32)) {
+                    state = mergeAccessPage(state, initial.copy(runID = run, nextCursor = chunk.last().sequence,
+                        lastSequence = public.last().sequence, events = chunk, reset = restart && state.runID != run))
+                }
+                assertEquals(limit, state.events.size)
+                assertEquals(managed, state.events.single { it.managed })
+                assertTrue(state.events.zipWithNext().all { (a, b) -> a.sequence < b.sequence })
+                val latest = public.last().sequence + 1
+                val newManaged = (latest until latest + limit).map {
+                    managed.copy(runID = run, sequence = it, eventID = "$run:$it")
+                }
+                for (chunk in newManaged.chunked(32)) {
+                    state = mergeAccessPage(state, initial.copy(runID = run, nextCursor = chunk.last().sequence,
+                        lastSequence = newManaged.last().sequence, events = chunk))
+                }
+                assertEquals(newManaged, state.events)
+            }
+        }
+    }
 }

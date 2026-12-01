@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/accesslog"
 	"github.com/ehzyil/connect-hub/internal/appcore"
 	"github.com/ehzyil/connect-hub/internal/coreipc"
 	"github.com/ehzyil/connect-hub/internal/model"
@@ -196,6 +197,10 @@ func TestServiceProbeUsesBoundAuthorizationAndHonorsDisable(t *testing.T) {
 	message.Payload, _ = json.Marshal(map[string]string{"applicationId": "app1"})
 	if result, err := probeService(context.Background(), service, message); err != nil || len(result.Targets) != 1 || result.Targets[0].Connected || session.strict.Load() != 4 || session.ordinary.Load() != 0 {
 		t.Fatal("published metadata was used as a public network grant")
+	}
+	events, err := service.AccessEvents().Page(accesslog.PageRequest{})
+	if err != nil || len(events.Events) != 1 || events.Events[0].ErrorCode != "policy_blocked" || events.Events[0].Entry != "service_probe" || events.Events[0].Attempts[0].ErrorCode != "policy_blocked" {
+		t.Fatal("service probe lost the typed authorization failure", events, err)
 	}
 	if _, err := service.Commit(status.DesiredRevision, func(cfg *model.Config) error { cfg.Points[0].DisabledApps = []string{"app0"}; return nil }); err != nil {
 		t.Fatal(err)

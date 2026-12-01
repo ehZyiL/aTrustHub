@@ -95,7 +95,13 @@ internal fun mergeAccessPage(old: AccessSnapshot, page: AccessPage): AccessSnaps
     val retained = if (cleared || page.reset && sameRun) old.events.filter { it.runID != page.runID } else old.events
     val merged = (retained + page.events).distinctBy { it.eventID }
     // Both current and previous runs share one memory cap. Success/cancel never enter it.
-    val bounded = (merged.filter { it.outcome == "failure" }.takeLast(200) + merged.filter { it.outcome == "recovered" }.takeLast(50))
+    // Match the core's retention priority, including already-read previous runs.
+    fun retain(outcome: String, limit: Int): List<AccessEvent> {
+        val bucket = merged.filter { it.outcome == outcome }
+        val managed = bucket.filter { it.managed }.takeLast(limit)
+        return managed + bucket.filter { !it.managed }.takeLast(limit - managed.size)
+    }
+    val bounded = (retain("failure", 200) + retain("recovered", 50))
         .toSet().let { allowed -> merged.filter { it in allowed } }
     return AccessSnapshot(true, true, page.runID, page.clearEpoch, page.nextCursor, bounded,
         page.gap || old.gap && sameRun && !cleared, "")

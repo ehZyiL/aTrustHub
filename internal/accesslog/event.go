@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	relaycontract "github.com/ehzyil/connect-hub/internal/relay/contract"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
 	"golang.org/x/net/idna"
 )
@@ -187,6 +188,26 @@ func ErrorCode(err error) string {
 		return "refused"
 	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
 		return "unreachable"
+	}
+	var relayError *relaycontract.Error
+	if errors.As(err, &relayError) && relayError != nil {
+		switch relayError.Code {
+		case relaycontract.CodeDialTimeout:
+			return "timeout"
+		case relaycontract.CodeResourceDenied, relaycontract.CodeDNSUnauthorized, relaycontract.CodeInvalidCredentials:
+			return "policy_blocked"
+		case relaycontract.CodeStaleResources, relaycontract.CodeShareClosed, relaycontract.CodeSessionExpired:
+			return "resource_changed"
+		case relaycontract.CodeVPNUnavailable:
+			return "gateway_offline"
+		case relaycontract.CodeBusy:
+			return "flow_limit"
+		case relaycontract.CodeProtocolUnsupported:
+			return "unsupported"
+		}
+		// TargetUnreachable is a generic upstream failure in this contract;
+		// its message cannot prove an IP reachability or refusal diagnosis.
+		return "connect_failed"
 	}
 	r := workeripc.ConnectionResult(nil, err)
 	if workeripc.ValidFlowResult(r) {

@@ -96,3 +96,23 @@ func TestBoundPublicFailureDoesNotBecomeManagedByLauncherBinding(t *testing.T) {
 		t.Fatal("bound public failure was called managed", p)
 	}
 }
+
+func TestPublicUDPDoesNotEvictUnreadManagedFailure(t *testing.T) {
+	session := routeTestSession("B")
+	session.dial = func(context.Context) (net.Conn, error) { return nil, syscall.ECONNREFUSED }
+	m := routeTestManager(t, model.DefaultSettings(), session)
+	events := accesslog.New("run")
+	m.accessObserver = events
+	_, _ = m.Dial(context.Background(), "tcp", "b.test:443")
+	ctx := WithOriginalDial(context.Background(), func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("public UDP should remain unsupported")
+		return nil, nil
+	})
+	for range accesslog.MaxFailures {
+		_, _ = m.DialCapturedUDP(ctx, "192.0.2.99:443")
+	}
+	page, err := events.Page(accesslog.PageRequest{ManagedOnly: true})
+	if err != nil || len(page.Events) != 1 || page.Events[0].Target.Host != "b.test" || !page.Gap {
+		t.Fatal("public UDP displaced unread intranet failure", page, err)
+	}
+}

@@ -138,12 +138,21 @@ func (s *Store) Observe(e Event) {
 		}
 	}
 	if count > limit {
+		oldest := -1
 		for i, old := range s.events {
 			if old.Outcome == e.Outcome {
-				s.remove(i)
-				break
+				if oldest < 0 {
+					oldest = i
+				}
+				// Public traffic must not evict evidence of managed failures
+				// before a foreground client has had a chance to read it.
+				if !old.Managed {
+					oldest = i
+					break
+				}
 			}
 		}
+		s.remove(oldest)
 	}
 	for s.bytes > MaxCacheBytes {
 		s.remove(0)

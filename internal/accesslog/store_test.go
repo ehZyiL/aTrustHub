@@ -8,14 +8,71 @@ import (
 	"net"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	relaycontract "github.com/ehzyil/connect-hub/internal/relay/contract"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
 )
+
+func TestPublicTrafficCannotEvictManagedEvidence(t *testing.T) {
+	for outcome, limit := range map[string]int{"failure": MaxFailures, "recovered": MaxRecovered} {
+		t.Run(outcome, func(t *testing.T) {
+			s := New("run")
+			s.Observe(sample(outcome))
+			public := sample(outcome)
+			public.Managed = false
+			for range 2 * limit {
+				s.Observe(public)
+			}
+			p, err := s.Page(PageRequest{ManagedOnly: true})
+			if err != nil || len(p.Events) != 1 || p.Events[0].Sequence != 1 || !p.Gap || p.NextCursor != s.sequence || len(s.events) != limit {
+				t.Fatal("public flood displaced managed evidence or lost the gap", p, err)
+			}
+			for range limit {
+				s.Observe(sample(outcome))
+			}
+			before := slices.Clone(s.events)
+			s.Observe(public)
+			if !reflect.DeepEqual(before, s.events) || s.bytes > MaxCacheBytes {
+				t.Fatal("a full managed bucket must drop new public evidence within the same cap")
+			}
+			p, _ = s.Page(PageRequest{Cursor: s.sequence - 1})
+			if !p.Gap || p.EvictedThrough != s.sequence || p.NextCursor != s.sequence || len(p.Events) != 0 {
+				t.Fatal("immediate public eviction lost cursor gap", p)
+			}
+		})
+	}
+}
+
+func TestRelayErrorsUseCodesWithoutParsingMessages(t *testing.T) {
+	for code, want := range map[relaycontract.Code]string{
+		relaycontract.CodeDialTimeout: "timeout", relaycontract.CodeResourceDenied: "policy_blocked",
+		relaycontract.CodeDNSUnauthorized: "policy_blocked", relaycontract.CodeInvalidCredentials: "policy_blocked",
+		relaycontract.CodeStaleResources: "resource_changed", relaycontract.CodeShareClosed: "resource_changed",
+		relaycontract.CodeSessionExpired: "resource_changed", relaycontract.CodeVPNUnavailable: "gateway_offline",
+		relaycontract.CodeBusy: "flow_limit", relaycontract.CodeProtocolUnsupported: "unsupported",
+		relaycontract.CodeTargetUnreachable: "connect_failed", relaycontract.Code("unknown"): "connect_failed",
+	} {
+		err := fmt.Errorf("wrapped: %w", relaycontract.NewError(code, "timeout refused password=secret"))
+		if got := ErrorCode(err); got != want {
+			t.Fatalf("%s: got %s want %s", code, got, want)
+		}
+		s := New("run")
+		_, op, _ := Begin(context.Background(), s, "connect", "service_probe", "tcp", "portal.test:443")
+		op.AddAttempt("point", 1, "v1", time.Millisecond, err)
+		op.Finish(err)
+		page, _ := s.Page(PageRequest{})
+		encoded, _ := json.Marshal(page)
+		if len(page.Events) != 1 || page.Events[0].ErrorCode != want || page.Events[0].Attempts[0].ErrorCode != want || strings.Contains(string(encoded), "secret") {
+			t.Fatal("typed error classification leaked or lost its code", page)
+		}
+	}
+}
 
 func sample(outcome string) Event {
 	return Event{Kind: "connect", Entry: "tun", Outcome: outcome, Stage: "connect", ErrorCode: "refused", Target: ParseTarget("tcp4", "portal.test:443"), Managed: true}

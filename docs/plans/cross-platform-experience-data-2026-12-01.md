@@ -10,10 +10,10 @@
 |---|---|---|
 | P0 公共契约 | `bfb92ff`、`fd25991`、`f378030`；[library/model.go](../../internal/library/model.go)、Go/Kotlin 共读资料/URL/业务事件/搜索匹配 fixture；[portable.go](../../internal/appcore/portable.go) 白名单投影及 [portable_draft.go](../../internal/appcore/portable_draft.go) 离线转换；[两设备往返测试](../../internal/androidcore/portable_test.go) 保留网站/置顶/稳定引用及未确认指纹 | 本轮不提供正式导入/同步 UI；临时审阅对象不等同于运行时持久库 |
 | P1 存储与迁移 | `bfb92ff` Go 事务与迁移器；PC 启动迁移；Android [UserLibrary.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/UserLibrary.kt) 只读预览/分页，Service 唯一核心写入、多点置顶、旧源备份、失败重试；原 Kotlin 写入方已移除 | Android 设备升级/旋转/恢复验收；迁移中断真实设备验证 |
-| P2 PC 入口 | `dcc0251` 多点置顶；`122b283` 首页收藏/最近、完整分页、编辑/删除/清空、成功启动统一记最近；本机项目候选匹配和显式关联；已接 P3 入口 | 三平台真实浏览器与窗口验证 |
-| P3 统一搜索 | [catalog.go](../../internal/catalog/catalog.go) 纯索引；[catalog_view.go](../../internal/desktop/catalog_view.go) 后台构建/版本失效/分页；简单模式入口与多来源服务详情、启停、明确 TCP 检查；[视图测试](../../internal/desktop/catalog_view_test.go)、最小窗口与 race 通过；Kotlin 共读 [匹配样例](../../internal/catalog/testdata/matching-contract.json) | 三平台真实窗口和大量资源实机验收 |
+| P2 PC 入口 | `dcc0251` 多点置顶；`122b283` 首页收藏/最近、完整分页、编辑/删除/清空、成功启动统一记最近；本机项目候选匹配和显式关联；Linux 原生窗口与真实 Chrome 的隔离冒烟通过，见下方环境记录 | Windows/macOS 窗口与浏览器；三平台完整交互及真实网关验收 |
+| P3 统一搜索 | [catalog.go](../../internal/catalog/catalog.go) 纯索引；[catalog_view.go](../../internal/desktop/catalog_view.go) 后台构建/版本失效/分页；简单模式入口与多来源服务详情、启停、明确 TCP 检查；[视图测试](../../internal/desktop/catalog_view_test.go)、最小窗口与 race 通过；Kotlin 共读 [匹配样例](../../internal/catalog/testdata/matching-contract.json)；Linux 原生窗口确认收藏/服务合并展示 | Windows/macOS 原生窗口，以及大量资源和真实输入/滚动验收 |
 | P4 业务失败 | [accesslog](../../internal/accesslog/event.go) 共同终态、200/50 分桶缓存/48 KiB 分页/淘汰水位；路由重试合并、DNS 错误响应、映射/限额采集；[Android 页面](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/AccessFailuresPage.kt) 摘要/详情/当前状态操作/脱敏导出；Go/Kotlin 共读事件 fixture | 实际 TUN 失败、前后台/重启/清空与导出设备验收；没有可信 serviceId 时不提供历史事件直接探测 |
-| P5 验收 | Go 完整单测、build/vet、内核测试、协议生成与格式检查通过；`accesslog/library/appcore/catalog/androidcore/workeripc/vpn` race 通过；Windows amd64/macOS arm64 交叉编译通过；Android 脚本 20 项；标准 `android.sh test --variant all --development` 的 100 项 JVM 测试（0 失败/跳过）、两种 lint（0 错误）、debug/unsigned release APK、测试 APK、双层收据校验通过 | 当前仅 development 来源，非发行批准；ADB 未连接设备，升级/旋转/真实 TUN/导出及桌面三平台真实窗口和浏览器验收尚未执行 |
+| P5 验收 | Go 完整单测、build/vet、内核测试、协议生成与格式检查通过；`accesslog/library/appcore/catalog/androidcore/workeripc/vpn` race 通过；Windows amd64/macOS arm64 交叉编译通过；Android 脚本 20 项；标准 `android.sh test --variant all --development` 的 100 项 JVM 测试（0 失败/跳过）、两种 lint（0 错误）、debug/unsigned release APK、测试 APK、双层收据校验通过；补充 Linux 原生窗口/Chrome 隔离冒烟 | 当前仅 development 来源，非发行批准；ADB 未连接设备，升级/旋转/真实 TUN/导出及桌面完整用户流程仍待实机验收 |
 
 当前实施补充：最近项增加 `actionId` 以保证打开动作重试幂等；迁移记录保存源摘要、源 ID 与跳过原因；
 PC 增加本机 `launch.bind` 意图，服务端复核当前项目 URL/点与网站相符后才关联，不改变项目配置；
@@ -385,6 +385,20 @@ P4 的终态归类和 P1 的迁移是主要风险，应各自形成可回退提�
 development 原因是工作区已有 `.unipi/config/settings-version.json` 未跟踪工具文件；没有删除或提交该文件。
 原生收据标记 `development=true`，APK 收据维持 `release_approved=false`。APK 位于
 `android/app/build/outputs/apk/debug/app-debug.apk` 与 `android/app/build/outputs/apk/release/app-release-unsigned.apk`。
+
+Linux 补充冒烟（源码 `c5e9414`，仅文档较代码提交 `0699797` 更新）：使用仓库外 Go overlay 诊断入口，
+在实际图形会话创建 mygo 原生窗口，调用生产资料/搜索/浏览器方法。`CONNECT_HUB_HOME`、框架窗口状态、
+`XDG_CONFIG_HOME` 和浏览器临时资料均隔离，未启动提权助手或改变系统网络。
+使用固定测试连接器提供两个接入点和服务摘要，实际 Chrome 访问回环 HTTP 测试页；因此不证明真实网关认证、隧道转发或人工点击流程。
+
+- 880×600 窗口展示两个离线置顶入口；720×520 简单模式窗口正常渲染。
+- 搜索 `portal` 得到一条同时保留收藏和发布服务来源的结果，截图确认对应操作可见。
+- 通过 `openLibraryWebsite` 实际启动 Chrome，测试 HTTP 服务收到目标请求；共同资料库只增加一条绑定网站的最近记录。
+- 清空最近不删除两个已保存网站；重新打开资料服务后两个置顶保持。
+- 四张窗口截图已逐一检查；浏览器通过其独立调试连接正常关闭，临时浏览器资料和测试进程均已清理。
+
+临时诊断源码、overlay 与四张截图保留在 `/tmp/connect-hub-linux-experience-s1Ma8J/`，不属于发行产物，
+该目录可能被系统清理。此项补充了 Linux 窗口/浏览器的实际运行证据，不替代全部用户流程和跨平台验收。
 
 剩余验收需连接 Android 测试设备，并提供 Windows/macOS 运行环境及测试网关。当前 `adb devices` 没有设备。
 设备流程仍必须使用 `scripts/android.sh device-test` 的备份路径；没有执行卸载或修改用户数据。

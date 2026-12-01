@@ -611,4 +611,29 @@ R3 独立证据 `/tmp/startup-r3-standards-MlWZs4/evidence.json` 和 `/tmp/conne
 | 工程门禁 | `bash scripts/build.sh -development -action check` 通过，工具链、内核、协议与模块锁未改变 |
 | 默认 Wayland 补测 | 临时离线实例 0.30 秒完成 `xdg_toplevel` 创建、configure 确认和首个窗口 buffer 提交；证据 `/tmp/connect-hub-wayland-startup-pe2zy3e8/`。该补测不替代 XWayland 的正常关窗验收 |
 
-当前状态：**三轮审查与测试通过，待最终 Linux 包验收，不标记完成**。真实网关、Android 设备和其他桌面系统原生验收仍沿用此前待验边界。
+最终交付包：`build/connect-hub-linux-amd64-20261201-startup-67daf5d/` 及同名 `.tar.gz`。
+由官方 `scripts/package-linux.sh` 一次构建全部组件，源码提交 `67daf5dbf402d3b0a532952bf5ef3b04c70507e5`，
+内核仍锁定 `ad9e76b9f8088b11e763e2bbdf192f5446cec9f0`；manifest 为 `development: true`，原因是保留未跟踪工具状态 `.unipi/`。
+旧交付包保留，不混用或替换其中组件。
+
+| 最终包验收 | 实际结果 |
+|---|---|
+| 简单模式 | 对最终包执行 `test-linux-startup.py --timeout 8 --mode simple`：0.34 秒映射 880×600 窗口，正常关窗、退出码 0 |
+| 完整模式 | 同脚本 `--mode full`：0.27 秒映射 880×600 窗口，正常关窗、退出码 0 |
+| Wayland | 对最终主程序使用隔离离线配置，0.50 秒完成原生窗口 configure 和首帧 buffer 提交；证据 `/tmp/connect-hub-wayland-final-laq7qsnv/`。该补测结束清理的是自建离线进程，不作为正常关窗证据 |
+| 组件和归档 | `sha256sum -c SHA256SUMS` 全部通过；tar 中所有文件逐一与目录内容比对一致，worker IPC 自检通过 |
+| 页面与环境回归 | 最终源码执行 `go test ./internal/desktop -run 'Test(CommonWebsites\|Services\|RecentWebsite\|WebsiteMenu\|GatewayRows\|ServiceSearch\|EnabledFilter\|DesktopRuntime)' -count=1` 通过，0.420 秒 |
+
+压缩包 SHA-256：`debb3366bf38cf25dfbdce10494d276c9a2ac09431d39e996a9776c451f688b5`。
+额外尝试的原生页面自动操作连续三次未能从同一窗口截帧确认页面变化，按三次失败规则停止该验证路径，**不记为通过**；
+页面行为证据仍为 §11 及本节的生产视图事件测试。窗口实际显示、正常退出则使用上述最终包独立测试，不依赖截帧变化。
+
+本次修改文件：`internal/desktop/app.go`、`internal/desktop/window_lifecycle.go`、
+`internal/desktop/runtime_environment.go`、`internal/desktop/runtime_environment_test.go`、
+`scripts/test-linux-startup.py`、`README.md`、`docs/LINUX-QUICKSTART.md`、`docs/DEVELOPMENT.md` 及本文件。
+同时核对了 `internal/desktop/catalog_view.go`、`library_sites.go`、`services_parity_test.go`、`pagenav.go`、`view.go`、
+`settings_view.go`、`tray_shared.go`，Android 的 `HubScreen.kt`、`ServicesPage.kt`，以及 `internal/model/model.go`、
+`internal/store/store.go`、`internal/library/model.go`、`internal/vpn/manager.go`、`scripts/package-linux.sh`、`AGENTS.md`。
+
+当前状态：**Linux 启动阻断修复、三轮审查、要求的自动化测试和最终包窗口验收已完成**。
+原生页面点击补测未完成；真实网关、Android 设备和其他桌面系统原生验收仍沿用此前待验边界。

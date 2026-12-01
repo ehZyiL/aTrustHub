@@ -428,7 +428,8 @@ GitHub Actions 自动化流水线：
 
 - [build.yml](../.github/workflows/build.yml)：推送 `v*` 标签或手动 `workflow_dispatch` 触发；
   Windows（package-windows + Chocolatey 装 NSIS 出 Setup）、Linux（package-linux）、
-  macOS（`arm64`/`amd64` matrix，package-mac 出 DMG + tar.gz）三个 job 并行，最后汇集发布 Release。
+  macOS（`arm64` 用 `macos-latest`，`amd64` 用 `macos-15-intel`，package-mac 出 DMG + tar.gz）
+  及 Android 候选构建并行，最后汇集发布 Release。Intel 构建使用独立 runner 标签，避免两种架构均等待 ARM runner。
 - [android-core.yml](../.github/workflows/android-core.yml)：`android/**`、`cmd/app-core/**`、`cmd/android-probe/**`、
   `internal/**`、`scripts/android.*`、`packaging/build-inputs.json`、内核子模块等路径的 PR 触发；
   跑共享核心 `-race` 测试、`scripts/test_android.py` 与 `./scripts/android.sh test --variant all`，并上传 APK 与收据。

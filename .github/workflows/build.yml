@@ -319,11 +319,15 @@ jobs:
 
   build-macos:
     name: 构建 macOS 应用程序 (${{ matrix.arch }})
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, amd64]
+        include:
+          - arch: arm64
+            runner: macos-latest
+          - arch: amd64
+            runner: macos-15-intel
     steps:
       - name: 检出 Connect Hub (主仓库)
         uses: actions/checkout@v4

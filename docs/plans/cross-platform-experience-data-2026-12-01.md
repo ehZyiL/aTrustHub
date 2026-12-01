@@ -1,0 +1,359 @@
+# 跨端体验与统一数据格式实施方案
+
+日期：2026-12-01。核实基线：`8f2b81f53ce022ecc748711814709ced64a9576c`。
+状态：**规划，尚未实施**。本文中的新文件、字段、接口、容量与验收项均为拟定设计。
+当前能力仍以 [平台差异](../design/platform-differences.md) 为准，不能用本方案作为已支持的证明。
+
+## 1. 目标与实现顺序
+
+本轮交付四项结果：
+
+1. PC 有收藏、最近使用的网站入口，以及离线仍可见的常用接入点置顶。
+2. PC 在同一处搜索已保存网站、最近打开的网站与网关发布的服务。
+3. Android 可查看实际访问的失败原因、出口尝试和处理入口。
+4. 两端使用同一份用户资料模型、JSON 字段和读写规则，为后续同步准备稳定身份、删除记录与迁移接口。
+
+建议先完成公共数据层与迁移，再接 PC 展示；业务失败采集使用独立工作包。
+本轮完成同步所需的数据契约与离线转换验证；账号、同步服务、自动上传、端到端加密及同步冲突 UI 留到同步功能立项。
+“最近使用”本轮指网站打开记录，常用接入点由用户主动置顶，不根据连接频次自动调整。
+
+## 2. 已核实的接入点
+
+| 当前事实 | 代码位置 | 对本方案的影响 |
+|---|---|---|
+| 两端共用 `Config`，顶层 `version/settings/points/localApps`；Android 有独立合法性校验 | [model.go](../../internal/model/model.go)、[control.go](../../internal/androidcore/control.go) `validateMobileConfig` | 保留运行配置与平台校验；不能把桌面配置文件直接当移动端同步包 |
+| 配置写入会推进 revision 并通过应用服务发布给 Manager | [store.go](../../internal/store/store.go) `Commit`、[appcore/config.go](../../internal/appcore/config.go) | 收藏与最近记录使用独立事务，避免一次打开网站引起运行配置重新应用 |
+| Android 网站独立存于 `website-shortcuts.json`；置顶一个点存于 SharedPreferences | [SiteStore.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/SiteStore.kt)、[HubScreen.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/HubScreen.kt) | 迁移文件与偏好，并将 Kotlin 写入改为核心命令 |
+| Android 已有统一服务搜索、收藏和打开后更新最近记录 | [ServicesPage.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/ServicesPage.kt)、[WebsiteLauncher.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/WebsiteLauncher.kt) | 保留操作习惯，替换数据来源；最近记录仍只表示浏览器打开动作成功 |
+| PC 网站项目属于 `LocalAppBrowser`，还包含本机执行路径、参数与工作目录 | [localapp.go](../../internal/model/localapp.go)、[desktop/localapps.go](../../internal/desktop/localapps.go) | 提取网站元数据，保留本机项目及其启动语义 |
+| PC 简单模式已有最多 8 个网站磁贴，完整模式快捷区展示在线点与运行中项目 | [dashboard_simple.go](../../internal/desktop/dashboard_simple.go)、[shell_launcher.go](../../internal/desktop/shell_launcher.go) | 扩展现有入口和排序，无须增加一个顶级页面 |
+| PC 当前资源查询只覆盖在线点的发布应用 | [apps_view.go](../../internal/desktop/apps_view.go) `allApps/appMatches` | 合并用户网站来源，离线仍能搜到自己的收藏 |
+| PC `appOpenURL` 会对单一后端地址猜测 HTTPS，Android 只接受明确 HTTP(S) 地址 | [browser.go](../../internal/desktop/browser.go)、[resources.go](../../internal/androidcore/resources.go) `publishedWebURL` | 新统一搜索明确区分网站与非 Web 服务，不能把数据库等结果全部做成“打开网页” |
+| `logRoute` 记录单次候选出口的结果；`LogBus.Upsert` 按文案去重 | [routing.go](../../internal/vpn/routing.go)、[route_events.go](../../internal/vpn/route_events.go)、[logbus.go](../../internal/vpn/logbus.go) | 新增独立结构化终态事件，不能解析现有中文日志作为契约 |
+| Android 应用服务构造 Manager 时没有接入桌面 LogBus | [appcore/service.go](../../internal/appcore/service.go) `Start`、[androidcore/control.go](../../internal/androidcore/control.go) `RunControl` | 需要实际接入采集器；仅增加一个 Kotlin 详情页面没有数据来源 |
+| DNS、映射地址与流量限额会在拨号前失败 | [dns.go](../../internal/androidcore/dns.go)、[captured.go](../../internal/vpn/captured.go)、[dataplane.go](../../internal/androidcore/dataplane.go) | 失败采集必须覆盖这些入口，不能只包住 `dialRoute` |
+| Worker 已有结构化 `FlowResult` 与校验 | [workeripc/flow.go](../../internal/workeripc/flow.go)、[vpn/flow.go](../../internal/vpn/flow.go) | 优先消费现有错误类别；首版以主模块改造为主，不预设需要升级内核协议 |
+
+沿用的仓库模式：[配置事务](android-r3-appcore-2026-11-27.md)、
+[Android 体验与持久化边界](android-usability-2026-11-28.md)、
+[桌面视图职责拆分](p6-desktop-followup-2026-11-27.md)。
+
+## 3. 统一什么数据
+
+### 3.1 三类数据与归属
+
+| 类别 | 共同格式与真源 | 后续同步边界 |
+|---|---|---|
+| 运行配置 | 继续使用 `model.Config` / `config.json`，由现有配置服务管理 | 同步适配器显式选字段，目标平台校验后生成本机配置 |
+| 网站、收藏、接入点置顶 | 新增共享 Go 用户资料库；两端同一 schema | 可成为同步内容，使用稳定 ID、变更标记和删除记录 |
+| 最近打开记录 | 同一 Go 模型，用户资料库的 `local.recents` | 首版只在本机；未来可显式选择同步，不随收藏默认上传浏览历史 |
+| 浏览器/程序路径、启动参数、Android 包名范围、自动恢复意图 | 继续由各平台原有存储管理；用户资料库只保存本机关联 ID | 不在默认同步投影中；换设备需重新绑定或选择 |
+| 网关运行资源、在线状态、业务失败事件 | 同一事件/摘要契约，运行时缓存 | 不作为用户资料同步；历史资源不能授予新设备访问权限 |
+| 密码、TOTP、会话、relay token/私钥、证书信任操作 | 沿用各自安全存储及授权流程 | 不放进通用资料库；Android Keystore 密文不能直接给 PC 使用 |
+
+统一格式不是要求所有平台产生相同配置值，也不是目录互拷。目标是同一类用户数据只定义一套字段和操作语义。
+网站 URL、内网地址和用户名虽然不是密码，仍属于用户数据；未来同步必须有明确范围与保护方式。
+
+### 3.2 用户资料库：独立文件，Go 单一写入方
+
+拟新增 `internal/library/`，负责类型、校验、原子存储、迁移与纯数据合并。
+桌面文件为 `<数据目录>/user-library.json`；Android 为 `noBackupFilesDir/app-core/user-library.json`。
+文件保留 `shared` 与 `local` 两个区，便于同一事务提交资料和本机身份映射；未来导出只读取显式白名单投影。
+
+拟定落盘示例（示例地址与 ID 为虚构）：
+
+```json
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "shared": {
+    "sites": [{
+      "id": "5b6f8d2031a947b4b1e9023466d4c087",
+      "name": "工作门户",
+      "url": "https://portal.example.test/",
+      "pointRef": "e65f4d3249744a858da589ea6befa420",
+      "favorite": true,
+      "createdAt": 1796054400000,
+      "updatedAt": 1796054400000,
+      "stamp": {"counter": 1, "actorId": "b8060d54d14e480caa30c0fd179d668d"}
+    }],
+    "pointPreferences": [{
+      "pointRef": "e65f4d3249744a858da589ea6befa420",
+      "pinned": true,
+      "pinnedAt": 1796054400000,
+      "stamp": {"counter": 2, "actorId": "b8060d54d14e480caa30c0fd179d668d"}
+    }],
+    "tombstones": []
+  },
+  "local": {
+    "actorId": "b8060d54d14e480caa30c0fd179d668d",
+    "nextCounter": 3,
+    "pointBindings": [{"pointRef": "e65f4d3249744a858da589ea6befa420", "localPointId": "a1b2c3d4e5f6"}],
+    "launchBindings": [{"siteId": "5b6f8d2031a947b4b1e9023466d4c087", "localAppId": "browser-project-1"}],
+    "recents": [{
+      "id": "a845781d10744534a02bda07a9225d85",
+      "siteId": "5b6f8d2031a947b4b1e9023466d4c087",
+      "name": "工作门户",
+      "url": "https://portal.example.test/",
+      "pointRef": "e65f4d3249744a858da589ea6befa420",
+      "lastOpenedAt": 1796054400000
+    }],
+    "migrations": {}
+  }
+}
+```
+
+字段与规则：
+
+- 新实体和 `actorId` 使用密码学随机的 128 位 ID；随机源失败则报告保存失败。现有 Android 网站 ID 保留，校验允许其 UUID 格式；运行配置的点 ID 不重写。
+- `pointRef` 是跨设备逻辑引用，`localPointId` 是当前 `config.points[].id`。两者通过本机映射关联；不能假设独立创建的同名点具有同一 ID。
+- 点绑定可增加 `profileHash/profileStamp`，跟踪可移植接入点字段的变化。hash 仅检测字段变化，不用作身份或信任证明；`ConnectionProfile` 导出该 stamp，用于未来接入点元数据的合并。
+- 新设备导入时保留 `pointRef`、分配本机 ID。按协议/地址/账号等找候选只能提出匹配建议；重复候选由用户确认，不按名称自动合并。映射与网站一起迁移。
+- `pointRef` 用于归类和展示，不强制出口、不授予权限。它为空或尚未绑定时显示“未关联本机接入点”；禁止默默选第一个点。启动绑定另走本机逻辑。
+- `shared.sites` 保存用户主动添加/收藏的记录。临时打开只产生 `local.recents`；取消收藏保留已保存网站，删除网站产生 tombstone 并清除本机对应最近记录与启动关联。
+- 新增/收藏时以规范化 URL + `pointRef` 检查重复。规范化只处理协议/主机大小写、默认端口等明确等价项，不重排 query、不删除 fragment、不改变路径大小写。不同接入点的相同 URL 不自动合并。
+- 网站只接受合法 HTTP(S)，缺协议补 HTTPS，拒绝 userinfo、控制字符和超长输入。统一 Go 校验是最终依据；Kotlin 的即时提示使用同一组契约样例验证。
+- 时间统一为 UTC Unix 毫秒，字段使用 lowerCamelCase；`createdAt/updatedAt` 用于展示，不能用设备时钟决定同步胜负。
+- 置顶首版支持多个点，按 `pinnedAt` 降序、`pointRef` 稳定打破同时间并列；非置顶保持原配置顺序。Android 旧的单一置顶转为一条记录。不增加拖拽排序。
+- 最近记录按 `lastOpenedAt` 降序；对同 URL + `pointRef` 更新一条。全量保留最多 100 条，淘汰最旧最近记录，不淘汰收藏。清空最近不清空收藏与置顶。
+- 最近项只携带可空 `siteId`，没有对应保存网站时展示自身的标题/URL 快照；收藏最近项时复用或创建共享网站，不把全部浏览历史批量变成收藏。
+- 建议首版上限：已保存网站 1,000 条、URL 4,096 字节、名称 256 个 Unicode 码点、文件 4 MiB。迁移超限返回明细并保留源文件，不能截断用户收藏。IPC 仍独立遵守 64 KiB 消息限制。
+
+`revision` 是本机资料库事务版本，与配置 revision、同步变更标记分别处理；资料库命令还校验核心实例 ID。
+写入采用锁内复制 → 校验 → 临时文件写入/同步/原子替换 → 发布快照，保存失败不改变内存快照。
+不得读取失败后覆盖空文件；未知 schema 保留文件、只读提示升级。
+schema 1 内不随意新增会在旧程序写回时丢失的持久字段，新增持久字段需保留未知字段或升级 schema。
+
+### 3.3 为同步预留的最小契约
+
+本轮实现格式和纯函数验证，不实现后台同步任务：
+
+1. 每条共享实体记录 `stamp={counter,actorId}`。本机修改递增逻辑计数；合并时先吸收远端最大计数，下一次本机写入再递增。按 counter、actorId 确定整条记录的顺序，合并具备幂等、交换与结合性。
+2. 同一条记录的并发修改采用整条记录的确定性胜出规则，首版不做字段级合并。未来同步 UI 必须能说明覆盖结果；这不是无损保存所有并发编辑。
+3. 删除保存 `{kind,id,deletedAt,stamp}`。同 ID 一旦删除，不接受旧设备的活动记录将它复活；用户恢复时创建新 ID。置顶取消使用 `pinned=false`，不删除偏好记录。
+4. 无同步确认机制前不自动回收 tombstone。达到容量限制时明确报告维护需求，不静默丢弃删除记录；后续由同步检查点决定回收。
+5. 最近记录采用同样字段定义，首版只在本机。以后启用同步需增加设备来源与清除历史的语义；不能仅按时间取最大值，否则清除后旧设备会把历史带回来。
+6. `local.actorId/bindings/launchBindings/migrations/recents` 不进入默认共享投影。复制整份库不是受支持的跨设备导入方式；新安装生成自己的 actorId。
+
+接入点元数据本身继续以 `config.json` 为真源，资料库不复制第二份可编辑地址/账号。
+拟在 `internal/appcore/portable.go` 定义 `ConnectionProfile` 投影与双向转换：
+`id=pointRef`，显式包含名称、协议、服务器、端口、用户名、认证方式、登录域、远端 DNS、内网域与健康检查目标等可移植元数据。
+转换在同一应用命令序列中获取配置与资料库快照；并发变化时重新获取，避免导出错位引用。
+配置提交成功后协调更新点绑定的 profileHash/profileStamp；若第二个文件保存失败，配置仍按原事务结果生效并提示资料更新失败。
+导出前必须将当前可移植字段与 hash 对齐，完成或重试该协调；未完成时拒绝导出，不能把新内容配上旧 stamp。
+因此这里不宣称 `config.json` 与资料库具有跨文件原子事务。启动补偿与故障注入必须验证中途退出的恢复。
+
+不直接序列化整个 `AccessPoint/Settings`：本机端口、自动连接、捕获方式、程序路径、恢复意图不得跟着导入；
+已有证书指纹只能作为待确认信息，不能自动建立信任；`lan_relay` 只能提示需重新配对，不能转移设备私钥或已授权状态。
+目标平台继续执行现有数量、字段与功能校验，例如 Android 最多 64 个接入点；失败需反馈明细，不截断成“成功”。
+路由策略虽然已有共同模型，涉及本地点 ID、默认出口与授权影响，后续同步需单独映射和确认，本轮不默认导入生效。
+本轮用两个临时数据目录测试这些转换和稳定引用，不增加正式导入/同步 UI，也不自动连接网关。
+
+### 3.4 读写接口与生命周期
+
+拟新增 `internal/appcore/library.go` 作为应用命令入口；桌面直接调用，Android 通过 `internal/androidcore/library.go` 转发。
+纯资料读取和保存不调用 Manager.Apply，不触发 VPN 授权、不自动恢复网络、不新建第二个 Manager。
+Android 核心尚未就绪时可以读取同文件的只读预览；写入等待 Service 的唯一核心就绪，不能退回 Kotlin 独立写文件。
+资料库损坏或迁移失败只使收藏/置顶编辑不可用并提供重试，不阻止原配置的连接、断开和停止操作。
+
+拟定能力 `user_library_v1`，命令：
+
+| 命令 | 行为与边界 |
+|---|---|
+| `library.page` | 按集合分页，默认 32、最多 64 项；同时按编码字节截到 48 KiB 内，返回 revision/cursor/hasMore；跨页版本变化重新读取 |
+| `library.mutate` | `site.upsert/site.delete/point.pin/recent.opened/recent.clear`；校验 instanceId 与 expectedLibraryRevision；服务端按命令修改，UI 不覆盖整份旧快照 |
+| `library.importLegacy` | 一次性导入受限旧 Android 对象，复用现有 object chunks；只有验证并保存后才返回迁移完成 |
+
+重复请求使用稳定实体 ID 与打开动作 ID/时间实现幂等；冲突返回最新版本，UI 重读后重试用户动作。
+迁移 source marker 与结果同一事务保存，不能出现“已标成功但没有数据”。
+coreipc 当前 v1 与 64 KiB/2 MiB 对象上限见 [protocol.go](../../internal/coreipc/protocol.go)。
+新增可选命令走能力协商；旧核心缺能力时显示不可用且禁止启动旧写入路径。若实施中改变现有消息语义，再同时升级两端协议及对应门禁，不能放宽检查。
+
+## 4. 旧数据迁移与回退
+
+### Android
+
+1. Kotlin 仅在迁移期间读取旧 `website-shortcuts.json` 与 `hub-presentation/pinned-point`，以受限对象传给 Go；只传置顶键，不复制整个 SharedPreferences。
+2. Go 在同一资料库事务内创建点引用映射：`favorite=true` 迁到共享网站；有 `lastOpened` 的记录生成最近记录；旧非收藏记录作为最近历史保留。ID、标题、URL、关联点和时间不重建为“现在”。
+3. 旧点已删除时保留网站及未绑定引用，不自动转移给其他点。原单置顶变为一条偏好；失效置顶不显示为可连接入口。
+4. 用 `android-sites-v1` 来源标识、源摘要与旧记录 ID 建幂等迁移记录；Go 持久化成功后切换到新库。进程在响应前退出，重试只会确认已有结果。
+5. 旧文件留作迁移备份，不再作为活动写入源；升级后的 Activity 重建、Service 重启均读新库。读坏文件时保留源文件并提供重试，不展示假成功。
+
+Android 首页的单一 `pinnedPoint` 状态同时改为多条偏好查询，切换某个点时不再清除其他点的置顶；两端排序规则一致。
+
+### PC
+
+1. 只提取 `LocalAppBrowser` 中合法、非空 HTTP(S) 地址，生成网站记录并标记收藏；不搬迁 TCP 转发、软件接管项目。
+2. 保存 `localAppId → siteId` 迁移来源和 `launchBindings`；同一 URL/点的多个项目可关联同一网站，但保留所有项目，启动存在多种设置时让用户选择本机项目，不随意采用其中一个。
+3. 旧项目没有使用时间，保持最近时间为空；不得按文件修改时间或迁移时刻伪造“最近使用”。非法/不适用地址保留在原项目，迁移报告跳过原因。
+4. 原 `LocalApps` 继续负责项目自身的名称、目标和本机启动配置；网站是独立用户记录，迁移仅发生一次。网站编辑不静默改项目，项目修改不覆盖用户已编辑的网站。
+5. 启动前比较绑定项目的当前 URL/点与网站：仍匹配才沿用项目设置；已变化时展示“本机启动配置已变化”，提供重新关联或普通网站打开。删除项目只清除本机绑定，不删除收藏。
+
+共同边界：不重写原点 ID，不修改凭据，不删除旧源文件。
+首次运行先提交核心配置，再建立新点引用；若两步间退出，下次以现有点 ID 幂等补建映射。
+删除本机接入点后，网站保留为未关联；置顶不再显示。未来“从所有设备删除”需独立动作，不能把本机清理隐式扩散到其他设备。
+
+回退到旧程序只能读迁移前的旧资料，无法看到升级后新增的收藏/置顶；保留新库使再次升级可恢复。
+不能在降级后自动重跑全量旧数据导入覆盖新库。升级/降级/重升测试必须覆盖这一点。
+
+## 5. PC：最近使用与常用接入点
+
+### 用户行为
+
+- 接入点卡片增加“置顶/取消置顶”。置顶列表与快捷区离线可见，按钮随状态显示“连接/处理中/断开”；点击卡片仍可定位详情。
+- 快捷区保留正在运行的本机项目动作；置顶且在线的点只显示一次。
+- 网站区提供“收藏/最近”。首页仍最多 8 项：收藏优先，同组按最近打开时间排序；未打开记录按名称与 ID 稳定排序。完整列表显示全部资料。
+- 从首页、统一搜索、网关 Web 服务和本机浏览器项目成功启动浏览器后，都经过同一个 `RecordOpened` 入口。
+- “启动成功”取 `openProxyBrowser` 或浏览器项目启动返回成功之后；缺浏览器、代理未就绪、取消、启动报错均不更新最近时间。已有进程不支持再次打开时，不伪造使用记录。
+- 记录保存失败时告知“已打开，但最近记录未保存”，保留打开结果，不为了记历史再次启动浏览器。
+- 收藏离线可查、可编辑；打开前解析本机启动配置并检查实际代理/接管状态，缺条件时给出明确入口。
+
+### 实现落点
+
+拟新增 `internal/desktop/library_view.go`、`library_actions.go`，将排序、过滤与状态推导留在可测试函数。
+接入 [dashboard_simple.go](../../internal/desktop/dashboard_simple.go)、[shell_launcher.go](../../internal/desktop/shell_launcher.go)、
+[access_view.go](../../internal/desktop/access_view.go) 与现有浏览器动作。
+保留简单模式统一代理、指定点浏览器项目的不同语义；不根据收藏 pointRef 偷换代理路径。
+
+## 6. PC：网站和网关服务统一搜索
+
+将现有“网关资源”页面扩展为“内网服务”，包含一个搜索框和“全部/收藏/最近/网关服务”筛选。
+首页提供进入同一搜索页的入口；“本机软件”保留程序、进程接管与转发管理。
+简单模式可以打开同一搜索面板，无须切换模式后才能搜索。
+
+拟新增共享纯逻辑 `internal/catalog/`：输入资料库与网关服务快照，输出可展示结果；不执行 DNS、探测、登录或拨号。
+Android 首轮保留现有服务分页 UI；公共 DTO、URL 判定和匹配样例可共用，避免为了 PC 搜索同时重写 Android 页面。
+
+| 结果来源 | 搜索内容 | 主操作 |
+|---|---|---|
+| 保存的网站 / 最近网站 | 名称、URL、关联点名称 | 打开、收藏/取消收藏、编辑；缺本机配置时引导选择 |
+| 网关发布的 Web 服务 | 名称、描述、发布地址、标签、点名称 | 详情、启停、检查、打开、收藏 |
+| 非 Web 网关服务 | 名称、明确目标地址/端口、标签、描述 | 详情、复制地址、检查、启停；不猜测为网站 |
+
+展示与正确性规则：
+
+1. 搜索忽略大小写与首尾空白，关键词匹配以上字段；名称精确/前缀匹配优先，再按收藏、最近时间、稳定 ID 排序。首版不引入全文搜索引擎或模糊搜索依赖。
+2. 已保存网站和最近列表按同一网站身份去重；同 URL + 同 pointRef 的网关结果可合并展示多个来源。多个网关或多个不同 serviceId 不能丢掉各自详情与启停动作。
+3. 网站的保存身份不依赖临时 serviceId。可记录来源提示，但网关资源换版本或重新编号后，收藏 URL 仍保留；每次操作重新查当前权威资源。
+4. 对网站与网关服务分别显示“已保存/最近打开/网关发布”“未关联/离线/未启用”等状态；来源不是授权标识。已保存网站即便关联已禁用服务，也不能通过另一条按钮绕过现有路由校验。
+5. 新搜索的 Web 操作只使用合法的明确发布地址或用户保存 URL，采用 Android `publishedWebURL` 的语义；PC 旧的猜测地址行为作为兼容差异单独检查，不能直接复用 `appOpenURL` 作为统一分类器。
+6. 页面刷新不触发连接或探测。显示版本对应点 ID、generation、resourceVersion；点击启停/检查/打开时重新验证，过期提示刷新，不对同名新服务执行旧动作。
+7. 离线时保留用户资料；动态服务只展示当前已加载的快照。加载未完成或摘要字段被截断时显示“不完整”，不能把搜索零结果写成“网关没有此服务”。
+8. 索引随资料库 revision 或资源 generation/version 改变重建；在后台计算、UI 线程发布结果。限定缓存大小并分页渲染，避免每次绘制遍历全部资源。
+
+验收数据规模沿用 Android 已有上限作为测试负载：每点 4,096、合计 16,384 条服务摘要；
+确定性单测覆盖截断标记，基准测试记录查询耗时与内存，真实窗口验证输入和滚动不会被构建索引阻塞。
+
+## 7. Android：业务失败详情
+
+### 7.1 能准确回答什么
+
+首版回答：“哪个域名/IP 的网络访问失败、发生在哪一步、尝试了哪些接入点、最后结果是什么、下一步能做什么”。
+这与“连接接入点失败”“保存设置失败”等操作诊断分开。
+
+能从当前路径扩展获得：DNS 归属/解析失败、路由阻断、网关离线、映射失效、连接超时/拒绝、资源变化、并发限额。
+不能据此声称获得：访问的完整 URL、HTTP 403/500、TLS/网页登录结果、每次 TUN 流量所属 Android 包名。
+TCP 建立只表示连接建立；UDP 通道就绪不等于有业务应答。
+浏览器在接管范围之外导致完全未进入核心的流量，也不会凭空产生业务失败事件。
+
+### 7.2 公共结构化事件
+
+拟新增 `internal/accesslog/` 定义事件、白名单错误类别与有界缓存，由 `vpn.ManagerOptions` 注入观察接口。
+桌面与 appcore 都能装配同一采集器；现有 LogBus 文本日志继续保留。
+事件观察器只能收取有界内存数据，不能在拨号路径做磁盘写入、IPC 或 UI 回调。
+
+拟定字段：
+
+| 字段 | 语义 |
+|---|---|
+| `schemaVersion/runId/sequence/eventId` | 契约版本、核心运行身份、单调序号与事件唯一身份 |
+| `startedAt/finishedAt/elapsedMs` | 墙钟时间用于展示，耗时用单调时钟计算 |
+| `kind/entry/outcome/stage/errorCode` | DNS/连接/UDP 准备，入口枚举、最终结果、失败阶段与稳定码；不传中文日志作为协议字段 |
+| `target` | 域名或 IPv4、端口、协议；已验证映射时还原原域名；没有可靠域名时明确显示 IP |
+| `managed/ruleId/plannedPointIds/actualPointId` | 是否属于受管访问、规则与计划/实际出口；这里的 pointId 是本机运行配置 ID |
+| `attempts` | 各次候选点、generation、resourceVersion、结果、错误码和耗时；限长并返回总尝试数与省略标记 |
+| `networkEpoch/tunEpoch` | 由知道这些值的宿主填入，区分换网与 TUN 重建；共享核心不猜测 |
+
+采集原则：
+
+1. 每次 DNS 查询或一次拨号操作有唯一事件，不将它伪称为一次完整网页访问。一次拨号的多出口尝试归为一条终态事件。
+   主动服务检查、TUN 和浏览器入口使用可信调用方注入的 entry 枚举，手动探测不伪装成用户真实访问；保留原有中文入口文案仅供日志展示。
+2. 第一个出口失败而后续成功，标为“切换出口后连接已建立”，不能计入最终失败；用户主动停止导致的 canceled 不加入红色失败列表。
+3. `dialRoute` 的所有返回路径都能完成终态；`DialCaptured` 中提前返回的映射/会话错误由外围补齐，通过同一操作上下文保证只完成一次。
+4. Android `mobileDNS.exchange` 要覆盖返回 SERVFAIL/REFUSED/NXDOMAIN 但 Go `err=nil` 的路径，记录具体阶段。正常无记录、受限查询类型、主动取消不能笼统显示成“网关断线”。
+5. `dataPlane.acquire` 的流量限额失败单独记录；堆栈退出类问题仍归操作诊断。合法公网请求的错误不挤占首页内网失败摘要。
+6. Worker 提供的结果经 `ValidFlowResult` 校验后映射；共享路由判定补稳定 reasonCode，已有 Go 错误用类型/`errors.Is/As` 分类；无法可靠分类时使用 `connect_failed`，不按中文子串猜测。
+7. 包名或 serviceId 无可信来源时为空。域名/端口匹配服务只能提示“可能相关”；多个候选不能强行归给第一项。历史 generation/version 与当前不同时，不能反向用新资源解释旧事件。
+8. 内存建议保存最近 200 条失败与 50 条发生出口切换后建立连接的事件，每条最多 4 KiB、最多 8 个尝试摘要，总缓存受字节上限约束。普通成功流量不挤掉失败历史；运行结束不持久化访问目标。
+
+### 7.3 IPC 与页面
+
+拟定能力 `business_events_v1`，接口 `access.page/access.clear`。
+分页使用 `(runId, cursor, clearEpoch)`；响应带 nextCursor、范围与 gap/reset 标记，按编码字节限制在 48 KiB 内。
+过滤后也要推进扫描游标；缓存淘汰、清空、核心重启明确通知 UI，不能留下旧失败假装来自新会话。
+失败/切换成功分别限额时记录淘汰序号水位，不能仅看最早保留序号就宣称游标之后的记录完整。
+Service 可在内存保留已经拉取的上一 run 记录，标为“上次连接”；新 run 单独分页。应用进程退出后不保证保留，未拉取即被回收的记录如实显示缺口。
+UI 只在前台需要摘要或打开详情时拉取，沿用控制器调度并限制频率；不为每条连接推送控制消息。
+
+Android 页面安排：
+
+- 连接页或内网服务页显示最近 3 条受管访问失败摘要，入口为“访问失败详情”。
+- 详情先显示目标、失败原因、时间和下一步，再展开规则、计划/实际出口、各次尝试及版本。
+- “查看接入点”“重新连接”“网络规则与诊断”“检查服务”复用现有动作；点击时重新读取当前状态，不沿用历史 generation 发命令。
+- “检查服务”仅在明确关联到当前服务时出现，并继续说明它是 TCP 检查。不能把当前探测通过写成过去那次访问已经成功。
+- 同目标/错误/点/阶段的近邻失败可在 UI 聚合为 ×N；原事件保留计数和时间，不使用 `LogBus.Upsert` 消除证据。
+- 现有操作诊断导出继续保持“不包含资源与账号”的承诺。业务详情独立复制/导出：默认去除目标名称与地址，可显式勾选包含目标用于排障；始终排除密码、token、Cookie、认证返回和原始异常文本。
+
+拟新增 `ui/AccessFailuresPage.kt` 与事件展示模型；接入 `CoreController.kt/CoreStatus.kt/HubScreen.kt/ServicesPage.kt`。
+不把业务事件混入 `SafeDiagnostic(operation,code)`，也不把大批事件放进每轮全量 `CoreSnapshot` 的 IPC 响应。
+
+## 8. 工作包与验收
+
+| 顺序 | 工作包 | 主要交付 | 完成条件 |
+|---|---|---|---|
+| P0 | 公共契约 | `internal/library` 类型、URL/ID 规则、JSON 样例；接入点投影；事件 schema | Go/Kotlin 读取同一 fixture；旧 schema、未知版本、容量与非法 URL 有确定结果；无运行行为变化 |
+| P1 | 存储与两端迁移 | Go 原子库、appcore/Android IPC、Android 只读预览与迁移、PC 项目映射 | 迁移可重复；失败不丢源数据；迁移后只剩一个活动写入方；收藏更新不改变配置 revision 或重启网络 |
+| P2 | PC 常用入口 | 多点置顶、收藏/最近、全部浏览器打开入口记最近 | 简单/完整模式一致；离线置顶可见；启动失败不记历史；取消收藏、删除、清空最近语义独立 |
+| P3 | PC 统一搜索 | 公共目录模型、服务页、来源/状态/操作 | 网站与服务一次查询；重复项不丢动作；离线收藏可查；非 Web 无错误打开按钮；过期快照不执行动作 |
+| P4 | 业务事件与 Android 详情 | 终态采集、DNS/映射/限额覆盖、有界分页、中文详情及独立导出 | 出口切换后成功不误报；无 HTTP/包名误归因；重启清空与丢事件提示正确；排障动作重新校验状态 |
+| P5 | 集成与迁移验收 | 两设备格式转换 fixture、桌面/Android 回归、文档同步 | 标准门禁通过；指定设备用户流程通过；保留各平台待实机边界，不把编译成功记为实机通过 |
+
+依赖：`P0 → P1 → P2 → P3`；`P0 → P4`；最终汇入 `P5`。
+P4 的终态归类和 P1 的迁移是主要风险，应各自形成可回退提交，避免与 UI 大改混成一次提交。
+资料层不自动同步配置到网络层；事件层不改变路由、拨号预算或重试策略。
+
+### 必须覆盖的测试
+
+| 范围 | 有意义的验证 |
+|---|---|
+| 数据与转换 | Go 写/Kotlin 读、Kotlin 旧数据/Go 迁移；字段语义一致；PC → 移动投影 → PC 保留可移植信息；本地 ID 不同仍正确关联；不导出路径、凭据和恢复意图 |
+| 合并 | 重放幂等、交换/结合性、逻辑计数提升、并发编辑确定性、删除后旧设备不能复活、URL 相同但点不同不误合并；同步未启用时无网络任务 |
+| 原子存储 | 写入失败、磁盘满模拟、保存中重启、revision 冲突、未知 schema、损坏文件；内存与文件均不被空快照覆盖 |
+| 配置协调 | 配置已保存而点绑定更新失败时连接仍可操作；重启能补齐 profileHash/stamp；导出不产生新内容配旧版本或错位点引用 |
+| 迁移 | Android 收藏/非收藏最近/旧置顶；PC 多项目同 URL、无 URL、失效点和自定义浏览器；成功响应丢失后重试；降级再升级；超限和部分非法项明确报告 |
+| PC 操作 | 所有浏览器入口各更新一次最近；重复/失败启动不误记；自定义项目不被改写；网站/项目分别编辑后的绑定失效可见；快捷区在线点不重复 |
+| 搜索 | 中文/大小写/空词、同名多网关、重复 URL、非 Web、离线、禁用、加载不完整、资源换代；大量摘要下不阻塞 UI |
+| 业务事件 | DNS 错误响应、超时、拒绝、离线、策略阻断、过期映射、限额、总预算耗尽、取消、出口切换成功；每个操作只有一条终态；主动服务检查与真实访问可区分 |
+| IPC/隐私 | 游标跨重启、清空、淘汰缺口、分页并发、最大消息、未知能力、历史操作状态过期；凭据与 URL query 等敏感样例不进入业务事件或默认导出 |
+
+实施后按 [AGENTS.md](../../AGENTS.md) 执行 Go build/vet/完整单测、内核测试、IPC/vpn race、格式和协议生成检查；
+新增共享库与事件缓存也纳入 race。Android 执行脚本单测和 `./scripts/android.sh test --variant all`。
+设备测试只走 `./scripts/android.sh device-test` 备份流程，覆盖升级、旋转、后台恢复、打开浏览器与实际失败详情。
+桌面 Windows/Linux/macOS 各验收资料与浏览器体验；网络能力按各平台原有边界分别验证。
+
+### 当前环境前置项
+
+此前平台差异文档核验已发现：当前桌面全量测试中的 `TestLANSharePanelRecommendsTheReachableAdapter`
+受宿主真实网卡选择影响失败；Android 门禁要求 `go1.27.4`，本机工具链返回 `go1.27.4-X:nodwarf5` 而被拒。
+实施验收前需分别处理测试环境可重复性与官方工具链；不能把这些写成通过，也不能放宽门禁。
+本方案仅修改文档，文档链接、JSON 示例和 diff 检查不等于上述功能验收。
+
+## 9. 收尾文档与完成定义
+
+实施完成后更新现有 [平台差异](../design/platform-differences.md)、[文档索引](../README.md)、
+[产品说明](../../README.md)、对应桌面快速入门及 [Android 说明](../../android/README.md)。
+把本文件工作包逐项标记实施提交与实际验证结果；功能未完成前不修改现状表为“已支持”。
+
+最终验收场景：PC 能从收藏/最近找到网站，常用离线点一键进入连接；一处搜索同时找到个人入口和网关服务；
+Android 在一次真实网络失败后能看到可靠的阶段、出口尝试和处理入口；两端使用同一资料格式，
+测试中互换可移植投影能保留网站、置顶和接入点关系，并要求新设备重新建立本机启动与授权条件。

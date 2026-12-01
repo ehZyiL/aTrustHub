@@ -1,0 +1,10 @@
+[
+  {"query":"", "fields":["工作门户","https://portal.test/","总部"], "matches":true},
+  {"query":"  PORTAL  ", "fields":["工作门户","https://portal.test/","总部"], "matches":true},
+  {"query":"总部 门户", "fields":["工作门户","https://portal.test/","总部"], "matches":true},
+  {"query":"总部\t5432", "fields":["数据库","db.test:5432","总部"], "matches":true},
+  {"query":"网关不存在", "fields":["数据库","db.test:5432","总部"], "matches":false},
+  {"query":"总部 6379", "fields":["数据库","db.test:5432","总部"], "matches":false},
+  {"query":"service  V2", "fields":["service v2","test"], "matches":true},
+  {"query":"门户　总部", "fields":["工作门户","总部"], "matches":true}
+]

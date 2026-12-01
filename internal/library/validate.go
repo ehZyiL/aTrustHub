@@ -235,6 +235,30 @@ func uniqueJSON(d *json.Decoder, depth int) error {
 	return nil
 }
 
+// DecodeValue shares the bounded, strict JSON grammar with offline portable
+// projections, which are files rather than 2 MiB IPC objects.
+func DecodeValue(data []byte, target any) error {
+	if len(data) == 0 || len(data) > MaxBytes {
+		return ErrLimit
+	}
+	if !utf8.Valid(data) {
+		return ErrInvalid
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if err := uniqueJSON(decoder, 0); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return ErrInvalid
+	}
+	decoder = json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return ErrInvalid
+	}
+	return nil
+}
+
 func encode(d Document) ([]byte, error) {
 	if err := d.Validate(); err != nil {
 		return nil, err

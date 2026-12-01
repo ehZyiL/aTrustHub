@@ -83,9 +83,9 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
         ?.takeIf { it.state == "failed" && it.code != "stale" }?.let { point.id to it.code } }
     val transient = online.any { point -> state.operations.lastOrNull { it.operation == "resources.page" && it.pointID == point.id }
         ?.let { it.state == "failed" && it.code == "stale" } == true }
-    val terms = query.trim()
-    fun matches(vararg values: String) = terms.isEmpty() || values.any { it.contains(terms, true) }
-    val filteredSites = sites.filter { matches(it.name, it.url) && (filter != "favorites" || it.favorite) && (filter != "recent" || it.lastOpened > 0) }
+    fun matches(vararg values: String) = io.github.ehzyil.connecthub.core.catalogMatches(query, *values)
+    val filteredSites = sites.filter { matches(it.name, it.url, state.points.firstOrNull { point -> point.id == it.pointID }?.name.orEmpty()) &&
+        (filter != "favorites" || it.favorite) && (filter != "recent" || it.hasRecent) }
         .sortedWith(if (filter == "recent") compareByDescending<SavedSite> { it.lastOpened }.thenBy { it.id }
             else compareByDescending<SavedSite> { it.favorite }.thenByDescending { it.lastOpened }.thenBy { it.name }.thenBy { it.id })
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -119,7 +119,7 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
                 if (index < filteredSites.lastIndex) HorizontalDivider(color = HubColors.Edge)
             }
             if (filteredSites.size > siteLimit) TextButton(onClick = { siteLimit += 32 }) { Text("更多网站") }
-            if (sites.any { it.lastOpened > 0 }) TextButton(onClick = { save(LibraryMutation("recent.clear")) {} }, enabled = canSave) { Text("清空最近使用") }
+            if (sites.any { it.hasRecent }) TextButton(onClick = { save(LibraryMutation("recent.clear")) {} }, enabled = canSave) { Text("清空最近使用") }
             TextButton(onClick = { editingSiteID = null; adding = true }, enabled = canSave && sites.count { it.saved } < 1000) {
                 Icon(Icons.Default.Add, null)
                 Text("添加网站收藏")
@@ -154,7 +154,7 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
                 var found = 0
                 online.forEach { point ->
                     val rows = pages[point.id]?.rows.orEmpty().filter { row ->
-                        matches(row.label, row.description, row.url, row.addresses.joinToString(" ")) && (filter != "enabled" || !row.disabled)
+                        matches(row.label, row.description, row.url, row.addresses.joinToString(" "), point.name) && (filter != "enabled" || !row.disabled)
                     }
                     found += rows.size
                     val shown = rows.take(remaining.coerceAtLeast(0))

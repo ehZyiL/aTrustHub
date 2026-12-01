@@ -10,7 +10,7 @@ import java.util.Locale
 
 data class LibrarySite(val id: String, val name: String, val url: String, val pointID: String,
     val favorite: Boolean = true, val lastOpened: Long = 0, val pointRef: String = "", val siteID: String = id,
-    val saved: Boolean = true)
+    val saved: Boolean = true, val hasRecent: Boolean = lastOpened > 0)
 data class LibraryPin(val pointRef: String, val localPointID: String, val pinnedAt: Long)
 data class LibrarySnapshot(val revision: Long = 0, val sites: List<LibrarySite> = emptyList(), val pins: List<LibraryPin> = emptyList(),
     val ready: Boolean = false, val code: String = "", val migrated: Boolean = false) {
@@ -127,7 +127,7 @@ internal fun libraryProjection(revision: Long, sites: List<JSONObject>, recents:
         if (!recent) { o.getJSONObject("stamp").stamp(); o.libraryTime("createdAt"); o.libraryTime("updatedAt") }
         if (recent) o.libraryRef("actionId")
         return LibrarySite(id, name, url, local[ref].orEmpty(), if (recent) false else o.libraryBoolean("favorite"),
-            if (recent) o.libraryTime("lastOpenedAt") else 0, ref, if (recent) o.libraryRef("siteId", true) else id, !recent)
+            if (recent) o.libraryTime("lastOpenedAt") else 0, ref, if (recent) o.libraryRef("siteId", true) else id, !recent, recent)
     }
     val saved = sites.map { site(it, false) }
     requireCore(saved.map { it.id }.distinct().size == saved.size, "library_invalid")
@@ -139,7 +139,10 @@ internal fun libraryProjection(revision: Long, sites: List<JSONObject>, recents:
         Triple(p.libraryRef("pointRef"), p.libraryBoolean("pinned"), p.libraryTime("pinnedAt"))
     }
     requireCore(pins.map { it.first }.distinct().size == pins.size, "library_invalid")
-    return LibrarySnapshot(revision, saved.map { s -> s.copy(lastOpened = history.firstOrNull { it.siteID == s.id }?.lastOpened ?: 0) } + history.filter { it.siteID.isEmpty() },
+    return LibrarySnapshot(revision, saved.map { s ->
+        val recent = history.firstOrNull { it.siteID == s.id }
+        s.copy(lastOpened = recent?.lastOpened ?: 0, hasRecent = recent != null)
+    } + history.filter { it.siteID.isEmpty() },
         pins.filter { it.second && !local[it.first].isNullOrEmpty() }.map { LibraryPin(it.first, local.getValue(it.first), it.third) }
             .sortedWith(compareByDescending<LibraryPin> { it.pinnedAt }.thenBy { it.pointRef }), migrated = migrated)
 }

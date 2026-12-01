@@ -187,7 +187,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 以下建议基于现有两端实现，按减少重复操作、缩短失败后的处理路径来评估；它们不是已实施承诺。
 
 已选定的 PC 最近使用、常用点置顶、统一搜索，以及 Android 业务失败详情和共同数据格式，见
-[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。两端已接入同一资料库、迁移器和核心命令；PC 置顶、收藏/最近与统一搜索、Android 业务详情均已接入，完整投影和设备验收仍在进行。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[后台搜索](../../internal/desktop/catalog_view.go)、[服务操作](../../internal/desktop/catalog_actions.go)、[交互测试](../../internal/desktop/catalog_view_test.go)、[Android 资料命令](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/CoreController.kt)。
+[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。两端已接入同一资料库、迁移器和核心命令；PC 置顶、收藏/最近与统一搜索、Android 业务详情均已接入。[离线转换](../../internal/appcore/portable_draft.go) 与 [往返测试](../../internal/androidcore/portable_test.go) 已覆盖稳定引用及待确认指纹；尚无正式导入/同步 UI，设备验收仍待进行。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[后台搜索](../../internal/desktop/catalog_view.go)、[服务操作](../../internal/desktop/catalog_actions.go)、[交互测试](../../internal/desktop/catalog_view_test.go)、[Android 资料命令](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/CoreController.kt)。
 
 | 体验能力 | 现有差异 | 可借鉴方向与用户收益 |
 |---|---|---|

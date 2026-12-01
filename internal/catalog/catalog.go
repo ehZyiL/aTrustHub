@@ -263,14 +263,7 @@ func (index *Index) Search(query Query) Page {
 				continue
 			}
 		}
-		matches := true
-		for _, word := range words {
-			if !strings.Contains(indexed.text, word) {
-				matches = false
-				break
-			}
-		}
-		if !matches {
+		if !matchesWords(words, indexed.text) {
 			continue
 		}
 		rank := 2

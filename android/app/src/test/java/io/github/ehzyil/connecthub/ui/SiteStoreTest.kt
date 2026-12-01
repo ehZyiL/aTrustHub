@@ -57,6 +57,14 @@ class SiteStoreTest {
         }
     }
 
+    @Test fun zeroTimestampHistoryRemainsRecentWithoutInventingTime() {
+        val root = JSONObject(String(fixture("user-library-v1.json")))
+        root.getJSONObject("local").getJSONArray("recents").getJSONObject(0).put("lastOpenedAt", 0)
+        val site = preview(root.toString().toByteArray()).sites.single()
+        assertEquals(0L, site.lastOpened)
+        assertTrue(site.hasRecent)
+    }
+
     @Test fun legacyImportCopiesOnlyPinAndPreservesAtomicBackup() {
         val ctx = context()
         val bytes = """{"schema":1,"sites":[{"id":"legacy","name":"旧网站","url":"https://old.test","favorite":true,"lastOpened":42}]}""".toByteArray()

@@ -1,13 +1,12 @@
 package androidcore
 
 import (
-	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ehzyil/connect-hub/internal/appcore"
 	"github.com/ehzyil/connect-hub/internal/coreipc"
+	"github.com/ehzyil/connect-hub/internal/library"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
 )
 
@@ -140,23 +139,5 @@ func boundedResourceText(value string, maximum int) string {
 // A backend network permission does not describe a website's protocol. Only
 // explicit published HTTP(S) addresses are offered for opening in a browser.
 func publishedWebURL(candidates ...string) string {
-	for _, raw := range candidates {
-		if len(raw) > 4096 {
-			continue
-		}
-		u, err := url.Parse(strings.TrimSpace(raw))
-		if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil {
-			if port := u.Port(); port != "" {
-				number, err := strconv.Atoi(port)
-				if err != nil || number < 1 || number > 65535 {
-					continue
-				}
-			}
-			if strings.HasSuffix(u.Host, ":") || strings.ContainsAny(raw, "\r\n\t\\") {
-				continue
-			}
-			return u.String()
-		}
-	}
-	return ""
+	return library.PublishedWebURL(candidates...)
 }

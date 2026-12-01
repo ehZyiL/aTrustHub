@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.github.ehzyil.connecthub.core.CoreSnapshot
+import io.github.ehzyil.connecthub.core.LibraryMutation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -54,7 +55,7 @@ class ServicesPageTest {
     @Test fun websiteMenuChangesFavoriteWithoutOpeningTheWebsite() {
         val site = SavedSite("fixture", "测试工作台", "https://intranet.example/", "")
         var opens = 0
-        var saved = emptyList<SavedSite>()
+        var saved: LibraryMutation? = null
         compose.setContent { HubTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
             ServicesPage(CoreSnapshot(), listOf(site), true, { next, complete -> saved = next; complete(true) },
                 {}, { opens++ }, {}, {})
@@ -64,7 +65,8 @@ class ServicesPageTest {
         compose.onNodeWithText("编辑网站").assertIsDisplayed()
         compose.onNodeWithText("取消收藏").performClick()
         assertEquals(0, opens)
-        assertEquals(site.id, saved.single().id)
-        assertFalse(saved.single().favorite)
+        assertEquals("site.upsert", saved?.operation)
+        assertEquals(site.id, saved?.site?.id)
+        assertFalse(saved!!.site!!.favorite)
     }
 }

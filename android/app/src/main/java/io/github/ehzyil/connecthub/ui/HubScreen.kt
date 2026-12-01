@@ -35,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -52,7 +51,10 @@ import io.github.ehzyil.connecthub.core.CredentialUpdate
 import io.github.ehzyil.connecthub.core.PointStatus
 import io.github.ehzyil.connecthub.core.ProbeSnapshot
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import io.github.ehzyil.connecthub.core.LibrarySnapshot
+import io.github.ehzyil.connecthub.core.LibraryMutation
+import io.github.ehzyil.connecthub.core.readLibraryPreview
+import io.github.ehzyil.connecthub.core.newID
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -70,15 +72,17 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                   CoreStatus.connect(point.id, "", "", point.saveCredentials, point.saveSessions, confirmCapture = confirmed)
               }, darkTheme: Boolean = true, changeTheme: ((Boolean) -> Boolean)? = null) {
     val context = LocalContext.current
-    val library = remember { SiteStore(context) }
-    val scope = rememberCoroutineScope()
-    var sites by remember { mutableStateOf(emptyList<SavedSite>()) }
-    var sitesLoaded by remember { mutableStateOf(false) }
+    var libraryPreview by remember { mutableStateOf(LibrarySnapshot()) }
+    val library = if (state.library.revision > 0) state.library else libraryPreview
+    val sites = library.sites
     var siteReadFailure by remember { mutableStateOf(false) }
     var siteReadAttempt by remember { mutableIntStateOf(0) }
-    var siteWrite by remember { mutableStateOf(false) }
+    var siteOperation by remember { mutableStateOf("") }
+    var siteCompletion by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+    val siteResult = state.operations.firstOrNull { it.id == siteOperation }
+    val siteWrite = siteOperation.isNotEmpty() && siteResult?.state !in listOf("accepted", "failed")
+    val canSaveLibrary = state.ready && state.library.ready && !siteWrite
     var localFailure by remember { mutableStateOf("") }
-    var pinned by remember { mutableStateOf(library.pinnedPoint()) }
     var destinationName by rememberSaveable { mutableStateOf(Destination.Points.name) }
     val destination = Destination.valueOf(destinationName)
     val pointsScroll = rememberLazyListState()
@@ -104,6 +108,7 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
     var sharePointID by rememberSaveable { mutableStateOf("") }
     var openingURL by remember { mutableStateOf<String?>(null) }
     var openingSite by rememberSaveable { mutableStateOf<String?>(null) }
+    var openingPoint by rememberSaveable { mutableStateOf("") }
     var entryStarted by rememberSaveable { mutableStateOf(false) }
     var explicitlyStopped by rememberSaveable { mutableStateOf(false) }
     var previews by remember { mutableStateOf(emptyList<PointStatus>()) }
@@ -135,7 +140,7 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
         state.ready -> emptyList()
         else -> previews
     }
-    val sorted = displayed.sortedBy { if (it.id == pinned) 0 else 1 }
+    val sorted = library.ordered(displayed)
     fun connect(point: PointStatus, credentialsConfirmed: Boolean = false) {
         if (!state.ready) { pendingAction = point.id; pendingCredentialsConfirmed = credentialsConfirmed; start(); return }
         val auth = configuration[point.id]?.optString("authMode", "psw").orEmpty()
@@ -150,11 +155,27 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
         else { editingID = null; connectAfterEditing = true; editing = true }
     }
     LaunchedEffect(siteReadAttempt) {
-        sitesLoaded = false
         siteReadFailure = false
-        runCatching { withContext(Dispatchers.IO) { library.read() } }
-            .onSuccess { sites = it; sitesLoaded = true }
+        runCatching { withContext(Dispatchers.IO) { readLibraryPreview(File(context.noBackupFilesDir, "app-core/user-library.json")) } }
+            .onSuccess { if (it != null) libraryPreview = it }
             .onFailure { siteReadFailure = true }
+    }
+    LaunchedEffect(siteResult?.state) {
+        if (siteResult?.state in listOf("accepted", "failed")) {
+            val success = siteResult?.state == "accepted"
+            if (!success) localFailure = "资料未保存：${libraryFailureMessage(siteResult?.code.orEmpty())}"
+            siteCompletion?.invoke(success)
+            siteCompletion = null
+            siteOperation = ""
+        }
+    }
+    LaunchedEffect(state.ready) {
+        if (!state.ready && siteOperation.isNotEmpty()) {
+            siteCompletion?.invoke(false)
+            siteCompletion = null
+            siteOperation = ""
+            localFailure = "连接服务已停止，请重新读取资料后确认保存结果。"
+        }
     }
     LaunchedEffect(state.ready, pendingAction) {
         if (!state.ready || pendingAction.isEmpty()) return@LaunchedEffect
@@ -166,21 +187,17 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
         else state.points.firstOrNull { it.id == next }?.let { connect(it, confirmed) }
     }
     LaunchedEffect(deleteResult?.state) { if (deleteResult?.state == "accepted") deleting = null }
-    fun saveSites(next: List<SavedSite>, complete: (Boolean) -> Unit = {}) {
-        if (siteWrite || !sitesLoaded) {
-            localFailure = if (!sitesLoaded) "网站记录尚未读取成功，原文件已保留，请先重试读取。" else "网站记录正在保存，请稍后重试。"
+    fun saveSite(mutation: LibraryMutation, complete: (Boolean) -> Unit = {}) {
+        if (!canSaveLibrary) {
+            localFailure = "资料暂不可编辑，请等待连接服务就绪或重试读取。原文件已保留。"
             complete(false)
             return
         }
-        siteWrite = true
-        scope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) { library.save(next) } }
-            result.onSuccess { sites = next; localFailure = "" }.onFailure { localFailure = "网站收藏保存失败，请重试。" }
-            siteWrite = false
-            complete(result.isSuccess)
-        }
+        localFailure = ""
+        siteCompletion = complete
+        siteOperation = CoreStatus.mutateLibrary(mutation, mutation.expectedRevision.takeIf { it > 0 } ?: state.library.revision)
     }
-    fun open(url: String, siteID: String? = null) { openingURL = url; openingSite = siteID }
+    fun open(url: String, siteID: String? = null, pointID: String = "") { openingURL = url; openingSite = siteID; openingPoint = pointID }
     HubBackdrop { Scaffold(
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -214,9 +231,11 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                         item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     }
                     if (localFailure.isNotEmpty()) item { Text(localFailure, color = MaterialTheme.colorScheme.error) }
-                    if (siteReadFailure) item {
-                        Text("本机网站记录无法读取，原文件已保留。读取成功前暂停保存。", color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = { siteReadAttempt++ }) { Text("重试读取网站记录") }
+                    if ((siteReadFailure && state.library.revision == 0L) || state.library.code.isNotEmpty()) item {
+                        Text(libraryFailureMessage(state.library.code), color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { siteReadAttempt++; if (state.ready) CoreStatus.retryLibrary() else start() }) { Text("重试读取网站记录") }
+                    } else if (!canSaveLibrary && sites.isNotEmpty()) item {
+                        Text("当前显示本机资料预览；连接服务就绪后可编辑。", color = HubColors.Muted)
                     }
                     if (state.preparationFailure.isNotEmpty()) item {
                         Text(failureMessage(state.preparationFailure), color = MaterialTheme.colorScheme.error)
@@ -271,12 +290,8 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                                     capture = { captureOpen = true },
                                     share = { sharePointID = point.id; shareOpen = true },
                                     pin = {
-                                        scope.launch {
-                                            val id = if (pinned == point.id) "" else point.id
-                                            runCatching { withContext(Dispatchers.IO) { library.pin(id) } }.onSuccess { pinned = id }
-                                                .onFailure { localFailure = "常用接入点保存失败。" }
-                                        }
-                                    }, pinned = pinned == point.id)
+                                        saveSite(LibraryMutation("point.pin", localPointID = point.id, pinned = !library.isPinned(point.id)))
+                                    }, pinned = library.isPinned(point.id))
                             }
                             if (state.relaySupported) item {
                                 SectionCard("接收同事的分享", "粘贴同事的分享口令，把对方的网关加为接入点。") {
@@ -300,10 +315,11 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                             }
                         }
                         Destination.Services -> item(key = Destination.Services.name) {
-                            ServicesPage(state, sites, sitesLoaded && !siteWrite, ::saveSites, { url -> open(url) },
+                            ServicesPage(state, sites, canSaveLibrary, ::saveSite, { url -> open(url) },
                                 openSaved = { open(it.url, it.id) }, goConnect = { destinationName = Destination.Points.name },
                                 rules = { resourcePoint = it; CoreStatus.resources(it) },
-                                share = { point -> sharePointID = point; shareOpen = true })
+                                share = { point -> sharePointID = point; shareOpen = true },
+                                openService = { url, point -> open(url, pointID = point) })
                         }
                         Destination.Settings -> item(key = Destination.Settings.name) {
                             HubSettingsPage(state, probe, enabled, start, { explicitlyStopped = true; stop() }, retry, startProbe, notifications, darkTheme, changeTheme)
@@ -349,7 +365,11 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
         dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } }) }
     resourcePoint?.let { id -> ResourceRulesPage(state, id, enabled) { resourcePoint = null } }
     openingURL?.let { url -> WebsiteLauncher(url, state, { openingURL = null }, opened = {
-        saveSites(library.opened(sites, url, openingSite))
+        val source = sites.firstOrNull { it.id == openingSite }
+            ?: SavedSite("", "", websiteURL(url) ?: url, openingPoint, false, siteID = "", saved = false)
+        saveSite(LibraryMutation("recent.opened", site = source, actionID = newID(), openedAt = System.currentTimeMillis())) { success ->
+            if (!success) localFailure = "浏览器已打开，但最近记录未保存；请稍后重试资料读取。"
+        }
     }, goConnect = { destinationName = Destination.Points.name }) }
     Box(Modifier.fillMaxWidth().padding(top = 84.dp)) { AuthenticationPrompt(state) }
 }

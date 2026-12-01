@@ -135,15 +135,15 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 
 ## 6. 数据格式是否一致
 
-**核心配置共用格式；整套用户数据不一致，目前不能把数据目录或 config.json 直接互拷当作受支持的迁移方式。**
+**核心配置与网站/置顶/最近资料已经共用格式；整套用户数据仍有平台差异，不能把数据目录或 config.json 直接互拷当作受支持的迁移方式。**
 
 | 数据类别 | 桌面 | Android | 一致性与迁移边界 |
 |---|---|---|---|
 | 核心配置 | 数据目录 `config.json` | `noBackupFilesDir/app-core/config.json` | 共用 `model.Config` 与 `store.Open`，当前 `version=1`，顶层为 `version/settings/points/localApps`；允许的值与默认值不同 |
 | 接入点元数据 | `points[]` | 同一结构 | 名称、协议、地址、账号、认证方式、DNS、证书指纹等字段共用；移动端另有限长、ID、数量与功能校验；不含网关密码/TOTP |
 | 路由策略 | `settings` 中的出口组、规则、DNS 绑定、预算 | 同一配置模型，缺少桌面的编辑界面 | 数据结构共用不等于有同等 UI，也不表示存在已验收的导入流程 |
-| 网站与收藏 | `user-library.json` 记录收藏和本机最近，原 `localApps` 保留项目启动配置 | 界面仍使用 `website-shortcuts.json`；Go 核心具备新资料库和迁移命令，宿主接线待完成 | 共同 schema 已定义，Android 尚未切换，不代表已支持同步 |
-| 外观 / 常用点 | 外观在 `settings.appearance/theme`；多个置顶存于 `user-library.json.shared.pointPreferences` | `hub-presentation` SharedPreferences 的 `dark-theme/pinned-point` | 当前活动存储仍不同；Android 将迁移单置顶到共同资料库 |
+| 网站与收藏 | `user-library.json` 记录收藏和本机最近，原 `localApps` 保留项目启动配置 | 同一文件/schema，Kotlin 通过核心命令写入；旧 `website-shortcuts.json` 仅作为迁移源和备份 | 相同共享字段、同一 Go 写入规则；最近仍限本机，没有同步功能 |
+| 外观 / 常用点 | 外观在 `settings.appearance/theme`；多个置顶存于 `user-library.json.shared.pointPreferences` | 外观仍为 `hub-presentation/dark-theme`；旧单置顶迁入同一 `pointPreferences`，可置顶多个点 | 置顶格式/排序一致，外观设置保持平台差异 |
 | 自动恢复 / 应用范围 | 桌面配置中的相关开关与本机项目 | `recovery-intent.json`，含恢复意图、接入点 scope、包名范围 | 不同；Android 包名与桌面进程路径不可直接替代 |
 | 网关凭据 | 系统凭据库；兼容旧 `secrets.json` | 内存或 `secret-vault/*.bin` 加密文件 | 不同；Android 密文依赖本机 Keystore、安装标识和接入点 scope，拷文件不能在 PC 解密 |
 | 会话与资源网关状态 | `atrust/<id>.json`、`.resource.json`、scope 元数据 | 相同核心状态的宿主存储适配，持久化时为 vault 密文 | 底层状态可复用，但落盘封装、授权与密钥不同，不是通用会话迁移包 |
@@ -152,7 +152,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 
 依据：[Config](../../internal/model/model.go#L446)、[配置加载](../../internal/store/store.go#L55)、
 [Android 默认配置及校验](../../internal/androidcore/control.go#L64)、[桌面浏览器项目结构](../../internal/model/localapp.go#L21)、
-[Android 网站文件](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/SiteStore.kt#L27)、
+[Android 资料投影与旧源读取](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/UserLibrary.kt)、
 [Android 外观](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/AppearanceStore.kt)、
 [恢复意图](../../android/app/src/main/java/io/github/ehzyil/connecthub/recovery/RecoveryIntent.kt)、
 [保护历史](../../internal/store/relay_known.go#L44)、[vault 加密与作用域](../../android/app/src/main/java/io/github/ehzyil/connecthub/security/SecretVault.kt#L114)。
@@ -185,7 +185,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 以下建议基于现有两端实现，按减少重复操作、缩短失败后的处理路径来评估；它们不是已实施承诺。
 
 已选定的 PC 最近使用、常用点置顶、统一搜索，以及 Android 业务失败详情和共同数据格式，见
-[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。Go 资料库、迁移器和核心命令已加入；PC 置顶、收藏/最近与统一搜索已接入，Android 资料库宿主接线与业务详情仍待完成。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[后台搜索](../../internal/desktop/catalog_view.go)、[服务操作](../../internal/desktop/catalog_actions.go)、[交互测试](../../internal/desktop/catalog_view_test.go)。
+[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。两端已接入同一资料库、迁移器和核心命令；PC 置顶、收藏/最近与统一搜索已接入，Android 业务详情仍待完成。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[后台搜索](../../internal/desktop/catalog_view.go)、[服务操作](../../internal/desktop/catalog_actions.go)、[交互测试](../../internal/desktop/catalog_view_test.go)、[Android 资料命令](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/CoreController.kt)。
 
 | 体验能力 | 现有差异 | 可借鉴方向与用户收益 |
 |---|---|---|

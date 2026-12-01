@@ -23,6 +23,7 @@ Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Window
 | 接入点 | 完整接入地址解析、编辑/删除、保存失败保留草稿、按协议与认证方式出字段、高级 DNS/证书/后缀折叠（`ui/PointEditor.kt`） |
 | 连接 | 启动自动加载已保存接入点；保存并连接；凭据直接重连；系统按需申请 VPN 授权（`vpn/HubVpnService.kt`） |
 | 内网服务 | 分页读取网关发布服务（每页 32 条）、搜索、详情与开关；服务 TCP 检查（最多 4 个明确目标，不验证 HTTP 或应用接管）；收藏与最近使用网站、临时地址访问、浏览器范围检查及确认后调整（`ui/ServicesPage.kt`、`ui/SiteStore.kt`、`ui/WebsiteLauncher.kt`） |
+| 用户资料 | 与桌面共用 `user-library.json` schema 1，由 Go 核心单一写入；收藏/编辑/删除、最近/清空最近、多个点置顶，旧 `website-shortcuts.json` 和 `pinned-point` 迁移后只保留备份。核心未就绪只读预览，未知版本或损坏不覆盖原文件，错误可重试（`core/UserLibrary.kt`、`core/CoreController.kt`）。没有后台同步任务 |
 | 接管 | IPv4 + 映射 DNS；范围可为「全部应用」「仅选择的应用」「排除选择的应用」，对所有已连接网关共同生效；共享 UID 一起生效，工作资料单独配置（`ui/CapturePage.kt`、`ui/ApplicationPicker.kt`） |
 | 路由预览 | 开发工具中查询 TCP/UDP/DNS 的动作、目标、原因和归属；另有资源规则快照；没有桌面的完整策略编辑界面（`ui/Diagnostics.kt`、`ui/ResourceRulesPage.kt`、`internal/androidcore/preview.go`） |
 | 安全存储 | 密码/TOTP/会话默认只在 Service 内存；可分别显式选择设备密钥（Keystore）加密（`security/SecretVault.kt`） |

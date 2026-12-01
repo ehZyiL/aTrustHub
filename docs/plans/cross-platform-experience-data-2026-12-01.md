@@ -8,12 +8,12 @@
 
 | 工作包 | 当前证据 | 尚需完成 |
 |---|---|---|
-| P0 公共契约 | [library/model.go](../../internal/library/model.go)、URL 和 JSON fixture；[portable.go](../../internal/appcore/portable.go) 白名单接入点投影及离线候选转换 | Kotlin 读取同一 fixture；业务事件 schema；完整双向投影导入验证 |
-| P1 存储与迁移 | `bfb92ff`：Go 事务、迁移器、配置协调与 Android 命令；PC 已接入资料库及启动迁移，失败可重试 | Android Activity/Service 切换到 Go 写入、只读预览、多点置顶与旧写入方退役；迁移错误展示完善 |
+| P0 公共契约 | [library/model.go](../../internal/library/model.go)、Go/Kotlin 共读 URL 和 JSON fixture；[portable.go](../../internal/appcore/portable.go) 白名单接入点投影及离线候选转换 | 业务事件 schema；完整双向投影导入验证 |
+| P1 存储与迁移 | `bfb92ff` Go 事务与迁移器；PC 启动迁移；Android [UserLibrary.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/UserLibrary.kt) 只读预览/分页，Service 唯一核心写入、多点置顶、旧源备份、失败重试；原 Kotlin 写入方已移除 | Android 设备升级/旋转/恢复验收；迁移中断真实设备验证 |
 | P2 PC 入口 | `dcc0251` 多点置顶；`122b283` 首页收藏/最近、完整分页、编辑/删除/清空、成功启动统一记最近；本机项目候选匹配和显式关联；已接 P3 入口 | 三平台真实浏览器与窗口验证 |
 | P3 统一搜索 | [catalog.go](../../internal/catalog/catalog.go) 纯索引；[catalog_view.go](../../internal/desktop/catalog_view.go) 后台构建/版本失效/分页；简单模式入口与多来源服务详情、启停、明确 TCP 检查；[视图测试](../../internal/desktop/catalog_view_test.go)、最小窗口与 race 通过 | Kotlin 共用样例；三平台真实窗口和大量资源实机验收 |
 | P4 业务失败 | 尚未实现业务事件采集和 Android 详情 | 按后文工作包继续 |
-| P5 验收 | 首批共享库、应用服务和 Android 命令层单测及 race 通过；Go build/vet、内核测试、workeripc/vpn race、protogen 通过；Android 脚本 20 项测试通过 | 全量 Go 测试仍在原有 `TestLANSharePanelRecommendsTheReachableAdapter` 失败（选择宿主虚拟网桥）；Android 全门禁仍因工具链 `go1.27.4-X:nodwarf5` 被拒；Kotlin/设备/三端真实窗口尚未验证 |
+| P5 验收 | 共享库、应用服务、Android 命令层单测及 race；Go build/vet、内核测试、workeripc/vpn race、protogen；Android 脚本 20 项。另使用缓存 Kotlin 2.2.21 独立编译 main/debug/test 源码，Robolectric SDK 34 的 93 项 JVM 测试通过（含 7 项共享资料契约），不生成 APK/收据 | 全量 Go 原有 `TestLANSharePanelRecommendsTheReachableAdapter` 仍受宿主网卡影响；标准 Android 全门禁仍因 `go1.27.4-X:nodwarf5` 被拒，独立 JVM 检查不能替代 Gradle/lint/APK/设备验收；三端真实窗口尚未验 |
 
 当前实施补充：最近项增加 `actionId` 以保证打开动作重试幂等；迁移记录保存源摘要、源 ID 与跳过原因；
 PC 增加本机 `launch.bind` 意图，服务端复核当前项目 URL/点与网站相符后才关联，不改变项目配置；

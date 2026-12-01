@@ -39,12 +39,13 @@ import androidx.core.net.toUri
 import io.github.ehzyil.connecthub.core.CoreSnapshot
 import io.github.ehzyil.connecthub.core.CoreStatus
 import io.github.ehzyil.connecthub.core.ResourceRow
+import io.github.ehzyil.connecthub.core.LibraryMutation
 import java.util.UUID
 
 @Composable
-internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: Boolean, save: (List<SavedSite>, (Boolean) -> Unit) -> Unit,
+internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: Boolean, save: (LibraryMutation, (Boolean) -> Unit) -> Unit,
                           open: (String) -> Unit, openSaved: (SavedSite) -> Unit, goConnect: () -> Unit, rules: (String) -> Unit,
-                          share: (String) -> Unit = {}) {
+                          share: (String) -> Unit = {}, openService: (String, String) -> Unit = { url, _ -> open(url) }) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("all") }
     var address by remember { mutableStateOf("") }
@@ -54,6 +55,7 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
     var editingSiteID by rememberSaveable { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<Pair<String, String>?>(null) }
     var serviceLimit by remember(query, filter) { mutableIntStateOf(64) }
+    var siteLimit by remember(query, filter) { mutableIntStateOf(32) }
     val online = state.points.filter { it.state == "online" }
     val signature = "${state.revision}/" + online.joinToString { "${it.id}:${it.generation}:${it.resourceVersion}" }
     var requested by remember(signature) { mutableStateOf(emptySet<String>()) }
@@ -83,22 +85,23 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
         ?.let { it.state == "failed" && it.code == "stale" } == true }
     val terms = query.trim()
     fun matches(vararg values: String) = terms.isEmpty() || values.any { it.contains(terms, true) }
-    val filteredSites = sites.filter { matches(it.name, it.url) && (filter != "favorites" || it.favorite) }
-        .sortedWith(compareByDescending<SavedSite> { it.favorite }.thenByDescending { it.lastOpened })
+    val filteredSites = sites.filter { matches(it.name, it.url) && (filter != "favorites" || it.favorite) && (filter != "recent" || it.lastOpened > 0) }
+        .sortedWith(if (filter == "recent") compareByDescending<SavedSite> { it.lastOpened }.thenBy { it.id }
+            else compareByDescending<SavedSite> { it.favorite }.thenByDescending { it.lastOpened }.thenBy { it.name }.thenBy { it.id })
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         PageHeading("WORKSPACE", "内网工作台", "常用网站与网关服务，集中在这里。")
         OutlinedTextField(query, { query = it.take(256) }, label = { Text("搜索网站、服务名称或地址") },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             singleLine = true, modifier = Modifier.fillMaxWidth().testTag("service-search"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("all" to "全部", "favorites" to "收藏", "enabled" to "已启用").forEach { (value, label) ->
+            listOf("all" to "全部", "favorites" to "收藏", "recent" to "最近", "enabled" to "已启用").forEach { (value, label) ->
                 FilterChip(filter == value, { filter = value }, { Text(label) }, shape = CircleShape)
             }
         }
         SectionCard("收藏与最近使用") {
             if (filteredSites.isEmpty()) Text(if (sites.isEmpty()) "把常用内网网站放在这里，下次直接打开。" else "没有匹配的网站。",
                 style = MaterialTheme.typography.bodyMedium, color = HubColors.Muted)
-            filteredSites.forEachIndexed { index, site ->
+            filteredSites.take(siteLimit).forEachIndexed { index, site ->
                 HubActionRow(site.name, site.url, onClick = { openSaved(site) }, icon = Icons.Outlined.Star, trailing = {
                     Box {
                         IconButton(onClick = { siteMenu = site.id }, modifier = Modifier.testTag("site-menu-${site.id}")) {
@@ -107,7 +110,7 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
                         DropdownMenu(siteMenu == site.id, { siteMenu = null }) {
                             DropdownMenuItem({ Text(if (site.favorite) "取消收藏" else "收藏") }, {
                                 siteMenu = null
-                                save(sites.map { if (it.id == site.id) it.copy(favorite = !it.favorite) else it }) {}
+                                save(LibraryMutation("site.upsert", site = site.copy(favorite = !site.favorite))) {}
                             }, enabled = canSave)
                             DropdownMenuItem({ Text("编辑网站") }, { siteMenu = null; editingSiteID = site.id; adding = true }, enabled = canSave)
                         }
@@ -115,7 +118,9 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
                 })
                 if (index < filteredSites.lastIndex) HorizontalDivider(color = HubColors.Edge)
             }
-            TextButton(onClick = { editingSiteID = null; adding = true }, enabled = canSave && sites.size < 100) {
+            if (filteredSites.size > siteLimit) TextButton(onClick = { siteLimit += 32 }) { Text("更多网站") }
+            if (sites.any { it.lastOpened > 0 }) TextButton(onClick = { save(LibraryMutation("recent.clear")) {} }, enabled = canSave) { Text("清空最近使用") }
+            TextButton(onClick = { editingSiteID = null; adding = true }, enabled = canSave && sites.count { it.saved } < 1000) {
                 Icon(Icons.Default.Add, null)
                 Text("添加网站收藏")
             }
@@ -144,7 +149,7 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
             if (abbreviated) Text("部分长文本或服务目标仅显示摘要，搜索不包含省略的内容。", style = MaterialTheme.typography.bodySmall)
             failures.forEach { (_, code) -> Text(failureMessage(code), color = MaterialTheme.colorScheme.error) }
             if (failures.isNotEmpty() || transient || !complete) TextButton(enabled = !state.busy, onClick = { requested = emptySet() }) { Text("重试读取服务") }
-            if (filter != "favorites") {
+            if (filter !in listOf("favorites", "recent")) {
                 var remaining = serviceLimit
                 var found = 0
                 online.forEach { point ->
@@ -173,39 +178,51 @@ internal fun ServicesPage(state: CoreSnapshot, sites: List<SavedSite>, canSave: 
     if (adding && (editingSiteID == null || editingSite != null)) WebsiteEditor(editingSite, address, sites, state, canSave, save, { adding = false })
     detail?.let { (pointID, appID) ->
         val row = pages[pointID]?.rows?.firstOrNull { it.applicationID == appID }
-        ServiceDetails(state, pointID, row, sites, canSave, save, open) { detail = null }
+        ServiceDetails(state, pointID, row, sites, canSave, save, { openService(it, pointID) }) { detail = null }
     }
 }
 
 @Composable
 private fun WebsiteEditor(source: SavedSite?, suggestedURL: String, sites: List<SavedSite>, state: CoreSnapshot, enabled: Boolean,
-                           save: (List<SavedSite>, (Boolean) -> Unit) -> Unit, dismiss: () -> Unit) {
+                           save: (LibraryMutation, (Boolean) -> Unit) -> Unit, dismiss: () -> Unit) {
     var name by remember { mutableStateOf(source?.name.orEmpty()) }
     var address by remember { mutableStateOf(source?.url ?: suggestedURL) }
     var pointID by remember { mutableStateOf(source?.pointID.orEmpty()) }
+    var pointRef by remember { mutableStateOf(source?.pointRef.orEmpty()) }
     var deleting by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf("") }
+    var expectedRevision by remember { mutableStateOf(state.library.revision) }
     val url = websiteURL(address)
     FormPage(if (source == null) "添加内网网站" else "编辑网站", dismiss, footer = {
-        HubButton(enabled = enabled && url != null && (source != null || sites.size < 100), onClick = {
+        HubButton(enabled = enabled && url != null && (source?.saved == true || sites.count { it.saved } < 1000), onClick = {
             val site = SavedSite(source?.id ?: UUID.randomUUID().toString(), name.trim().ifEmpty { url!!.toUri().host.orEmpty() },
-                url!!, pointID, source?.favorite ?: true, source?.lastOpened ?: 0)
-            save(sites.filterNot { it.id == source?.id } + site) { success ->
+                url!!, pointID, source?.favorite ?: true, source?.lastOpened ?: 0,
+                pointRef = pointRef,
+                siteID = if (source?.saved == true) source.siteID else "", saved = source?.saved == true)
+            save(LibraryMutation("site.upsert", site = site, expectedRevision = expectedRevision)) { success ->
                 if (success) dismiss() else failure = "网站保存失败，内容已保留，请重试。"
             }
         }, modifier = Modifier.fillMaxWidth()) { Text("保存网站") }
     }) {
         if (failure.isNotEmpty()) Text(failure, color = MaterialTheme.colorScheme.error)
+        if (expectedRevision != state.library.revision) {
+            Text("资料已经更新。载入最新内容后再编辑，避免覆盖其他操作。")
+            TextButton(onClick = {
+                name = source?.name.orEmpty(); address = source?.url ?: suggestedURL; pointID = source?.pointID.orEmpty(); pointRef = source?.pointRef.orEmpty()
+                expectedRevision = state.library.revision; failure = ""
+            }) { Text("载入最新网站资料") }
+        }
         Field(name, { name = it.take(256) }, "网站名称", enabled)
         Field(address, { address = it.take(4096) }, "网站地址", enabled, "例如 http://oa.example:8080/，保留实际协议和端口", address.isNotEmpty() && url == null)
         Text("归属标签（选填）")
-        FilterChip(pointID.isEmpty(), { pointID = "" }, { Text("不指定") })
-        state.points.forEach { point -> FilterChip(pointID == point.id, { pointID = point.id }, { Text(point.name) }) }
+        if (pointID.isEmpty() && pointRef.isNotEmpty()) Text("原接入点尚未关联到本机，保存名称会保留原归属。")
+        FilterChip(pointID.isEmpty() && pointRef.isEmpty(), { pointID = ""; pointRef = "" }, { Text("不指定") })
+        state.points.forEach { point -> FilterChip(pointID == point.id, { pointID = point.id; pointRef = "" }, { Text(point.name) }) }
         Text("标签用于整理收藏。实际访问仍由网关授权和路由规则决定。")
-        if (source != null) TextButton(onClick = { deleting = true }, enabled = enabled) { Text("删除此网站") }
+        if (source?.saved == true) TextButton(onClick = { deleting = true }, enabled = enabled) { Text("删除此网站") }
         if (deleting) {
             Text("删除后将移除此网站收藏和本机最近使用记录。")
-            TextButton(onClick = { save(sites.filterNot { it.id == source?.id }) { success ->
+            TextButton(onClick = { save(LibraryMutation("site.delete", id = source?.siteID.orEmpty(), expectedRevision = expectedRevision)) { success ->
                 if (success) dismiss() else failure = "删除失败，请重试。"
             } }, enabled = enabled) { Text("确认删除") }
         }
@@ -215,7 +232,7 @@ private fun WebsiteEditor(source: SavedSite?, suggestedURL: String, sites: List<
 @Suppress("DEPRECATION")
 @Composable
 private fun ServiceDetails(state: CoreSnapshot, pointID: String, row: ResourceRow?, sites: List<SavedSite>, canSave: Boolean,
-                           save: (List<SavedSite>, (Boolean) -> Unit) -> Unit, open: (String) -> Unit, dismiss: () -> Unit) {
+                           save: (LibraryMutation, (Boolean) -> Unit) -> Unit, open: (String) -> Unit, dismiss: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     var probeOperation by remember { mutableStateOf("") }
     var toggleOperation by remember { mutableStateOf("") }
@@ -238,9 +255,11 @@ private fun ServiceDetails(state: CoreSnapshot, pointID: String, row: ResourceRo
             if (row.url.isNotEmpty()) {
                 Text(row.url)
                 TextButton(onClick = { clipboard.setText(AnnotatedString(row.url)) }) { Text("复制网站地址") }
-                val saved = sites.firstOrNull { it.url == row.url && it.pointID == pointID }
-                TextButton(enabled = canSave && (saved != null || sites.size < 100), onClick = {
-                    save(sites.filterNot { it.id == saved?.id } + SavedSite(saved?.id ?: UUID.randomUUID().toString(), row.label.take(256), row.url, pointID, true, saved?.lastOpened ?: 0)) {
+                val saved = sites.firstOrNull { it.url == websiteURL(row.url) && it.pointID == pointID }
+                TextButton(enabled = canSave && (saved?.saved == true || sites.count { it.saved } < 1000), onClick = {
+                    val site = saved?.copy(name = row.label.take(256), favorite = true)
+                        ?: SavedSite("", row.label.take(256), websiteURL(row.url) ?: row.url, pointID, siteID = "", saved = false)
+                    save(LibraryMutation("site.upsert", site = site)) {
                         feedback = if (it) "已保存到本机收藏" else "收藏保存失败，请重试。"
                     }
                 }) { Text(if (saved?.favorite == true) "已收藏 · 更新名称" else "收藏此网站") }

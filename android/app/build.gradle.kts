@@ -94,6 +94,7 @@ android {
     }
     sourceSets["main"].jniLibs.srcDir(nativeOutput.resolve("jniLibs"))
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/probeAssets"))
+    sourceSets["test"].resources.srcDir(repositoryRoot.resolve("internal/library/testdata"))
     packaging {
         jniLibs {
             useLegacyPackaging = true

@@ -54,6 +54,8 @@ internal class CoreController(
     private var captureFailedAt = ""
     private var desiredCaptureVersion = ""
     private var pendingCount = 0
+    private var userLibrary = LibrarySnapshot()
+    private var libraryFailure = false
     // captureRetry retries an automatic capture that raced a configuration write
     // (the core refuses a plan built under a superseded revision).
     private var captureRetry = false
@@ -185,6 +187,7 @@ internal class CoreController(
         requireCore(desiredCaptureVersion.matches(Regex("[a-f0-9]{64}")), "invalid_snapshot")
         val share = snapshot.optJSONObject("share")?.let { parseShare(it) }
         val relayState = snapshot.optJSONObject("relay")?.let { runCatching { parseRelayState(it) }.getOrNull() }
+        refreshLibrarySafely(snapshot.optJSONObject("library"))
         CoreStatus.update(this) { current ->
             val selection = recovery.applications ?: ApplicationSelection()
             current.copy(points = points, authentication = authentication,
@@ -279,6 +282,61 @@ internal class CoreController(
 
     private fun diagnostic(operation: String, code: String) {
         CoreStatus.update(this) { it.copy(diagnostics = (it.diagnostics + SafeDiagnostic(System.currentTimeMillis(), operation, code)).takeLast(200)) }
+    }
+
+    // Library failures never stop connections or capture. No Kotlin write fallback.
+    private fun refreshLibrarySafely(status: JSONObject?) {
+        if (!core().libraryCapable) {
+            CoreStatus.update(this) { it.copy(library = it.library.copy(ready = false, code = "library_unsupported")) }
+            return
+        }
+        if (libraryFailure) return
+        try {
+            requireCore(status != null, "library_invalid")
+            var current = status!!
+            requireCore(current.text("code", "").isEmpty(), current.text("code", "library_unavailable"))
+            if (!current.getBoolean("androidMigrated")) {
+                val uploaded = core().upload(legacyLibrary(context))
+                try {
+                    current = core().request("library.import_legacy", JSONObject().put("objectId", uploaded.id)
+                        .put("expectedLibraryRevision", current.integer("revision"))).getJSONObject("payload")
+                } finally {
+                    runCatching { core().request("object.release", JSONObject().put("id", uploaded.id), timeoutMS = 1000) }
+                }
+                requireCore(current.getBoolean("androidMigrated"), "library_invalid")
+            }
+            if (userLibrary.revision != current.integer("revision") || !userLibrary.ready) {
+                userLibrary = readLibraryPages({ core().request("library.page", it).getJSONObject("payload") }, true).copy(ready = true)
+                CoreStatus.update(this) { it.copy(library = userLibrary) }
+            }
+        } catch (failure: Throwable) {
+            val code = (failure as? CoreFailure)?.code ?: "library_invalid"
+            libraryFailure = code != "library_conflict"
+            userLibrary = userLibrary.copy(ready = false, code = code)
+            CoreStatus.update(this) { it.copy(library = it.library.copy(ready = false, code = code)) }
+        }
+    }
+
+    fun retryLibrary(): String = submit("library.retry") {
+        requireCore(core().libraryCapable, "library_unsupported")
+        libraryFailure = false
+        userLibrary = userLibrary.copy(ready = false)
+        val status = core().request("library.retry").getJSONObject("payload")
+        refreshLibrarySafely(status)
+        requireCore(userLibrary.ready, userLibrary.code.ifEmpty { "library_unavailable" })
+    }
+
+    fun mutateLibrary(mutation: LibraryMutation, expectedRevision: Long): String = submit("library.mutate") {
+        requireCore(core().libraryCapable, "library_unsupported")
+        requireCore(userLibrary.ready && userLibrary.migrated, "library_unavailable")
+        try {
+            core().request("library.mutate", JSONObject().put("expectedLibraryRevision", expectedRevision).put("mutation", mutation.payload()))
+        } catch (failure: Throwable) {
+            // Reread authority before reporting a conflict; never replay a stale
+            // editor snapshot over an unrelated mutation.
+            userLibrary = userLibrary.copy(ready = false)
+            throw failure
+        }
     }
 
     private fun submit(operation: String = "command", pointID: String = "", onFailure: (String) -> Unit = {}, id: String = newID(), action: () -> Unit): String {

@@ -44,6 +44,7 @@ internal fun pointFailureDiagnostics(previous: List<PointStatus>, current: List<
 }
 
 data class CoreSnapshot(
+    val library: LibrarySnapshot = LibrarySnapshot(),
     val active: Boolean = false,
     val ready: Boolean = false,
     val busy: Boolean = false,
@@ -103,6 +104,7 @@ object CoreStatus {
     internal fun attach(controller: CoreController) {
         target = WeakReference(controller)
         mutable.value = mutable.value.copy(active = true, ready = false, busy = false, points = emptyList(),
+            library = mutable.value.library.copy(ready = false, code = ""),
             authentication = emptyList(), details = null, authenticationLoadingID = "", authenticationFailureID = "",
             authenticationFailure = "", operations = emptyList(), servicePages = emptyMap(), resources = null,
             appliedApplicationMode = "", appliedPackages = emptyList(), preparationFailure = "", captureFailure = "",
@@ -121,6 +123,7 @@ object CoreStatus {
         if (target?.get() !== controller) return
         target = null
         mutable.value = mutable.value.copy(ready = false, busy = false, points = emptyList(), authentication = emptyList(), details = null,
+            library = mutable.value.library.copy(ready = false),
             authenticationLoadingID = "", authenticationFailureID = "", authenticationFailure = "", operations = emptyList(),
             servicePages = emptyMap(), resources = null, inspection = null, serviceProbe = null, preview = "",
             appliedApplicationMode = "", appliedPackages = emptyList(), captureFailure = "", tunState = "inactive", tunFailure = "",
@@ -156,6 +159,9 @@ object CoreStatus {
     }
 
     fun updateConfig(config: String) { controller()?.updateConfig(config) }
+    fun mutateLibrary(mutation: LibraryMutation, expectedRevision: Long): String = controller()?.mutateLibrary(mutation, expectedRevision)
+        ?: unavailable("library.mutate", "")
+    fun retryLibrary(): String = controller()?.retryLibrary() ?: unavailable("library.retry", "")
     private fun unavailable(operation: String, pointID: String): String {
         val result = CommandResult(newID(), operation, pointID, "failed", "core_unavailable")
         val event = SafeDiagnostic(System.currentTimeMillis(), operation, "core_unavailable")

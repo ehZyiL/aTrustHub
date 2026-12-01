@@ -120,7 +120,7 @@ docs/
 | [plans/android-w13-delivery-2026-11-28.md](plans/android-w13-delivery-2026-11-28.md) | W13 候选打包、外部测试签名入口/验证收据、CI、边界修复及已有回归/设备结果；新增签名代码未验证，完整验收与实际测试签名待补 |
 | [plans/android-w14-refactor-evaluation-2026-11-28.md](plans/android-w14-refactor-evaluation-2026-11-28.md) | W14 两套 gVisor 的已有依赖/文件/符号采样，R8–R10 保留决策和后续立项条件；运行资源测量及替代试验未完成 |
 | [plans/android-usability-2026-11-28.md](plans/android-usability-2026-11-28.md) | 对照 Windows 优化连接、服务与设置；自动加载接入点、收藏、浏览器范围、操作反馈及本轮 25 项设备 / 12 项本地验证 |
-| [plans/cross-platform-experience-data-2026-12-01.md](plans/cross-platform-experience-data-2026-12-01.md) | 实施中：Go 资料库、迁移器与命令，PC 收藏/最近、置顶与统一服务搜索已接入；Android 资料库宿主、业务失败详情及完整验收待完成 |
+| [plans/cross-platform-experience-data-2026-12-01.md](plans/cross-platform-experience-data-2026-12-01.md) | 实施中：两端已接入 Go 资料库与迁移，PC 收藏/最近、置顶与统一搜索；Android 业务失败详情与完整验收待完成 |
 | [plans/android-lan-sharing-2026-11-28.md](plans/android-lan-sharing-2026-11-28.md) | 第 3 版：主机启动/换网策略、文件身份、发现 IPC、接收端映射复用；T01–T11 任务依赖与验收；T01–T08 已实施并部分实机验证，T10 的 v1 导入已实施，T09/T11 与接收端发现/配对页待做（见 [review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md)） |
 | [plans/p0-baseline-2026-11-26.md](plans/p0-baseline-2026-11-26.md) | 统一构建入口、固定来源、首次内存对照、生命周期反馈与后续预算（阶段性证据） |
 | [plans/p1-lifecycle-2026-11-26.md](plans/p1-lifecycle-2026-11-26.md) | 按需启停、取消与任务退出、十轮回归、P1 内存复测及平台限制 |

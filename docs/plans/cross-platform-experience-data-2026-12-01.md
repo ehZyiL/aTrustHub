@@ -687,8 +687,46 @@ R3 独立证据 `/tmp/startup-r3-standards-MlWZs4/evidence.json` 和 `/tmp/conne
 
 | 轮次 | Standards | Spec | 测试证据 |
 |---|---|---|---|
-| R1 | 待审查 | 待审查 | 待独立测试 |
-| R2 | 待审查 | 待审查 | 待测试 |
-| R3 | 待审查 | 待审查 | 待测试 |
+| R1 | 生产代码 0 项；发现测试误选屏外目标，已修复且无遗留 | 生产功能 0 项；完整／简单模式拖到底部及菜单正确 | 独立视觉＋事件 race 7.900 秒，正式综合 race 5.359 秒；Spec 独立 7 组 race 5.545 秒、正式综合 race 8.491 秒 |
+| R2 | 0 项；分页／搜索／筛选后的菜单右缘和身份正确，搜索及已启用场景实际拖动后可操作指定服务 | 0 项；四筛选、分页、搜索、空结果恢复及菜单身份正确 | Standards 独立集成 race 8.360 秒；Spec 独立 3 组 race 4.170 秒、正式定向 race 4.929 秒 |
+| R3 | 0 项新增、0 项遗留；复跑前两轮探针和正式回归，最终改动符合规范，未扩展场景 | 0 项；复跑前两轮独立探针与正式回归，最终 Linux 包源码、锁和文件哈希一致 | Standards R1／R2 探针 race 7.942 / 8.833 秒、正式综合 race 5.030 秒；Spec R1／R2 独立 race 5.511 / 4.105 秒、正式定向 race 7.435 秒 |
 
-状态：**待三轮综合审查、最终自动化验证与新 Linux 包实际窗口验收，不标识完成**。
+R1 独立证据：`/tmp/services-scroll-r1-standards-KGbakT/`、`/tmp/connect-hub-combined-spec-r1-iOpNSn/`。
+三窗口／浅深像素检查显示悬停滑块宽 6 像素、拖动加宽至 8 像素，拖动时距卡片仍有 5 像素、距网站按钮 16 像素。
+已核对悬停、拖动和底部截图；这些图证明生产视图渲染与事件测试，不当作原生鼠标操作验收。
+
+R2 独立证据：`/tmp/services-scroll-r2-standards-X9vBBd/`、`/tmp/connect-hub-combined-spec-r2-4yYJHD/`。
+Standards 新探针复用搜索前的筛选栏坐标，实际点击在滑块起点上方，连续三次失败后已停止该路径，未记为通过。
+根任务给出明确修正方案：每阶段重新读取当前正面积的搜索、筛选及底部状态区坐标，再定位滑块起点。
+替代探针单次通过；搜索、已启用两场景都实际拖到底并核验指定 `PointID/ID` 的启停结果，固定控件不移动，
+取消编辑和网关切换均不改变用户资料格式或网站数据。该失败属于测试坐标假设错误，没有确认新的生产缺陷。
+Spec 同时发现搜索会保留原滚动位置；用 `499c091` 的原布局覆盖对照，行为一致（独立测试 1.638 秒），
+向上滚动可访问匹配网站，属于既有行为，本次未扩大修正范围。
+
+R3 复用上述两轮探针，没有新增测试假设。Standards 确认相对正确菜单基线 `804be31`，
+生产差异只有网站菜单标签由「⋯」改为空及服务滚动内容列右边距；稳定身份键、文本省略、原菜单、两区四筛选保留。
+Spec 独立核对最终包的源码与内核提交、锁文件摘要、manifest 六项哈希、`SHA256SUMS` 全部 45 项，均一致；
+manifest 中仅 `.unipi/` 工具状态标脏，`development: true` 如实保留。
+
+最终实现提交 `995737b`、正式测试修正 `662c971`。主模块全量通过（desktop 17.355 秒、vpn 37.511 秒、真实 worker e2e 1.910 秒）；
+内核全量、build/vet、Windows amd64 和 macOS arm64 全模块交叉编译通过。
+完整 desktop race 77.204 秒、workeripc race 1.017 秒、vpn race 51.991 秒通过；
+gofmt、协议单源检查、官方构建门禁、视图截图生成通过。
+
+Linux 候选由官方脚本构建，目录 `build/connect-hub-linux-amd64-20261201-scroll-662c971/`。
+使用隔离资料和运行目录，实际简单／完整模式在 0.42 / 0.21 秒映射 880×600 原生窗口，均通过窗口关闭正常退出 0。
+`SHA256SUMS`、manifest 组件哈希与归档逐文件核对通过。
+归档 SHA-256：`5138e7c5bd8d1a29c76e5fad224fc7df0544e36cec69f47d8a3f534021870d48`。
+manifest 记录源码 `662c971`、内核锁 `ad9e76b9f8088b11e763e2bbdf192f5446cec9f0`、`development: true`，
+这是本地测试包；旧包保留，不混用组件。
+
+本次修改文件：`internal/desktop/catalog_view.go`、`internal/desktop/library_sites.go`、
+`internal/desktop/services_parity_test.go`、新增 `internal/desktop/services_scroll_test.go`、`README.md`、
+`docs/LINUX-QUICKSTART.md`、`docs/WINDOWS-QUICKSTART.md`、`docs/MACOS-QUICKSTART.md` 及本文件。
+参考布局与菜单模式来自 `internal/desktop/dashboard_simple.go`、`internal/desktop/localapps.go`、
+MyGo v0.7.3 `ui/widgets.go`；核对了 `internal/desktop/apps_view.go`、`internal/desktop/catalog_actions.go`、
+`internal/library/model.go`、`internal/library/store.go`、`scripts/package-linux.sh`、`packaging/build-inputs.json`、
+Android `ui/HubScreen.kt` 和 `ui/ServicesPage.kt`。Android 与资料 schema 未修改。
+
+状态：**本次箭头与滚动条回归修复已完成，三轮综合审查、要求的自动化测试和最终 Linux 包实际窗口启动／正常关闭验收均通过**。
+页面交互由生产视图事件及像素测试验证；原生页面鼠标操作、真实网关链路与其他平台实机验收仍沿用此前待验边界。

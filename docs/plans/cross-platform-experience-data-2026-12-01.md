@@ -637,3 +637,30 @@ R3 独立证据 `/tmp/startup-r3-standards-MlWZs4/evidence.json` 和 `/tmp/conne
 
 当前状态：**Linux 启动阻断修复、三轮审查、要求的自动化测试和最终包窗口验收已完成**。
 原生页面点击补测未完成；真实网关、Android 设备和其他桌面系统原生验收仍沿用此前待验边界。
+
+## 13. 网站行取消更多下拉（2026-12-01）
+
+用户反馈「收藏与使用的下拉效果有点问题，不需要 ...」。本节按已告知用户的方案移除 PC 网站行右侧的「⋯」下拉，
+改为直接展示收藏／取消收藏、编辑和删除；最近访问项可收藏或编辑保存，尚未保存的项不显示删除按钮。
+删除仍需确认；首页仍只提供打开入口。Android、资料格式、搜索和四筛选不变。
+
+基线 `804be31`，实现 `4fc3065`；[网站行](../../internal/desktop/library_sites.go)、[正式回归](../../internal/desktop/services_parity_test.go)。
+`TestWebsiteActionsAreInline` 在旧实现实际失败，提示 `website actions must not require an overflow menu`；移除下拉后通过。
+同时补齐最小完整页面长名称与长 URL 下的按钮边界，以及按下按钮后列表重排、在原坐标释放不会误操作的正式回归。
+
+| 轮次 | Standards | Spec | 测试证据 |
+|---|---|---|---|
+| R1 | 0 项；最小窗口动作无重叠，按下后重排不误操作，删除确认有效 | 0 项功能问题；最近项可收藏和编辑保存，首页无管理动作 | 独立 overlay 0.208 / race 1.905 秒，正式对应回归 0.199 / race 3.411 秒；采纳长名称与指针重排补测建议 |
+| R2 | 待审查 | 待审查 | 待测试 |
+| R3 | 待审查 | 待审查 | 待测试 |
+
+R1 独立证据 `/tmp/website-inline-r1-standards-KPzoSc/`、`/tmp/connect-hub-inline-spec-r1-qGEAu7/`。
+本次参考现有 `catalogSavedSource` 的直接操作按钮、网站区底部动作和现有行布局；不增加新控件或依赖。
+修改文件为 `library_sites.go`、`services_parity_test.go`、`README.md`、三平台 `docs/*-QUICKSTART.md` 及本文件。
+
+已完成的主任务验证：主模块全量（desktop 16.884 秒，真实 worker e2e 1.865 秒）、内核全量、build/vet 通过；
+desktop/workeripc/vpn 完整 race 通过（74.805 / 1.011 / 51.913 秒）。
+`EASYCONNECT_SHOTS=1 go test ... -run '^TestLayoutShots$'` 通过；已查看 720×520 服务页，按钮直接显示且无下拉。
+截图仅证明视图渲染，交互证据来自正式视图事件测试；不当作真实鼠标操作通过。
+
+状态：**待 R2/R3 复核和最终 Linux 包验收，不标识完成**。

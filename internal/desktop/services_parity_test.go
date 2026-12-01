@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -81,6 +82,69 @@ func TestWebsiteActionsRetainIdentityAcrossHistoryReordering(t *testing.T) {
 			}
 			if action == "编辑网站" && a.libraryEditor.id != "a" || action == "删除网站" && a.libraryDeleting != "a" {
 				t.Fatal("website action retargeted after history reordered its row")
+			}
+		})
+	}
+}
+
+func TestWebsiteInlineActionsFitMinimumWindow(t *testing.T) {
+	for _, favorite := range []bool{false, true} {
+		t.Run(fmt.Sprint(favorite), func(t *testing.T) {
+			a := testApp(t)
+			if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: "long", Name: strings.Repeat("Long website name ", 12), URL: "https://long.test/" + strings.Repeat("path", 100), Favorite: favorite}) {
+				t.Fatal("save")
+			}
+			a.tab = 1
+			tt := ui.NewTester(a.view, 720, 520)
+			favoriteLabel := "收藏网站 long"
+			if favorite {
+				favoriteLabel = "取消收藏网站 long"
+			}
+			var previous ui.Rect
+			for i, label := range []string{"打开网站 long", favoriteLabel, "编辑网站 long", "删除网站 long"} {
+				r, ok := tt.Find(label)
+				if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.Y < 0 || r.X+r.W > 720 || r.Y+r.H > 520 {
+					t.Fatalf("website action %q outside minimum window: %+v", label, r)
+				}
+				if i > 0 && previous.X+previous.W > r.X {
+					t.Fatalf("website action %q overlaps its neighbor", label)
+				}
+				previous = r
+			}
+		})
+	}
+}
+
+func TestWebsiteActionReleaseAfterReorderingDoesNotRetarget(t *testing.T) {
+	for _, action := range []string{"收藏网站", "编辑网站", "删除网站"} {
+		t.Run(action, func(t *testing.T) {
+			a := testApp(t)
+			for _, id := range []string{"a", "b"} {
+				if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: id, Name: id, URL: "https://" + id + ".test/"}) {
+					t.Fatal("save")
+				}
+			}
+			tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true); a.libraryDialogs(c) }, 720, 520)
+			r, ok := tt.Find(action + " a")
+			if !ok {
+				t.Fatal("missing action")
+			}
+			x, y := r.X+r.W/2, r.Y+r.H/2
+			tt.Press(x, y)
+			a.browserOpened("b", "https://b.test/", "", "b")
+			tt.Frame()
+			moved, _ := tt.Find(action + " a")
+			if moved.Y == r.Y {
+				t.Fatal("fixture did not reorder")
+			}
+			tt.Release(x, y)
+			for _, site := range a.librarySnapshot().Shared.Sites {
+				if site.Favorite {
+					t.Fatal("release favorited another row")
+				}
+			}
+			if a.libraryOpening.open || a.libraryEditor.open || a.libraryDeleting != "" {
+				t.Fatal("release activated a row after it moved")
 			}
 		})
 	}

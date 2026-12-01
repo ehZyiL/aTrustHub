@@ -27,12 +27,12 @@ type catalogServiceDetail struct {
 }
 
 func (a *app) openCatalogEntry(e catalog.Entry) {
-	if len(e.Services) == 1 {
-		a.openCatalogService(e.Services[0])
+	if len(e.Saved) > 1 || len(e.Services) > 1 {
+		a.catalogSources = &catalogSourcesDetail{open: true, entry: e}
 		return
 	}
-	if len(e.Services) > 1 {
-		a.catalogSources = &catalogSourcesDetail{open: true, entry: e}
+	if len(e.Services) == 1 {
+		a.openCatalogService(e.Services[0])
 		return
 	}
 	if e.URL != "" {
@@ -55,12 +55,18 @@ func (a *app) catalogSourcesDialog(c *ui.Context) {
 	if d == nil || !d.open {
 		return
 	}
+	total := len(d.entry.Saved) + len(d.entry.Services)
 	ui.Modal(c, &d.open, func() {
 		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
-			dialogHeader(c, "选择网关服务", "同一网站由多个服务发布，每个服务保留独立的详情与代理开关。")
+			dialogHeader(c, "选择网站或服务", "同一地址的保存记录和网关服务各自保留独立操作。")
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() {
 				ui.Column(c).Gap(8).Children(func() {
-					for _, s := range d.entry.Services[d.offset:min(d.offset+32, len(d.entry.Services))] {
+					for i := d.offset; i < min(d.offset+32, total); i++ {
+						if i < len(d.entry.Saved) {
+							a.catalogSavedSource(c, d, i)
+							continue
+						}
+						s := d.entry.Services[i-len(d.entry.Saved)]
 						if ui.Button(c, s.Name+" · "+s.PointName+" · "+s.ID).Clicked() {
 							d.open = false
 							a.openCatalogService(s)
@@ -72,12 +78,41 @@ func (a *app) catalogSourcesDialog(c *ui.Context) {
 				if ui.Button(c, "上一页来源").Disabled(d.offset == 0).Clicked() {
 					d.offset = max(0, d.offset-32)
 				}
-				if ui.Button(c, "下一页来源").Disabled(d.offset+32 >= len(d.entry.Services)).Clicked() {
+				if ui.Button(c, "下一页来源").Disabled(d.offset+32 >= total).Clicked() {
 					d.offset += 32
 				}
 			})
 			if ui.Button(c, "关闭服务选择").Clicked() {
 				d.open = false
+			}
+		})
+	})
+}
+
+func (a *app) catalogSavedSource(c *ui.Context, d *catalogSourcesDetail, index int) {
+	site := d.entry.Saved[index]
+	item := librarySiteItem{ID: site.ID, SiteID: site.ID, Name: site.Name, URL: site.URL, PointRef: site.PointRef, Favorite: site.Favorite, Services: d.entry.Services}
+	current, valid := currentLibrarySite(a.librarySnapshot(), item)
+	ui.Column(c).Gap(4).Children(func() {
+		ui.Text(c, current.Name).Bold().Wrap()
+		if !valid {
+			ui.Text(c, "网站已变化，请关闭后重新选择").TextColor(c.Theme().Warning).Wrap()
+		}
+		ui.Row(c).Gap(8).Wrap().Children(func() {
+			if ui.Button(c, "打开网站").Label("打开来源网站 "+site.ID).Disabled(!valid).Clicked() && a.catalogWebAllowed(d.entry) {
+				d.open = false
+				a.libraryOpening = siteOpenDraft{true, current}
+			}
+			label := "收藏"
+			if current.Favorite {
+				label = "取消收藏"
+			}
+			if ui.Button(c, label).Label("收藏来源网站 " + site.ID).Disabled(!valid).Clicked() {
+				a.toggleFavorite(current)
+			}
+			if ui.Button(c, "编辑").Label("编辑来源网站 " + site.ID).Disabled(!valid).Clicked() {
+				d.open = false
+				a.editLibrarySite(current)
 			}
 		})
 	})

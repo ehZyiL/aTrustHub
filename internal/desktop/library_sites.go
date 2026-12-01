@@ -34,6 +34,9 @@ func librarySiteItems(d library.Document, recent bool) []librarySiteItem {
 			item := librarySiteItem{ID: r.ID, SiteID: r.SiteID, Name: r.Name, URL: r.URL, PointRef: r.PointRef, LastOpenedAt: r.LastOpenedAt}
 			if site, ok := d.Site(r.SiteID); ok {
 				item.Favorite = site.Favorite
+				if site.URL == r.URL && site.PointRef == r.PointRef {
+					item.Name = site.Name
+				}
 			}
 			items = append(items, item)
 		}
@@ -99,6 +102,11 @@ type siteOpenDraft struct {
 
 func (a *app) editLibrarySite(item librarySiteItem) {
 	d := a.librarySnapshot()
+	var ok bool
+	if item, ok = currentLibrarySite(d, item); !ok {
+		a.setToast("网站已变化，请重新选择")
+		return
+	}
 	point := "未关联"
 	if p := a.cfg.Find(d.LocalPointID(item.PointRef)); p != nil {
 		point = a.pointChoice(*p)
@@ -108,11 +116,15 @@ func (a *app) editLibrarySite(item librarySiteItem) {
 }
 
 func (a *app) libraryMutation(m library.Mutation) bool {
+	return a.libraryMutationAt(a.librarySnapshot().Revision, m)
+}
+
+func (a *app) libraryMutationAt(revision uint64, m library.Mutation) bool {
 	s := a.libraryCommands()
 	if s == nil {
 		return false
 	}
-	if _, err := s.Mutate(a.librarySnapshot().Revision, m); err != nil {
+	if _, err := s.Mutate(revision, m); err != nil {
 		a.setToast(libraryFailureText(appcore.LibraryErrorCode(err)))
 		return false
 	}
@@ -121,7 +133,45 @@ func (a *app) libraryMutation(m library.Mutation) bool {
 }
 
 func (a *app) toggleFavorite(item librarySiteItem) {
-	a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: item.SiteID, Name: item.Name, URL: item.URL, PointRef: item.PointRef, Favorite: !item.Favorite})
+	d := a.librarySnapshot()
+	favorite := !item.Favorite
+	if item.SiteID == "" {
+		// A service/recent alias may already have saved metadata. Preserve it;
+		// multiple identities require an explicit source selection.
+		entry := catalog.Entry{Name: item.Name, URL: item.URL, PointRef: item.PointRef, Services: item.Services}
+		for _, site := range d.Shared.Sites {
+			if site.URL == item.URL && site.PointRef == item.PointRef {
+				entry.Saved = append(entry.Saved, site)
+			}
+		}
+		if len(entry.Saved) > 1 {
+			a.catalogSources = &catalogSourcesDetail{open: true, entry: entry}
+			return
+		}
+		if len(entry.Saved) == 1 {
+			item.SiteID = entry.Saved[0].ID
+		}
+	}
+	current, ok := currentLibrarySite(d, item)
+	if !ok {
+		a.setToast("网站已变化，请重新选择")
+		return
+	}
+	a.libraryMutationAt(d.Revision, library.Mutation{Operation: "site.upsert", ID: current.SiteID, Name: current.Name, URL: current.URL, PointRef: current.PointRef, Favorite: favorite})
+}
+
+// Old search/history snapshots cannot overwrite current saved metadata or
+// retarget an action after the site's address or association has changed.
+func currentLibrarySite(d library.Document, item librarySiteItem) (librarySiteItem, bool) {
+	if item.SiteID == "" {
+		return item, true
+	}
+	site, ok := d.Site(item.SiteID)
+	if !ok || site.URL != item.URL || site.PointRef != item.PointRef {
+		return item, false
+	}
+	item.Name, item.Favorite = site.Name, site.Favorite
+	return item, true
 }
 
 func (a *app) librarySites(c *ui.Context, complete bool) {
@@ -322,55 +372,59 @@ func (a *app) libraryOpenDialog(c *ui.Context) {
 	ui.Modal(c, &o.open, func() {
 		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
 			dialogHeader(c, "打开网站", item.Name)
-			if changed {
-				ui.Text(c, "本机启动配置已变化。可选择下方普通打开，或到本机软件核对项目。").TextColor(c.Theme().Warning).Wrap()
-			}
-			for _, launcher := range launchers {
-				if ui.Button(c, "使用项目："+launcher.Name).Label("使用网站项目 " + launcher.ID).Clicked() {
-					if a.libraryWebsiteAllowed(item, launcher.PointID) {
-						a.startLocalApp(launcher.ID)
+			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() {
+				ui.Column(c).Gap(8).Children(func() {
+					if changed {
+						ui.Text(c, "本机启动配置已变化。可选择下方普通打开，或到本机软件核对项目。").TextColor(c.Theme().Warning).Wrap()
 					}
-					o.open = false
-				}
-			}
-			if item.SiteID != "" {
-				for _, project := range a.cfg.LocalApps {
-					if project.Mode != model.LocalAppBrowser || slices.ContainsFunc(launchers, func(p model.LocalApp) bool { return p.ID == project.ID }) {
-						continue
+					for _, launcher := range launchers {
+						if ui.Button(c, "使用项目："+launcher.Name).Label("使用网站项目 " + launcher.ID).Clicked() {
+							if a.libraryWebsiteAllowed(item, launcher.PointID) {
+								a.startLocalApp(launcher.ID)
+							}
+							o.open = false
+						}
 					}
-					u, err := library.NormalizeURL(project.URL)
-					if err != nil || u != item.URL || d.PointRef(project.PointID) != item.PointRef {
-						continue
+					if item.SiteID != "" {
+						for _, project := range a.cfg.LocalApps {
+							if project.Mode != model.LocalAppBrowser || slices.ContainsFunc(launchers, func(p model.LocalApp) bool { return p.ID == project.ID }) {
+								continue
+							}
+							u, err := library.NormalizeURL(project.URL)
+							if err != nil || u != item.URL || d.PointRef(project.PointID) != item.PointRef {
+								continue
+							}
+							if ui.Button(c, "关联项目："+project.Name).Label("关联网站项目 " + project.ID).Clicked() {
+								a.libraryMutation(library.Mutation{Operation: "launch.bind", SiteID: item.SiteID, LocalAppID: project.ID})
+							}
+						}
 					}
-					if ui.Button(c, "关联项目："+project.Name).Label("关联网站项目 " + project.ID).Clicked() {
-						a.libraryMutation(library.Mutation{Operation: "launch.bind", SiteID: item.SiteID, LocalAppID: project.ID})
+					ui.Text(c, "使用代理浏览器打开（沿用当前模式的代理规则）：").FontSize(12).Wrap()
+					pointID := d.LocalPointID(item.PointRef)
+					for _, point := range a.cfg.Points {
+						if pointID != "" && point.ID != pointID {
+							continue
+						}
+						v, ok := a.mgr.View(point.ID)
+						if !ok {
+							continue
+						}
+						if ui.Button(c, point.Name+" · "+v.State.Label()).Label("用接入点打开网站 " + point.ID).Clicked() {
+							if v.State != vpn.StateOnline {
+								a.revealPointID = point.ID
+								a.goTab(0)
+								a.setToast("请先连接这个接入点，再打开网站")
+							} else {
+								a.openLibraryWebsite(item, point.ID)
+							}
+							o.open = false
+						}
 					}
-				}
-			}
-			ui.Text(c, "使用代理浏览器打开（沿用当前模式的代理规则）：").FontSize(12).Wrap()
-			pointID := d.LocalPointID(item.PointRef)
-			for _, point := range a.cfg.Points {
-				if pointID != "" && point.ID != pointID {
-					continue
-				}
-				v, ok := a.mgr.View(point.ID)
-				if !ok {
-					continue
-				}
-				if ui.Button(c, point.Name+" · "+v.State.Label()).Label("用接入点打开网站 " + point.ID).Clicked() {
-					if v.State != vpn.StateOnline {
-						a.revealPointID = point.ID
-						a.goTab(0)
-						a.setToast("请先连接这个接入点，再打开网站")
-					} else {
-						a.openLibraryWebsite(item, point.ID)
+					if len(a.cfg.Points) == 0 {
+						ui.Text(c, "请先添加接入点，再选择打开方式。").Wrap()
 					}
-					o.open = false
-				}
-			}
-			if len(a.cfg.Points) == 0 {
-				ui.Text(c, "请先添加接入点，再选择打开方式。").Wrap()
-			}
+				})
+			})
 			if ui.Button(c, "取消打开网站").Clicked() {
 				o.open = false
 			}

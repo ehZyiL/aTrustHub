@@ -160,3 +160,68 @@ func TestCatalogProbeDoesNotInventTCPPermissions(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCatalogOldResultsCannotOverwriteChangedSites(t *testing.T) {
+	a := catalogTestApp(t)
+	waitDesktopCatalog(t, a)
+	entry := a.serviceCatalog.index.Search(catalog.Query{Text: "OA 协同"}).Entries[0]
+	stale := catalogItem(entry)
+	if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: stale.SiteID, Name: "New name", URL: stale.URL, PointRef: stale.PointRef, Favorite: true}) {
+		t.Fatal("rename failed")
+	}
+	// Keep the old immutable index visible while a replacement is pending.
+	a.serviceCatalog.pending = make(chan catalogBuild)
+	a.toggleFavorite(stale)
+	current, _ := a.librarySnapshot().Site(stale.SiteID)
+	if current.Name != "New name" || current.Favorite {
+		t.Fatal("old catalog action reverted current site", current)
+	}
+	a.editLibrarySite(stale)
+	if a.libraryEditor.name != current.Name || a.libraryEditor.favorite {
+		t.Fatal("old catalog edit reused stale fields")
+	}
+}
+
+func TestCatalogDuplicateSavedSourcesKeepIndependentActions(t *testing.T) {
+	a := catalogTestApp(t)
+	if _, err := a.libraryCommands().ImportAndroid(a.librarySnapshot().Revision, library.LegacyAndroid{Schema: 1, Sites: []library.LegacySite{
+		{ID: "saved-a", Name: "First", URL: "https://duplicate.test"},
+		{ID: "saved-b", Name: "Second", URL: "https://DUPLICATE.test:443/"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: "saved-a", Name: "First", URL: "https://duplicate.test/"}) {
+		t.Fatal("unfavorite failed")
+	}
+	waitDesktopCatalog(t, a)
+	entry := a.serviceCatalog.index.Search(catalog.Query{Text: "duplicate.test"}).Entries[0]
+	if len(entry.Saved) != 2 || !entry.Favorite {
+		t.Fatal("expected mixed saved identities")
+	}
+	a.windowH = 520
+	tt := ui.NewTester(func(c *ui.Context) { a.catalogRow(c, entry); a.catalogSourcesDialog(c) }, 720, 520)
+	if err := tt.Click("选择网站来源 " + entry.Key); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("收藏来源网站 saved-b"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	d := a.librarySnapshot()
+	first, _ := d.Site("saved-a")
+	second, _ := d.Site("saved-b")
+	if first.Favorite || second.Favorite {
+		t.Fatal("unfavorite changed wrong saved identity")
+	}
+	if err := tt.Click("编辑来源网站 saved-b"); err != nil {
+		t.Fatal(err)
+	}
+	if a.libraryEditor.id != "saved-b" || a.libraryEditor.name != "Second" {
+		t.Fatal("second saved source lost editor action")
+	}
+	a.openCatalogEntry(entry)
+	if a.catalogSources == nil || !a.catalogSources.open || a.libraryOpening.open {
+		t.Fatal("row open silently picked the first saved identity")
+	}
+}

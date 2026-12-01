@@ -2,12 +2,97 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/library"
 	"github.com/ehzyil/connect-hub/internal/model"
 )
+
+func TestRecentAndStaleSiteActionsPreserveCurrentMetadata(t *testing.T) {
+	a := layoutApp(t)
+	site := a.librarySnapshot().Shared.Sites[0]
+	stale := librarySiteItem{SiteID: site.ID, Name: site.Name, URL: site.URL, PointRef: site.PointRef, Favorite: true}
+	a.browserOpened(site.Name, site.URL, a.librarySnapshot().LocalPointID(site.PointRef), site.ID)
+	if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: site.ID, Name: "Renamed", URL: site.URL, PointRef: site.PointRef, Favorite: true}) {
+		t.Fatal("rename failed")
+	}
+	recent := librarySiteItems(a.librarySnapshot(), true)[0]
+	if recent.Name != "Renamed" {
+		t.Fatal("recent alias did not use current title")
+	}
+	a.toggleFavorite(stale)
+	current, _ := a.librarySnapshot().Site(site.ID)
+	if current.Name != "Renamed" || current.Favorite {
+		t.Fatal("stale favorite action overwrote current metadata", current)
+	}
+	a.editLibrarySite(stale)
+	if a.libraryEditor.name != "Renamed" || a.libraryEditor.favorite || a.libraryEditor.revision != a.librarySnapshot().Revision {
+		t.Fatal("editor mixed an old record with a new revision")
+	}
+	a.libraryEditor.open = false
+	if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: site.ID, Name: "New target", URL: "https://changed.test/", PointRef: site.PointRef, Favorite: true}) {
+		t.Fatal("retarget failed")
+	}
+	before := a.librarySnapshot().Revision
+	a.toggleFavorite(stale)
+	a.editLibrarySite(stale)
+	if a.librarySnapshot().Revision != before || a.libraryEditor.open {
+		t.Fatal("stale target was accepted")
+	}
+}
+
+func TestServiceFavoritePreservesExistingSavedName(t *testing.T) {
+	a := layoutApp(t)
+	site := a.librarySnapshot().Shared.Sites[0]
+	a.toggleFavorite(librarySiteItem{SiteID: site.ID, Name: site.Name, URL: site.URL, PointRef: site.PointRef, Favorite: true})
+	a.toggleFavorite(librarySiteItem{Name: "Gateway title", URL: site.URL, PointRef: site.PointRef})
+	current, _ := a.librarySnapshot().Site(site.ID)
+	if !current.Favorite || current.Name != site.Name {
+		t.Fatal("service alias overwrote saved metadata", current)
+	}
+}
+
+func TestWebsiteOpenChoicesScrollAtMinimumWindow(t *testing.T) {
+	for _, projects := range []bool{false, true} {
+		t.Run(fmt.Sprint("projects=", projects), func(t *testing.T) {
+			a := layoutApp(t)
+			a.windowH = 520
+			site := a.librarySnapshot().Shared.Sites[0]
+			item := librarySiteItem{Name: "Unbound", URL: "https://unbound.test/"}
+			lastLabel := ""
+			for i := 0; i < 20; i++ {
+				id := fmt.Sprintf("choice-%d", i)
+				if projects {
+					item = librarySiteItem{SiteID: site.ID, Name: site.Name, URL: site.URL, PointRef: site.PointRef}
+					a.cfg.LocalApps = append(a.cfg.LocalApps, model.LocalApp{ID: id, Name: id, Mode: model.LocalAppBrowser, URL: site.URL, PointID: a.librarySnapshot().LocalPointID(site.PointRef)})
+					lastLabel = "关联网站项目 " + id
+				} else {
+					a.cfg.Points = append(a.cfg.Points, model.AccessPoint{ID: id, Name: id, Server: "offline.test", Port: 443})
+					lastLabel = "用接入点打开网站 " + id
+				}
+			}
+			a.mgr.Apply(a.cfg)
+			a.libraryOpening = siteOpenDraft{true, item}
+			tt := ui.NewTester(a.libraryOpenDialog, 720, 520)
+			tt.Frame()
+			footer, ok := tt.Find("取消打开网站")
+			if !ok || footer.Y < 0 || footer.Y+footer.H > 520 {
+				t.Fatal("cancel hidden by long choices", footer)
+			}
+			tt.Scroll(400, 260, 0, 10000)
+			tt.Frame()
+			last, ok := tt.Find(lastLabel)
+			if !ok || last.Y < 0 || last.Y+last.H > footer.Y {
+				t.Fatal("last choice not reachable after scrolling", last, footer)
+			}
+			if err := tt.Click("取消打开网站"); err != nil || a.libraryOpening.open {
+				t.Fatal("cancel not actionable", err)
+			}
+		})
+	}
+}
 
 func TestLibraryWebsiteListFavoritesRecentAndIndependentDeletion(t *testing.T) {
 	a := layoutApp(t)

@@ -170,7 +170,7 @@ func (a *app) appsSection(c *ui.Context) {
 
 func catalogItem(entry catalog.Entry) librarySiteItem {
 	item := librarySiteItem{Name: entry.Name, URL: entry.URL, PointRef: entry.PointRef, Favorite: entry.Favorite, Services: entry.Services}
-	if len(entry.Saved) > 0 {
+	if len(entry.Saved) == 1 {
 		site := entry.Saved[0]
 		item.ID, item.SiteID, item.Name, item.Favorite = site.ID, site.ID, site.Name, site.Favorite
 	}
@@ -210,20 +210,26 @@ func (a *app) catalogRow(c *ui.Context, entry catalog.Entry) {
 				}
 			}
 			if entry.URL != "" {
-				if ui.Button(c, "打开网站").Label("打开搜索网站 " + entry.Key).FontSize(11).Clicked() {
-					if a.catalogWebAllowed(entry) {
-						a.libraryOpening = siteOpenDraft{true, catalogItem(entry)}
+				if len(entry.Saved) > 1 {
+					if ui.Button(c, "选择网站来源").Label("选择网站来源 " + entry.Key).FontSize(11).Clicked() {
+						a.catalogSources = &catalogSourcesDetail{open: true, entry: entry}
 					}
-				}
-				label := "收藏"
-				if entry.Favorite {
-					label = "取消收藏"
-				}
-				if ui.Button(c, label).Label("收藏搜索网站 " + entry.Key).FontSize(11).Clicked() {
-					a.toggleFavorite(catalogItem(entry))
-				}
-				if len(entry.Saved) > 0 && ui.Button(c, "编辑").Label("编辑搜索网站 "+entry.Key).FontSize(11).Clicked() {
-					a.editLibrarySite(catalogItem(entry))
+				} else {
+					if ui.Button(c, "打开网站").Label("打开搜索网站 " + entry.Key).FontSize(11).Clicked() {
+						if a.catalogWebAllowed(entry) {
+							a.libraryOpening = siteOpenDraft{true, catalogItem(entry)}
+						}
+					}
+					label := "收藏"
+					if entry.Favorite {
+						label = "取消收藏"
+					}
+					if ui.Button(c, label).Label("收藏搜索网站 " + entry.Key).FontSize(11).Clicked() {
+						a.toggleFavorite(catalogItem(entry))
+					}
+					if len(entry.Saved) > 0 && ui.Button(c, "编辑").Label("编辑搜索网站 "+entry.Key).FontSize(11).Clicked() {
+						a.editLibrarySite(catalogItem(entry))
+					}
 				}
 			}
 		})

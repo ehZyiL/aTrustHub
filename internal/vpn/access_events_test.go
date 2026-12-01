@@ -82,3 +82,17 @@ func TestAccessEventsBudgetPolicyOfflineAndMapping(t *testing.T) {
 		t.Fatal("budget changed")
 	}
 }
+
+func TestBoundPublicFailureDoesNotBecomeManagedByLauncherBinding(t *testing.T) {
+	m := routeTestManager(t, model.DefaultSettings(), routeTestSession("B"))
+	s := accesslog.New("run")
+	m.accessObserver = s
+	ctx := WithOriginalDial(context.Background(), func(context.Context, string, string) (net.Conn, error) { return nil, syscall.ECONNREFUSED })
+	_, sessions, _ := m.routeSnapshot("B")
+	bound := sessions["B"]
+	_, _ = m.dialBound(ctx, "tcp", "public.test:443", "B", bound.gen, bound.endpoint, false)
+	p, _ := s.Page(accesslog.PageRequest{})
+	if len(p.Events) != 1 || p.Events[0].Managed || len(p.Events[0].PlannedPointIDs) != 0 {
+		t.Fatal("bound public failure was called managed", p)
+	}
+}

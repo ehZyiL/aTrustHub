@@ -109,6 +109,18 @@ func TestOperationAggregatesFailuresAndExcludesCancellationSuccess(t *testing.T)
 	}
 }
 
+func TestUserCancellationSuppressesStaleSessionFailure(t *testing.T) {
+	s := New("run")
+	ctx, cancel := context.WithCancel(context.Background())
+	_, op, _ := Begin(ctx, s, "connect", "tun", "tcp", "portal.test:443")
+	cancel()
+	op.Finish(net.ErrClosed)
+	p, _ := s.Page(PageRequest{})
+	if len(p.Events) != 0 {
+		t.Fatal("user stop appeared as session failure", p)
+	}
+}
+
 type flowError struct{ result workeripc.FlowResult }
 
 func (e flowError) Error() string                    { return "password=secret" }

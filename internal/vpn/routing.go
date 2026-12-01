@@ -93,15 +93,18 @@ func (m *Manager) dialRoute(ctx context.Context, request routing.Request, requir
 		return nil, ErrStrictUDPUnavailable
 	}
 	gateways, sessions, settings := m.routeSnapshot(request.GatewayID)
+	decision := routing.Decide(request, gateways, settings.SharedExits, settings.RoutePolicies...)
+	accessDecision(operation, decision)
 	if required != nil {
-		operation.Event.Managed = true
-		operation.Event.PlannedPointIDs = []string{required.id}
+		if request.Mapped {
+			operation.Event.Managed = true
+			operation.Event.PlannedPointIDs = []string{required.id}
+		}
 		current, ok := sessions[required.id]
 		if !ok || current.gen != required.gen || current.endpoint != required.endpoint || !m.currentRoute(current, request.GatewayID) {
 			return nil, net.ErrClosed
 		}
 	}
-	decision := routing.Decide(request, gateways, settings.SharedExits, settings.RoutePolicies...)
 	if request.Mapped && request.OriginalAddress != "" {
 		operation.Event.Target = accesslog.ParseTarget(network, request.OriginalAddress)
 	}

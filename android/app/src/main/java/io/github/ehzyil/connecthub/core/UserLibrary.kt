@@ -60,7 +60,7 @@ internal fun normalizeWebsiteURL(raw: String): String? = runCatching {
     } else {
         val encodedHost = authority.substringBefore(':')
         Regex("%([0-9A-Fa-f]{2})").findAll(encodedHost).forEach { require(it.groupValues[1].toInt(16) >= 128) }
-        host = URLDecoder.decode(encodedHost, Charsets.UTF_8).lowercase(Locale.ROOT)
+        host = URLDecoder.decode(encodedHost, Charsets.UTF_8.name()).lowercase(Locale.ROOT)
         require(host.isNotEmpty() && host.all { it.isLetterOrDigit() || it in ".-_" })
         rawPort = authority.substringAfter(':', "")
     }

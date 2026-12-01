@@ -269,7 +269,7 @@ Android 首轮保留现有服务分页 UI；公共 DTO、URL 判定和匹配样�
 
 展示与正确性规则：
 
-1. 搜索忽略大小写与首尾空白，关键词匹配以上字段；名称精确/前缀匹配优先，再按收藏、最近时间、稳定 ID 排序。首版不引入全文搜索引擎或模糊搜索依赖。
+1. 搜索忽略大小写与首尾空白，关键词匹配以上字段。网站沿手机排序：一般按收藏、最近时间、名称、ID；最近筛选按时间、ID。发布服务名称精确/前缀匹配优先，再按名称与稳定身份排序。首版不引入全文搜索引擎或模糊搜索依赖。
 2. 已保存网站和绑定最近记录按同一网站身份展示一次，recent-only 单独保留。发布服务不与网站或其他服务合并；同 URL 的不同 serviceId 各自显示名称、详情与启停动作。
    迁移/合并保留的多个网站 ID 各自显示并独立操作。服务收藏若遇到多个相同地址的保存身份，仍明确选择目标；旧动作读取当前元数据并使用同一 revision，地址或关联变化时拒绝旧动作。
 3. 网站的保存身份不依赖临时 serviceId。可记录来源提示，但网关资源换版本或重新编号后，收藏 URL 仍保留；每次操作重新查当前权威资源。
@@ -353,7 +353,7 @@ Android 页面安排：
 | P0 | 公共契约 | `internal/library` 类型、URL/ID 规则、JSON 样例；接入点投影；事件 schema | Go/Kotlin 读取同一 fixture；旧 schema、未知版本、容量与非法 URL 有确定结果；无运行行为变化 |
 | P1 | 存储与两端迁移 | Go 原子库、appcore/Android IPC、Android 只读预览与迁移、PC 项目映射 | 迁移可重复；失败不丢源数据；迁移后只剩一个活动写入方；收藏更新不改变配置 revision 或重启网络 |
 | P2 | PC 常用入口 | 多点置顶、收藏/最近、全部浏览器打开入口记最近 | 简单/完整模式一致；离线置顶可见；启动失败不记历史；取消收藏、删除、清空最近语义独立 |
-| P3 | PC 统一搜索 | 公共目录模型、服务页、来源/状态/操作 | 网站与服务一次查询；重复项不丢动作；离线收藏可查；非 Web 无错误打开按钮；过期快照不执行动作 |
+| P3 | PC 统一搜索 | 公共目录模型、服务页、四种筛选与两个内容区（§11 修正） | 同一搜索条件匹配网站与服务；重复项不丢动作；离线收藏可查；非 Web 无错误打开按钮；过期快照不执行动作 |
 | P4 | 业务事件与 Android 详情 | 终态采集、DNS/映射/限额覆盖、有界分页、中文详情及独立导出 | 出口切换后成功不误报；无 HTTP/包名误归因；重启清空与丢事件提示正确；排障动作重新校验状态 |
 | P5 | 集成与迁移验收 | 两设备格式转换 fixture、桌面/Android 回归、文档同步 | 标准门禁通过；指定设备用户流程通过；保留各平台待实机边界，不把编译成功记为实机通过 |
 
@@ -526,7 +526,7 @@ Linux 原生窗口补充检查使用仓库外 overlay 和隔离目录，实际�
 
 ## 11. PC 网站与内网服务对齐手机（2026-12-01）
 
-基线：`21b356628d29c609f7ebf538d5238ffab85c7eda`。状态：**修正实施中，三轮审查及测试全部通过后才标记完成**。
+基线：`21b356628d29c609f7ebf538d5238ffab85c7eda`；实现：`73f6aba`、`b1879c1`。状态：**本次 PC 界面修正、三轮独立审查和全部要求的本地测试已完成**。此状态在测试通过后更新；不替代原跨端设备验收。
 本节取代此前 PC「我的网站」切换、混合来源列表和两套筛选的界面设计，不改变持久资料格式或 Android 行为。
 
 用户反馈：手机叫「常用网站」且无筛选；PC 筛选需与 Android 一致；内网服务页只保留「收藏与最近使用」「网关发布」。
@@ -547,5 +547,23 @@ Linux 原生窗口补充检查使用仓库外 overlay 和隔离目录，实际�
 | 轮次 | Standards | Spec | 测试与修复 |
 |---|---|---|---|
 | R1 | 1 项：打开的网站菜单随列表重排错绑到另一身份 | 3 项：空组丢失操作、离线引导未退出搜索、最近同时间排序不同 | 四项均先用回归复现；为网站/服务/网关添加稳定 key，保留空组，用 `goTab` 返回，同时间按 ID 排序；正式回归与两轴原 overlay 均以 race 通过 |
-| R2 | 待审查 | 待审查 | 待小窗口、长名称及操作复核 |
-| R3 | 待审查 | 待审查 | 待集成及最终门禁 |
+| R2 | 0 项新增；菜单重排、保存/最近 ID 命名空间、长名称弹窗、编辑冲突重载、删除末页回退均通过 | 0 项新增；720×520 菜单完成收藏/编辑/删除，40 网站与 65 长名称服务的独立分页及筛选重置通过 | 两轴独立 overlay 均以 race 通过，Standards 四项 3.294 秒、Spec 两项 1.936 秒；R1 原问题复核通过 |
+| R3 | 0 项新增；断线后不发布旧目录、浏览与筛选不写持久资料、recent-only 重载及前两轮回归通过 | 0 项新增；逐项符合 §11.1–5；简单/完整 × 0/1/3 接入点往返、同 URL 独立服务启停、别名停用与过期/断线拒绝通过 | Standards 集成 race 7.246 秒；Spec 原 R1/R2 与新 R3 race 分别 1.782 / 2.045 / 2.862 秒；主任务全量及最终门禁通过 |
+
+Standards 三轮累计确认 1 项问题，Spec 累计确认 3 项；四项均已修复，无遗留已确认问题。
+独立复现及补测源码分别位于 `/tmp/services-r1-standards-B8P5JS/`、`/tmp/services-r2-standards-wxXeKh/`、`/tmp/services-r3-standards-9LsyAT/` 和 `/tmp/connect-hub-parity-spec-r1-SdCdw2/`、`/tmp/connect-hub-parity-spec-r2-DbTKh5/`、`/tmp/connect-hub-parity-spec-r3-a5AFgA/`。正式回归在 `services_parity_test.go`；临时目录可能被系统清理。
+
+本轮验证针对代码提交 `b1879c1`；工具链为 `/tmp/connect-hub-official-go-1.27.4/go/bin/go`，`GOWORK=off`：
+
+| 检查 | 实际证据 |
+|---|---|
+| 主模块 | `go test -mod=readonly ./... -count=1` 全部通过，包含真实 worker 的 `tests/e2e`；desktop 17.002 秒，e2e 2.137 秒 |
+| 内核 | `go -C third_party/zju-connect test -mod=readonly ./... -count=1` 通过；子模块与锁定提交未变 |
+| 构建与静态检查 | `go build -mod=readonly ./...`、`go vet -mod=readonly ./...` 通过 |
+| 跨平台编译 | `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -mod=readonly ./...` 与 `GOOS=darwin GOARCH=arm64` 同命令通过；仅编译，不记为平台实机通过 |
+| 竞态 | `go test -race -mod=readonly ./internal/desktop ./internal/catalog ./internal/vpn ./internal/workeripc -count=1` 通过，73.361 / 1.453 / 51.918 / 1.012 秒 |
+| 工程门禁 | `bash scripts/build.sh -development -action check`、protogen、受管 Go 文件 gofmt、`git diff --check` 通过，未改变工具链或协议校验 |
+| 截图 | `EASYCONNECT_SHOTS=1 go test -mod=readonly ./internal/desktop -run '^TestLayoutShots$' -count=1` 通过；已查看浅/深色和最小窗口截图 |
+| Linux 原生渲染 | 仓库外 overlay 调用生产 `a.view`，模拟网关；每场景新建窗口并检查截图不同。全部/收藏/最近/已启用、720×520 长网关名称搜索、首页常用网站六场景均通过并逐图查看。证据 `/tmp/connect-hub-services-native-E1LKUj/final-b1879c1/`；只代表原生初始渲染，交互由生产视图事件测试验证 |
+
+本轮仅改 PC 展示、桌面搜索索引与测试。`catalog.Build` 的生产调用只有桌面；Android 共用的 `Matches`、URL 契约、持久资料字段及 Kotlin 均未修改，因此没有重复执行 Android Gradle。原跨端 Android 设备验收仍维持 §8 状态；Windows/macOS 原生操作及真实网关链路待实机。

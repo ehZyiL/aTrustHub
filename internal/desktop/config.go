@@ -13,6 +13,7 @@ func (a *app) configurationCommands() *appcore.ConfigService {
 			}
 			return nil
 		})
+		a.configCommands.AttachLibrary(a.libraryCommands())
 	})
 	return a.configCommands
 }

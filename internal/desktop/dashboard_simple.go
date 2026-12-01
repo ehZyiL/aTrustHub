@@ -146,6 +146,7 @@ func (a *app) simpleHome(c *ui.Context, v vpn.View) {
 		})
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
 			ui.Column(c).Padding(0, 10, 0, 0).Gap(14).Children(func() {
+				a.libraryNotice(c)
 				a.simpleHero(c, v)
 				a.simpleSites(c, v)
 			})

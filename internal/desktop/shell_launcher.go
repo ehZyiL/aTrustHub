@@ -23,16 +23,17 @@ type quickTile struct {
 	action tileAction
 }
 
-// quickTiles 收集当前在用的入口：在线接入点 + 运行中的本机项目。
+// quickTiles keeps pinned offline points alongside online points and running projects.
 func (a *app) quickTiles() []quickTile {
 	var tiles []quickTile
-	for _, v := range a.mgr.Views() {
-		if v.State != vpn.StateOnline {
+	d := a.librarySnapshot()
+	for _, v := range orderedPointViews(a.mgr.Views(), d) {
+		if v.State != vpn.StateOnline && !d.IsPinned(v.ID) {
 			continue
 		}
 		id := v.ID
 		name := v.Name
-		tiles = append(tiles, quickTile{
+		tile := quickTile{
 			label:  name,
 			hint:   protocolLabel(v.Protocol),
 			status: v.State.Label(),
@@ -40,11 +41,24 @@ func (a *app) quickTiles() []quickTile {
 				a.revealPointID = id
 				a.goTab(0)
 			},
-			action: tileAction{
-				label: "断开",
-				run:   func() { a.disconnectPoint(id) },
-			},
-		})
+		}
+		switch v.State {
+		case vpn.StateOnline:
+			tile.action = tileAction{label: "断开", run: func() { a.disconnectPoint(id) }}
+		case vpn.StateConnecting:
+			tile.status = "处理中"
+		default:
+			tile.action = tileAction{label: "连接", run: func() {
+				current, exists := a.mgr.View(id)
+				if !exists || current.State == vpn.StateOnline || current.State == vpn.StateConnecting {
+					return
+				}
+				if err := a.mgr.ConnectAt(id, current.Generation); err != nil {
+					a.setToast("无法开始连接，请刷新后重试")
+				}
+			}}
+		}
+		tiles = append(tiles, tile)
 	}
 	for _, app := range a.cfg.LocalApps {
 		view := a.localView(app.ID)
@@ -71,7 +85,7 @@ func (a *app) quickTiles() []quickTile {
 	return tiles
 }
 
-// quickLaunch 只展示正在使用的入口，避免离线时占用列表空间。
+// quickLaunch includes explicitly pinned offline points.
 func quickLaunch(c *ui.Context, tiles []quickTile) {
 	if len(tiles) == 0 {
 		return
@@ -102,7 +116,11 @@ func quickEntry(c *ui.Context, tile quickTile) {
 				ui.Text(c, tile.label).FontSize(13).Bold().Ellipsis("…")
 				ui.Text(c, tile.hint).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
 			})
-			stateBadge(c, tile.status, t.Success)
+			color := t.TextMuted
+			if tile.status == vpn.StateOnline.Label() || tile.status == "运行中" {
+				color = t.Success
+			}
+			stateBadge(c, tile.status, color)
 		})
 		if open.Clicked() {
 			tile.open()
@@ -147,6 +165,20 @@ func (a *app) pointsPanel(c *ui.Context, views []vpn.View) {
 
 // groupedPoints 把接入点按协议分组；入口很少时退化成一块平铺列表。
 func (a *app) groupedPoints(c *ui.Context, views []vpn.View) {
+	d := a.librarySnapshot()
+	views = orderedPointViews(views, d)
+	count := 0
+	for count < len(views) && d.IsPinned(views[count].ID) {
+		count++
+	}
+	if count > 0 {
+		ui.Text(c, "已置顶").FontSize(12).Bold().TextColor(c.Theme().TextMuted)
+		a.pointsPanel(c, views[:count])
+		views = views[count:]
+		if len(views) == 0 {
+			return
+		}
+	}
 	if !useProtocolGroups(views) {
 		a.pointsPanel(c, views)
 		return
@@ -255,6 +287,7 @@ func (a *app) launcherBody(c *ui.Context) {
 			})
 			ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
 				ui.Column(c).Padding(0, 10, 0, 4).Gap(10).Children(func() {
+					a.libraryNotice(c)
 					quickLaunch(c, a.quickTiles())
 					if len(views) == 0 {
 						a.emptyState(c)

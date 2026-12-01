@@ -107,11 +107,11 @@ func (s *LibraryService) Status() LibraryStatus {
 	defer s.mu.Unlock()
 	out := LibraryStatus{Code: LibraryErrorCode(s.err)}
 	if s.store != nil {
-		d := s.store.Snapshot()
-		out.Revision = d.Revision
-		_, out.AndroidMigrated = d.Local.Migrations[library.AndroidMigration]
+		revision, migrations := s.store.Metadata()
+		out.Revision = revision
+		_, out.AndroidMigrated = migrations[library.AndroidMigration]
 		for _, key := range []string{library.DesktopMigration, library.AndroidMigration} {
-			out.MigrationIssues = append(out.MigrationIssues, d.Local.Migrations[key].Issues...)
+			out.MigrationIssues = append(out.MigrationIssues, migrations[key].Issues...)
 		}
 	}
 	return out

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/appcore"
+	"github.com/ehzyil/connect-hub/internal/library"
 	"github.com/ehzyil/connect-hub/internal/localapps"
 	"github.com/ehzyil/connect-hub/internal/localapps/takeover"
 	"github.com/ehzyil/connect-hub/internal/model"
@@ -46,6 +47,10 @@ type app struct {
 	bus                *vpn.LogBus
 	configCommands     *appcore.ConfigService
 	configCommandsOnce sync.Once
+	userLibrary        *appcore.LibraryService
+	userLibraryOnce    sync.Once
+	libraryCache       library.Document // UI-thread snapshot, refreshed by persisted revision.
+	libraryCacheCode   string
 	// lanShare owns A's 局域网分享 lifecycle; lanShareUI and relayImport are its
 	// panel drafts (UI thread only).
 	lanShare      relayclient.Controller
@@ -380,6 +385,7 @@ func newApp() (*app, error) {
 		a.logFile = f
 	}
 	a.setConfig(st.Config())
+	a.libraryCommands()
 	a.tickersStop = make(chan struct{})
 	// The system proxy only changes through applySystemProxyFn, and on Windows that
 	// function journals what it replaces into this directory.

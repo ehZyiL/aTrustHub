@@ -3,9 +3,11 @@ package library
 import (
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 )
 
@@ -65,6 +67,19 @@ func (s *Store) Snapshot() Document {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.document.Clone()
+}
+
+// Metadata supports cheap status polling without copying every saved URL.
+func (s *Store) Metadata() (uint64, map[string]Migration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	migrations := maps.Clone(s.document.Local.Migrations)
+	for key, m := range migrations {
+		m.SourceIDs = slices.Clone(m.SourceIDs)
+		m.Issues = slices.Clone(m.Issues)
+		migrations[key] = m
+	}
+	return s.document.Revision, migrations
 }
 
 // Commit reserves expected=0 for trusted, in-process commands. Remote callers

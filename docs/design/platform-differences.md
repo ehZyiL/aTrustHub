@@ -4,7 +4,7 @@
 本文维护当前实现的对照，后续功能变化应直接更新对应行，不追加另一份重复记录。
 
 “已实现”表示存在代码与入口；“有实机记录”只适用于记录中的设备、协议和链路；两者均不等于完整发布验收通过。
-验收证据见 §7。§8 的体验建议尚未实施，不属于当前功能。
+验收证据见 §7。§8 逐项标记体验改进的实施状态，未完成项不属于当前功能。
 
 ## 1. 共用核心与宿主边界
 
@@ -123,6 +123,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 | 主导航 | 完整模式四页，另有简单模式 | 连接 / 内网服务 / 设置三页 |
 | 设置 | 通用、网络与接管、日志、关于；Windows 额外提供维护 | 连接与恢复、外观、诊断、开发工具入口 |
 | 本机软件项目 | 代理浏览器、TCP 转发；Windows / Linux 额外支持软件 TCP 接管 | 不提供桌面软件启动与端口转发项目 |
+| 常用接入点置顶 | 多个置顶；离线快捷连接，在线去重；视图测试通过，实机待验 | 目前仍为一个置顶点，待切换公共资料库 |
 | 外观 | 跟随系统 / 浅 / 深，三种配色 | 浅 / 深，持久化选择 |
 | 桌面运维 | 托盘、单实例、更新检查、内存策略；清理器仅 Windows | 无对应桌面入口；使用 Service、通知、停止全部与恢复状态 |
 
@@ -141,8 +142,8 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 | 核心配置 | 数据目录 `config.json` | `noBackupFilesDir/app-core/config.json` | 共用 `model.Config` 与 `store.Open`，当前 `version=1`，顶层为 `version/settings/points/localApps`；允许的值与默认值不同 |
 | 接入点元数据 | `points[]` | 同一结构 | 名称、协议、地址、账号、认证方式、DNS、证书指纹等字段共用；移动端另有限长、ID、数量与功能校验；不含网关密码/TOTP |
 | 路由策略 | `settings` 中的出口组、规则、DNS 绑定、预算 | 同一配置模型，缺少桌面的编辑界面 | 数据结构共用不等于有同等 UI，也不表示存在已验收的导入流程 |
-| 网站与收藏 | `config.json.localApps[]` 中 `mode=browser` 的项目，另加运行时网关磁贴 | 独立 `website-shortcuts.json`，`schema=1`、`sites[]`，含 `favorite/lastOpened` | 格式不同；桌面没有同等收藏标记、最近打开时间及其持久化消费逻辑 |
-| 外观 / 常用点 | 外观在 `settings.appearance/theme`；无同等常用点置顶字段 | `hub-presentation` SharedPreferences 的 `dark-theme/pinned-point` | 不同；复制核心配置不会同步这些 Android 偏好 |
+| 网站与收藏 | 运行入口仍用 `localApps`；首次开启资料库会把合法网站元数据迁到 `user-library.json`，保留本机项目关联 | 界面仍使用 `website-shortcuts.json`；Go 核心具备新资料库和迁移命令，宿主接线待完成 | 共同 schema 已定义，收藏/最近界面尚未全部切换，不代表已支持同步 |
+| 外观 / 常用点 | 外观在 `settings.appearance/theme`；多个置顶存于 `user-library.json.shared.pointPreferences` | `hub-presentation` SharedPreferences 的 `dark-theme/pinned-point` | 当前活动存储仍不同；Android 将迁移单置顶到共同资料库 |
 | 自动恢复 / 应用范围 | 桌面配置中的相关开关与本机项目 | `recovery-intent.json`，含恢复意图、接入点 scope、包名范围 | 不同；Android 包名与桌面进程路径不可直接替代 |
 | 网关凭据 | 系统凭据库；兼容旧 `secrets.json` | 内存或 `secret-vault/*.bin` 加密文件 | 不同；Android 密文依赖本机 Keystore、安装标识和接入点 scope，拷文件不能在 PC 解密 |
 | 会话与资源网关状态 | `atrust/<id>.json`、`.resource.json`、scope 元数据 | 相同核心状态的宿主存储适配，持久化时为 vault 密文 | 底层状态可复用，但落盘封装、授权与密钥不同，不是通用会话迁移包 |
@@ -184,12 +185,12 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 以下建议基于现有两端实现，按减少重复操作、缩短失败后的处理路径来评估；它们不是已实施承诺。
 
 已选定的 PC 最近使用、常用点置顶、统一搜索，以及 Android 业务失败详情和共同数据格式，见
-[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。方案已进入实施：Go 资料库、迁移器和核心命令已加入，现有界面尚未切换数据来源；本页功能对比仍按可用界面描述。
+[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。Go 资料库、迁移器和核心命令已加入；PC 多点置顶已接入，收藏/搜索与 Android 详情仍待完成。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[快捷入口](../../internal/desktop/shell_launcher.go)、[交互测试](../../internal/desktop/library_view_test.go)。
 
 | 体验能力 | 现有差异 | 可借鉴方向与用户收益 |
 |---|---|---|
 | 收藏 + 最近使用 | Android 有明确收藏、最近打开时间、编辑与搜索；PC 有网站磁贴和浏览器项目，但没有同等收藏模型 | PC 优先补收藏/最近列表，常用服务无需反复找；保留现有浏览器项目的启动能力 |
-| 常用接入点置顶 | Android 可持久化置顶一个接入点；PC 快捷区主要展示在线点和运行中项目 | PC 可提供离线时仍可见的固定入口，减少多网关列表中的查找 |
+| 常用接入点置顶 | Android 仍为单置顶；PC 已接入多点置顶和离线快捷入口 | PC 视图测试通过；Android 多置顶与三桌面实机体验待验 |
 | 首页直接打开常用网站 | Android 首页展示最多 8 个收藏/最近网站；PC 简单模式已有最多 8 个网站磁贴，但来源和排序不同 | 统一“我常用什么”的排序语义；PC 已有入口，无需重新造一个首页 |
 | 同一处搜索网站与网关服务 | Android 服务页搜索用户网站、服务名称和地址；PC 本机项目、资源分属不同页面 | PC 可增加统一查找入口，减少猜测服务属于哪个页面 |
 | 出错后就地修复 | Android 打开网站时可确认调整浏览器接管范围并继续打开；不只是拒绝访问 | 保留这种“说明原因 → 明确确认 → 修复后继续原动作”的流程，减少来回跳设置；各平台按自身接管模型实现 |

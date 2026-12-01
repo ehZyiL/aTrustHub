@@ -159,6 +159,16 @@ func (a *app) pointHeading(c *ui.Context, v vpn.View) {
 				TextColor(t.TextMuted).Ellipsis("…").Tooltip(addr)
 		})
 		stateBadge(c, v.State.Label(), stateColor(t, v.State))
+		if a.libraryCommands() != nil {
+			pinned := a.librarySnapshot().IsPinned(v.ID)
+			label := "置顶"
+			if pinned {
+				label = "取消置顶"
+			}
+			if ui.Button(c, label).Label(label + " " + v.Name).FontSize(11).Clicked() {
+				a.pinPoint(v.ID, !pinned)
+			}
+		}
 		a.pointAction(c, v)
 	})
 	if v.State == vpn.StateError && v.Error != "" {

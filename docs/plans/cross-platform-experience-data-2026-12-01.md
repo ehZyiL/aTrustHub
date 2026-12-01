@@ -9,8 +9,9 @@
 | 工作包 | 当前证据 | 尚需完成 |
 |---|---|---|
 | P0 公共契约 | [library/model.go](../../internal/library/model.go)、URL 和 JSON fixture；[portable.go](../../internal/appcore/portable.go) 白名单接入点投影及离线候选转换 | Kotlin 读取同一 fixture；业务事件 schema；完整双向投影导入验证 |
-| P1 存储与迁移 | [library/store.go](../../internal/library/store.go) 原子事务、版本冲突、严格格式校验；[migrate.go](../../internal/library/migrate.go) Android/PC 迁移器；[appcore/library.go](../../internal/appcore/library.go) 配置协调；[androidcore/library.go](../../internal/androidcore/library.go) 可选命令 | PC 宿主接线；Android Activity/Service 切换到 Go 写入、只读预览、多点置顶与旧写入方退役；迁移错误展示 |
-| P2–P4 | 尚未实现界面与业务事件采集 | 按后文工作包继续 |
+| P1 存储与迁移 | `bfb92ff`：Go 事务、迁移器、配置协调与 Android 命令；PC 已接入资料库及启动迁移，失败可重试 | Android Activity/Service 切换到 Go 写入、只读预览、多点置顶与旧写入方退役；迁移错误展示完善 |
+| P2 PC 入口 | [library_view.go](../../internal/desktop/library_view.go) 多点置顶、持久化、离线快捷入口、按时间排序；[交互测试](../../internal/desktop/library_view_test.go) 与布局回归通过 | 收藏/最近网站入口、浏览器统一记录与项目关联操作 |
+| P3–P4 | 尚未实现统一搜索与业务事件采集 | 按后文工作包继续 |
 | P5 验收 | 首批共享库、应用服务和 Android 命令层单测及 race 通过；Go build/vet、内核测试、workeripc/vpn race、protogen 通过；Android 脚本 20 项测试通过 | 全量 Go 测试仍在原有 `TestLANSharePanelRecommendsTheReachableAdapter` 失败（选择宿主虚拟网桥）；Android 全门禁仍因工具链 `go1.27.4-X:nodwarf5` 被拒；Kotlin/设备/三端真实窗口尚未验证 |
 
 当前实施补充：最近项增加 `actionId` 以保证打开动作重试幂等；迁移记录保存源摘要、源 ID 与跳过原因；

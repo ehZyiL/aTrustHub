@@ -473,6 +473,23 @@ GitHub Actions 自动化流水线：
   `panic:` 之后的堆栈就是崩溃点；没有 panic 但仍退出，则检查 `app.log` 最后一行是否停在
   「窗口就绪」之前（多半是单实例锁被占：`pgrep -ax connect-hub`）。
 
+Linux 若出现连续 `GVFS-WARNING` 同步调用超时且没有 panic，可能是 GTK 本地图标解码清理临时文件时
+等待失效的 GVFS 元数据服务。2026-12-01 实测旧包有四次约 25 秒的等待，窗口约 101.6 秒才就绪；
+原生栈位于 `g_dbus_proxy_call_sync → meta_lookup_cache_lookup_path → g_local_file_delete → gdk_pixbuf_loader_close`。
+`internal/desktop/runtime_environment.go` 仅在未显式设置 `GIO_USE_VFS` 时，为 Linux 窗口初始化选择 `local`；
+`window_lifecycle.go` 在窗口创建后、连接启动前恢复环境。GIO 缓存该后端，外部浏览器不会继承这个默认值。
+
+交付 Linux 包前，必须在有 X11/XWayland 的真实桌面运行最终产物，确认窗口映射和正常关窗退出：
+
+```sh
+python3 scripts/test-linux-startup.py build/<实际包目录> --timeout 8 --mode simple
+python3 scripts/test-linux-startup.py build/<实际包目录> --timeout 8 --mode full
+```
+
+脚本使用隔离的资料、日志和单实例目录，不连接网关；简单模式会使用临时回环代理端口，完整模式禁用监听。
+脚本要求 `DISPLAY`、`xprop`、`libX11`，按本次 PID 检查原生窗口已映射且至少 720×520，再发送正常关窗事件并要求退出码 0。
+不能用构建成功、进程存活或「窗口就绪」日志替代这项验收；脚本覆盖 XWayland，默认 Wayland 需另行检查。
+
 桌面日志界面现统一在「设置 → 日志」，实现见 `internal/desktop/logs_unified.go`。
 `vpn.AccessOK/AccessFail`（`访问/访问失败`）来源显示连接结果；`capture/tun` 显示接管状态和旧助手诊断，其余来源归入运行。
 应用接管状态原本写入 `app.log`，旧「接管日志」入口却只检查 `tun.log`，会错误提示没有日志；现入口直接定位接管分类。

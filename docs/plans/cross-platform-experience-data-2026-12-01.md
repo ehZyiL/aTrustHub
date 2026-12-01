@@ -567,3 +567,48 @@ Standards 三轮累计确认 1 项问题，Spec 累计确认 3 项；四项均�
 | Linux 原生渲染 | 仓库外 overlay 调用生产 `a.view`，模拟网关；每场景新建窗口并检查截图不同。全部/收藏/最近/已启用、720×520 长网关名称搜索、首页常用网站六场景均通过并逐图查看。证据 `/tmp/connect-hub-services-native-E1LKUj/final-b1879c1/`；只代表原生初始渲染，交互由生产视图事件测试验证 |
 
 本轮仅改 PC 展示、桌面搜索索引与测试。`catalog.Build` 的生产调用只有桌面；Android 共用的 `Matches`、URL 契约、持久资料字段及 Kotlin 均未修改，因此没有重复执行 Android Gradle。原跨端 Android 设备验收仍维持 §8 状态；Windows/macOS 原生操作及真实网关链路待实机。
+
+## 12. Linux 交付包无窗口的验收更正（2026-12-01）
+
+用户实际启动 `connect-hub-linux-amd64-20261201-services-b1879c1/connect-hub` 时一直没有窗口。
+§11 的自动化测试和 fixture 原生渲染通过，但没有直接启动最终交付包；此前将其作为完整交付验收存在缺口。
+本节单独补齐最终产物的启动验收，不把旧的视图测试描述为交付包运行证据。
+
+根因：GTK 本地图标解码清理临时文件，通过无响应的 GVFS 元数据服务同步请求卡住主线程。
+同一原包、隔离配置对照：默认环境出现四次约 25 秒超时，101.6 秒才就绪；仅设置 `GIO_USE_VFS=local` 后 5 秒内就绪。
+gdb 原生栈确认 `g_dbus_proxy_call_sync → meta_lookup_cache_lookup_path → g_local_file_delete → gdk_pixbuf_loader_close`。
+证据 `/tmp/connect-hub-startup-compare-w7p1xsvp/`，未操作用户配置或真实网关。
+
+修复：`ae867fb`、`f89356a`、`2a861e0`。
+[环境准备](../../internal/desktop/runtime_environment.go) 在 Linux 且用户未显式设置时，临时选择 GIO 本地后端；
+[启动入口](../../internal/desktop/app.go) 的辅助进程分派不受影响，
+[窗口生命周期](../../internal/desktop/window_lifecycle.go) 在窗口创建后、连接启动前恢复环境，另有 defer 兜底。
+GIO 缓存本地后端，外部浏览器不继承默认值；用户显式空值、local、gvfs 均保留。
+Android、资料 schema 和 §11 已接受的 PC 页面未改。
+
+正式回归：[环境测试](../../internal/desktop/runtime_environment_test.go)、[最终包启动脚本](../../scripts/test-linux-startup.py)。
+脚本不设置 `GIO_USE_VFS`，隔离资料、日志和单实例锁，按 PID 要求实际映射至少 720×520 的窗口，再正常关闭并要求退出码 0。
+简单模式使用临时回环端口，完整模式关闭代理监听。旧交付包在 8 秒内未映射，脚本实际失败；修复临时构建实际通过。
+
+| 轮次 | Standards | Spec | 修复与测试 |
+|---|---|---|---|
+| R1 | 0 项；纯 Go 实际调用 GLib，确认环境同步和本地后端 | 1 项：永久环境默认会被外部浏览器继承 | 改为窗口初始化后恢复，环境回归和 race 通过；原生实际映射与正常退出通过 |
+| R2 | 2 项：脚本继承自定义日志路径；简单模式实际恢复默认 1080 监听 | 1 项，与前述自定义日志问题相同；R1 环境泄漏复核已修 | 强制测试日志路径、临时回环端口，修正文案；外部日志哨兵和预占 1080 下两模式均 0.22 秒映射并正常退出，外部日志未变；原隔离回归由红转绿 |
+| R3 | 0 项新增；按 PID 检查真实监听和关闭后的端口释放，外部日志不变、超时失败无残留 | 0 项新增；环境恢复、显式值、辅助入口、脚本隔离均复核通过，PC/Android 页面未变 | 两轴纯 Go 原生 GIO 补测 0.008 / 0.020 秒；环境 race 1.038 秒；两模式均实际映射 880×600 并正常退出 |
+
+Standards 累计确认 2 项，Spec 累计确认 2 项；去重后为 3 项，均已修复并复测。
+R3 独立证据 `/tmp/startup-r3-standards-MlWZs4/evidence.json` 和 `/tmp/connect-hub-startup-spec-r2-ZwzbOY/`；
+前者在占用 1080 时确认 simple 只监听分配端口、full 无 TCP 监听，正常关闭后立即重绑定成功。
+
+针对最终生产启动逻辑（`f89356a`，`2a861e0` 仅进一步隔离测试脚本），使用官方 Go 1.27.4、`GOWORK=off`：
+
+| 检查 | 实际结果 |
+|---|---|
+| 主模块与内核 | 两模块 `go test -mod=readonly ./... -count=1` 通过；主模块 desktop 17.721 秒、真实 worker e2e 2.101 秒 |
+| 构建与静态检查 | `go build -mod=readonly ./...`、`go vet -mod=readonly ./...` 通过 |
+| 竞态 | `go test -race -mod=readonly ./internal/desktop ./internal/catalog ./internal/workeripc ./internal/vpn -count=1` 通过，78.798 / 1.580 / 1.013 / 51.957 秒 |
+| 跨平台编译 | `CGO_ENABLED=0 GOOS=windows GOARCH=amd64`、`GOOS=darwin GOARCH=arm64` 的全模块 build 通过，仅编译未运行 |
+| 工程门禁 | `bash scripts/build.sh -development -action check` 通过，工具链、内核、协议与模块锁未改变 |
+| 默认 Wayland 补测 | 临时离线实例 0.30 秒完成 `xdg_toplevel` 创建、configure 确认和首个窗口 buffer 提交；证据 `/tmp/connect-hub-wayland-startup-pe2zy3e8/`。该补测不替代 XWayland 的正常关窗验收 |
+
+当前状态：**三轮审查与测试通过，待最终 Linux 包验收，不标记完成**。真实网关、Android 设备和其他桌面系统原生验收仍沿用此前待验边界。

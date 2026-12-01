@@ -18,6 +18,7 @@ type librarySiteItem struct {
 	ID, SiteID, Name, URL, PointRef string
 	Favorite                        bool
 	LastOpenedAt                    int64
+	HasRecent                       bool
 	Services                        []catalog.Service
 }
 
@@ -31,7 +32,7 @@ func librarySiteItems(d library.Document, recent bool) []librarySiteItem {
 	}
 	if recent {
 		for _, r := range d.Local.Recents {
-			item := librarySiteItem{ID: r.ID, SiteID: r.SiteID, Name: r.Name, URL: r.URL, PointRef: r.PointRef, LastOpenedAt: r.LastOpenedAt}
+			item := librarySiteItem{ID: r.ID, SiteID: r.SiteID, Name: r.Name, URL: r.URL, PointRef: r.PointRef, LastOpenedAt: r.LastOpenedAt, HasRecent: true}
 			if site, ok := d.Site(r.SiteID); ok {
 				item.Favorite = site.Favorite
 				if site.URL == r.URL && site.PointRef == r.PointRef {
@@ -42,11 +43,39 @@ func librarySiteItems(d library.Document, recent bool) []librarySiteItem {
 		}
 	} else {
 		for _, site := range d.Shared.Sites {
-			items = append(items, librarySiteItem{ID: site.ID, SiteID: site.ID, Name: site.Name, URL: site.URL, PointRef: site.PointRef, Favorite: site.Favorite, LastOpenedAt: last[site.ID]})
+			openedAt, hasRecent := last[site.ID]
+			items = append(items, librarySiteItem{ID: site.ID, SiteID: site.ID, Name: site.Name, URL: site.URL, PointRef: site.PointRef, Favorite: site.Favorite, LastOpenedAt: openedAt, HasRecent: hasRecent})
 		}
 	}
 	slices.SortFunc(items, func(a, b librarySiteItem) int {
 		if !recent && a.Favorite != b.Favorite {
+			if a.Favorite {
+				return -1
+			}
+			return 1
+		}
+		if n := cmp.Compare(b.LastOpenedAt, a.LastOpenedAt); n != 0 {
+			return n
+		}
+		if n := cmp.Compare(a.Name, b.Name); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return items
+}
+
+// Match Android's projection: saved identities plus recent-only websites;
+// a recent already linked to a saved site is shown once.
+func commonWebsiteItems(d library.Document) []librarySiteItem {
+	items := librarySiteItems(d, false)
+	for _, item := range librarySiteItems(d, true) {
+		if item.SiteID == "" {
+			items = append(items, item)
+		}
+	}
+	slices.SortStableFunc(items, func(a, b librarySiteItem) int {
+		if a.Favorite != b.Favorite {
 			if a.Favorite {
 				return -1
 			}
@@ -179,107 +208,111 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 	if a.libraryCommands() == nil {
 		return
 	}
-	ui.Column(c).Gap(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, "我的网站").FontSize(14).Bold()
-			if !complete && ui.Button(c, "搜索网站和服务").FontSize(12).Clicked() {
-				a.serviceSearchOpen = true
-				a.settings.open = false
+	items := commonWebsiteItems(d)
+	if complete {
+		items = slices.DeleteFunc(items, func(item librarySiteItem) bool {
+			pointName := ""
+			if point := a.cfg.Find(d.LocalPointID(item.PointRef)); point != nil {
+				pointName = point.Name
 			}
-			if ui.Button(c, "收藏").Label("显示收藏网站").FontSize(12).Clicked() {
-				a.libraryRecent = false
-				a.libraryListPage = 0
-			}
-			if ui.Button(c, "最近").Label("显示最近网站").FontSize(12).Clicked() {
-				a.libraryRecent = true
-				a.libraryListPage = 0
-			}
-			if ui.Button(c, "添加网站").FontSize(12).Clicked() {
-				a.editLibrarySite(librarySiteItem{})
-			}
-			if !complete && ui.Button(c, "全部网站").FontSize(12).Clicked() {
-				a.libraryListOpen = true
-				a.libraryListPage = 0
-			}
-			if a.libraryRecent && len(d.Local.Recents) > 0 && ui.Button(c, "清空最近").FontSize(12).Clicked() {
-				a.libraryMutation(library.Mutation{Operation: "recent.clear"})
-			}
+			return !catalog.Matches(a.appQuery, item.Name, item.URL, pointName) ||
+				a.serviceFilter == 1 && !item.Favorite || a.serviceFilter == 2 && !item.HasRecent
 		})
-		items := librarySiteItems(d, a.libraryRecent)
+		if a.serviceFilter == 2 {
+			slices.SortStableFunc(items, func(a, b librarySiteItem) int { return cmp.Compare(b.LastOpenedAt, a.LastOpenedAt) })
+		}
+	}
+	ui.Column(c).Gap(8).Children(func() {
+		title := "常用网站"
+		if complete {
+			title = "收藏与最近使用"
+		}
+		ui.Text(c, title).FontSize(14).Bold()
 		if !complete {
-			if !a.libraryRecent {
-				items = slices.DeleteFunc(items, func(item librarySiteItem) bool { return !item.Favorite })
-			}
 			items = items[:min(len(items), siteTileLimit)]
 		} else if len(items) > 0 {
 			const pageSize = 32
-			a.libraryListPage = min(a.libraryListPage, (len(items)-1)/pageSize)
-			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, "上一页网站").Disabled(a.libraryListPage == 0).Clicked() {
-					a.libraryListPage--
-				}
-				ui.Text(c, fmt.Sprintf("第 %d 页，共 %d 项", a.libraryListPage+1, len(items))).FontSize(11)
-				if ui.Button(c, "下一页网站").Disabled((a.libraryListPage+1)*pageSize >= len(items)).Clicked() {
-					a.libraryListPage++
-				}
-			})
-			start := a.libraryListPage * pageSize
+			a.catalogSiteOffset = min(a.catalogSiteOffset, ((len(items)-1)/pageSize)*pageSize)
+			if len(items) > pageSize {
+				ui.Row(c).Gap(8).Children(func() {
+					if ui.Button(c, "上一页网站").Disabled(a.catalogSiteOffset == 0).Clicked() {
+						a.catalogSiteOffset = max(0, a.catalogSiteOffset-pageSize)
+					}
+					ui.Text(c, fmt.Sprintf("第 %d 页，共 %d 项", a.catalogSiteOffset/pageSize+1, len(items))).FontSize(11)
+					if ui.Button(c, "下一页网站").Disabled(a.catalogSiteOffset+pageSize >= len(items)).Clicked() {
+						a.catalogSiteOffset += pageSize
+					}
+				})
+			}
+			start := a.catalogSiteOffset
 			items = items[start:min(start+pageSize, len(items))]
 		}
 		if len(items) == 0 {
-			text := "添加或收藏常用网站，离线也能找到。"
-			if a.libraryRecent {
-				text = "成功启动浏览器后会显示在这里；不代表网站已经连通。"
+			text := "把常用内网网站放在这里，下次直接打开。"
+			if complete && len(commonWebsiteItems(d)) > 0 {
+				text = "没有匹配的网站。"
 			}
 			ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted).Wrap()
 		}
-		for _, item := range items {
-			ui.Column(c).Gap(4).Padding(8).Radius(8).Background(c.Theme().SurfaceHover).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, item.Name).FontSize(13).Bold()
-					label := "未关联"
-					if point := a.cfg.Find(d.LocalPointID(item.PointRef)); point != nil {
-						label = point.Name + " · 离线"
-						if v, ok := a.mgr.View(point.ID); ok {
-							label = point.Name + " · " + v.State.Label()
-						}
-					}
-					ui.Text(c, label).FontSize(11).TextColor(c.Theme().TextMuted)
-					if ui.Button(c, "打开").Label("打开网站 " + item.ID).FontSize(12).Clicked() {
-						a.libraryOpening = siteOpenDraft{true, item}
-					}
-					favorite := "收藏"
-					if item.Favorite {
-						favorite = "取消收藏"
-					}
-					if ui.Button(c, favorite).Label(favorite + " " + item.ID).FontSize(12).Clicked() {
-						a.toggleFavorite(item)
-					}
-					if ui.Button(c, "编辑").Label("编辑网站 " + item.ID).FontSize(12).Clicked() {
-						a.editLibrarySite(item)
-					}
-					if item.SiteID != "" && ui.Button(c, "删除").Label("删除网站 "+item.ID).FontSize(12).Clicked() {
-						a.libraryDeleting = item.SiteID
-					}
-				})
+		ui.Column(c).Radius(8).Border(1, c.Theme().Border).Background(c.Theme().Surface).Children(func() {
+			for i, item := range items {
+				if i > 0 {
+					ui.Divider(c)
+				}
+				a.librarySiteRow(c, item, complete)
+			}
+		})
+		if complete {
+			ui.Row(c).Gap(8).Wrap().Children(func() {
+				if ui.Button(c, "添加网站收藏").FontSize(12).Clicked() {
+					a.editLibrarySite(librarySiteItem{})
+				}
+				if len(d.Local.Recents) > 0 && ui.Button(c, "清空最近使用").FontSize(12).Clicked() {
+					a.libraryMutation(library.Mutation{Operation: "recent.clear"})
+				}
+			})
+		} else if ui.Button(c, "查看全部内网服务").FontSize(12).Clicked() {
+			a.serviceSearchOpen = true
+			a.settings.open = false
+			a.serviceFilter, a.catalogSiteOffset, a.catalogOffset = 0, 0, 0
+			a.appQuery = ""
+		}
+	})
+}
+
+func (a *app) librarySiteRow(c *ui.Context, item librarySiteItem, manage bool) {
+	ui.Row(c).Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Label("打开网站 " + item.ID)
+		open.Children(func() {
+			ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
+				ui.Text(c, item.Name).FontSize(13).Bold().Ellipsis("…")
 				ui.Text(c, item.URL).FontSize(11).TextColor(c.Theme().TextMuted).Ellipsis("…").Tooltip(item.URL)
 			})
+		})
+		if open.Clicked() {
+			a.libraryOpening = siteOpenDraft{true, item}
+		}
+		if manage {
+			ui.PopoverMenuButton(c, "⋯", func(m *ui.Menu) {
+				favorite := "收藏"
+				if item.Favorite {
+					favorite = "取消收藏"
+				}
+				if m.Item(favorite).Chosen() {
+					a.toggleFavorite(item)
+				}
+				if m.Item("编辑网站").Chosen() {
+					a.editLibrarySite(item)
+				}
+				if item.SiteID != "" && m.Item("删除网站").Chosen() {
+					a.libraryDeleting = item.SiteID
+				}
+			}).Label("网站操作 " + item.ID).FontSize(12)
 		}
 	})
 }
 
 func (a *app) libraryDialogs(c *ui.Context) {
-	if a.libraryListOpen {
-		ui.Modal(c, &a.libraryListOpen, func() {
-			ui.Column(c).Width(dialogWide).Gap(10).Children(func() {
-				dialogHeader(c, "全部网站", "已保存的网站与本机最近打开记录")
-				ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() { a.librarySites(c, true) })
-				if ui.Button(c, "关闭网站列表").Clicked() {
-					a.libraryListOpen = false
-				}
-			})
-		})
-	}
 	if e := &a.libraryEditor; e.open {
 		ui.Modal(c, &e.open, func() {
 			ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {

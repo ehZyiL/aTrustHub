@@ -43,6 +43,9 @@ type Input struct {
 	Library  library.Document
 	Points   []Point
 	Services []Service
+	// SeparateServices keeps published services as individual entries, so a
+	// grouped gateway list and personal websites can share one search index.
+	SeparateServices bool
 	// Incomplete means some current gateways have not published a complete
 	// snapshot. A zero search result must not imply absence at the gateway.
 	Incomplete bool
@@ -182,7 +185,7 @@ func Build(input Input) *Index {
 		// The current library binding is authoritative for display association.
 		s.PointRef = input.Library.PointRef(s.PointID)
 		key := identity
-		if s.URL != "" {
+		if s.URL != "" && !input.SeparateServices {
 			key = webKey(s.URL, s.PointRef, s.PointID)
 		}
 		e := get(key, s.Name, s.URL, s.PointRef, s.PointID)
@@ -217,7 +220,7 @@ func Build(input Input) *Index {
 
 type Query struct {
 	Text          string
-	Filter        string // all, favorites, recent, services
+	Filter        string // all, sites, favorites, recent, services
 	Enabled       string // all, on, off; applies only to service-only results
 	Offset, Limit int
 }
@@ -242,6 +245,10 @@ func (index *Index) Search(query Query) Page {
 	for _, indexed := range index.entries {
 		e := indexed.entry
 		switch query.Filter {
+		case "sites":
+			if len(e.Saved) == 0 && len(e.Recents) == 0 {
+				continue
+			}
 		case "favorites":
 			if !e.Favorite {
 				continue
@@ -284,7 +291,7 @@ func (index *Index) Search(query Query) Page {
 		if n := cmp.Compare(a.rank, b.rank); n != 0 {
 			return n
 		}
-		if a.entry.Favorite != b.entry.Favorite {
+		if query.Filter != "recent" && a.entry.Favorite != b.entry.Favorite {
 			if a.entry.Favorite {
 				return -1
 			}

@@ -651,44 +651,6 @@ func TestQuitConfirmationCanBeCancelled(t *testing.T) {
 	}
 }
 
-// 过滤按「隧道代理」状态筛选，且不影响搜索。
-func TestAppFilter(t *testing.T) {
-	// 分段控件的序号 → 过滤值；越界按「所有」处理。
-	for _, c := range []struct {
-		index  int
-		filter string
-	}{{0, "all"}, {1, "on"}, {2, "off"}, {9, "all"}, {-1, "all"}} {
-		if got := appFilterValue(c.index); got != c.filter {
-			t.Errorf("appFilterValue(%d) = %q, want %q", c.index, got, c.filter)
-		}
-	}
-
-	a := testApp(t)
-	for _, c := range []struct {
-		filter        string
-		enabled, want bool
-	}{
-		{"all", true, true},
-		{"all", false, true},
-		{"on", true, true},
-		{"on", false, false},
-		{"off", true, false},
-		{"off", false, true},
-	} {
-		a.appFilter = c.filter
-		got := true
-		switch a.appFilter {
-		case "on":
-			got = c.enabled
-		case "off":
-			got = !c.enabled
-		}
-		if got != c.want {
-			t.Errorf("filter=%s enabled=%v → %v, want %v", c.filter, c.enabled, got, c.want)
-		}
-	}
-}
-
 // 应用开关必须把点击写回持久状态。绑局部变量时点击写到失效地址，
 // 状态既不保存也不会在重启后还原——这个测试盯住这一点。
 func TestAppSwitchKeepsState(t *testing.T) {

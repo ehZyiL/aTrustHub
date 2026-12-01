@@ -52,9 +52,6 @@ type app struct {
 	userLibraryOnce    sync.Once
 	libraryCache       library.Document // UI-thread snapshot, refreshed by persisted revision.
 	libraryCacheCode   string
-	libraryRecent      bool
-	libraryListOpen    bool
-	libraryListPage    int
 	libraryEditor      siteEditorDraft
 	libraryOpening     siteOpenDraft
 	libraryDeleting    string
@@ -222,18 +219,11 @@ type app struct {
 	// tab is 0 for the access points and 1 for the application workbench.
 	tab int
 	// appQuery filters the workbench.
-	appQuery string
-	// appSwitch holds one stable boolean per application for its switch:
-	// binding a widget to a local makes the click write to a dead address.
-	appSwitch map[string]*bool
-	// appFilter narrows the workbench to enabled or disabled applications:
-	// "all", "on" or "off". appFilterIndex is the segmented control's choice.
-	appFilter         string
-	appFilterIndex    int
+	appQuery          string
 	serviceCatalog    desktopCatalog
 	serviceSearchOpen bool
-	gatewayGroupsOpen bool
-	catalogSource     int
+	serviceFilter     int // all, favorites, recent, enabled; matches Android.
+	catalogSiteOffset int
 	catalogOffset     int
 	catalogDetail     *catalogServiceDetail
 	catalogSources    *catalogSourcesDetail
@@ -371,13 +361,11 @@ func newApp() (*app, error) {
 	}
 
 	a := &app{
-		store:     st,
-		dir:       dir,
-		bus:       vpn.NewLogBus(600),
-		loginSem:  make(chan struct{}, 1),
-		icon:      loadAppIcon(),
-		appSwitch: map[string]*bool{},
-		appFilter: "all",
+		store:    st,
+		dir:      dir,
+		bus:      vpn.NewLogBus(600),
+		loginSem: make(chan struct{}, 1),
+		icon:     loadAppIcon(),
 		// A configuration that had to be corrected (for example a LAN
 		// listener without credentials) is reported in start(), not swallowed.
 		loadWarnings: st.Warnings(),

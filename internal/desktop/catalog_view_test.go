@@ -42,7 +42,7 @@ func waitDesktopCatalog(t *testing.T, a *app) {
 	t.Fatal("directory did not finish building")
 }
 
-func TestCatalogSearchUsesSavedRecentAndServicesWithoutLosingActions(t *testing.T) {
+func TestCatalogSearchSeparatesWebsitesAndPublishedServices(t *testing.T) {
 	d := library.Document{Shared: library.Shared{Sites: []library.Site{{ID: "s", Name: "收藏入口", URL: "https://portal.test/", PointRef: "ref", Favorite: true}}},
 		Local: library.Local{PointBindings: []library.PointBinding{{PointRef: "ref", LocalPointID: "p"}}, Recents: []library.Recent{{ID: "r", Name: "最近门户", URL: "https://portal.test/", PointRef: "ref", LastOpenedAt: 42}}}}
 	points := []vpn.DirectoryPoint{{Version: vpn.DirectoryVersion{ID: "p", Name: "Office", State: vpn.StateOnline, Generation: 2, ResourceVersion: "v1"}, Apps: []vpn.App{
@@ -50,11 +50,16 @@ func TestCatalogSearchUsesSavedRecentAndServicesWithoutLosingActions(t *testing.
 		{ID: "db", Name: "数据库", Addresses: []vpn.AppAddress{{Protocol: "tcp", Host: "db.test", Port: "3306"}}},
 	}}}
 	result := buildDesktopCatalog(d, points)
-	for _, text := range []string{"收藏", "最近门户", "服务二", "OFFICE portal"} {
-		page := result.index.Search(catalog.Query{Text: text})
-		if len(page.Entries) != 1 || len(page.Entries[0].Services) != 2 || len(page.Entries[0].Saved) != 1 || len(page.Entries[0].Recents) != 1 {
-			t.Fatalf("lost sources for %q: %+v", text, page)
-		}
+	page := result.index.Search(catalog.Query{Text: "portal", Filter: "sites"})
+	if len(page.Entries) != 1 || len(page.Entries[0].Services) != 0 || len(page.Entries[0].Saved) != 1 || len(page.Entries[0].Recents) != 1 {
+		t.Fatal("personal website mixed with published services", page)
+	}
+	page = result.index.Search(catalog.Query{Text: "OFFICE portal", Filter: "services"})
+	if page.Total != 2 || len(page.Entries[0].Services) != 1 || len(page.Entries[1].Services) != 1 {
+		t.Fatal("same-URL services lost their individual rows", page)
+	}
+	if got := result.index.Search(catalog.Query{Text: "服务二", Filter: "services"}); got.Total != 1 || got.Entries[0].Services[0].ID != "app-b" {
+		t.Fatal("published service name was replaced by saved website", got)
 	}
 	db := result.index.Search(catalog.Query{Text: "3306"})
 	if len(db.Entries) != 1 || db.Entries[0].URL != "" {
@@ -67,7 +72,7 @@ func TestCatalogPublishesCurrentRevisionAndCachesUnchangedQuery(t *testing.T) {
 	waitDesktopCatalog(t, a)
 	old := a.serviceCatalog.catalogBuild
 	a.appQuery = "OA 协同"
-	if page := a.catalogPage(); page.Total != 1 {
+	if page := a.serviceCatalog.index.Search(catalog.Query{Text: a.appQuery, Filter: "sites"}); page.Total != 1 {
 		t.Fatal("missing saved website", page)
 	}
 	a.refreshCatalog()
@@ -86,13 +91,13 @@ func TestCatalogPublishesCurrentRevisionAndCachesUnchangedQuery(t *testing.T) {
 	}
 	waitDesktopCatalog(t, a)
 	a.appQuery = "新网站"
-	if page := a.catalogPage(); page.Total != 1 {
+	if page := a.serviceCatalog.index.Search(catalog.Query{Text: a.appQuery, Filter: "sites"}); page.Total != 1 {
 		t.Fatal("did not publish fresh library", page)
 	}
 	a.mgr.Disconnect(a.cfg.Points[0].ID)
 	waitDesktopCatalog(t, a)
 	a.appQuery = "OA 协同"
-	page := a.catalogPage()
+	page := a.serviceCatalog.index.Search(catalog.Query{Text: a.appQuery, Filter: "sites"})
 	if page.Total != 1 || page.Entries[0].Online {
 		t.Fatal("offline favorite missing or online", page)
 	}
@@ -199,10 +204,11 @@ func TestCatalogDuplicateSavedSourcesKeepIndependentActions(t *testing.T) {
 		t.Fatal("expected mixed saved identities")
 	}
 	a.windowH = 520
-	tt := ui.NewTester(func(c *ui.Context) { a.catalogRow(c, entry); a.catalogSourcesDialog(c) }, 720, 520)
-	if err := tt.Click("选择网站来源 " + entry.Key); err != nil {
-		t.Fatal(err)
+	a.toggleFavorite(librarySiteItem{Name: "Gateway duplicate", URL: entry.URL, PointRef: entry.PointRef})
+	if a.catalogSources == nil || !a.catalogSources.open {
+		t.Fatal("service favorite silently picked a saved identity")
 	}
+	tt := ui.NewTester(a.catalogSourcesDialog, 720, 520)
 	tt.Frame()
 	if err := tt.Click("收藏来源网站 saved-b"); err != nil {
 		t.Fatal(err)
@@ -219,9 +225,5 @@ func TestCatalogDuplicateSavedSourcesKeepIndependentActions(t *testing.T) {
 	}
 	if a.libraryEditor.id != "saved-b" || a.libraryEditor.name != "Second" {
 		t.Fatal("second saved source lost editor action")
-	}
-	a.openCatalogEntry(entry)
-	if a.catalogSources == nil || !a.catalogSources.open || a.libraryOpening.open {
-		t.Fatal("row open silently picked the first saved identity")
 	}
 }

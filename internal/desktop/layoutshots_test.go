@@ -22,6 +22,7 @@ func TestLayoutShots(t *testing.T) {
 		t.Skip("设置 EASYCONNECT_SHOTS=1 才渲染截图")
 	}
 	a := layoutApp(t)
+	waitDesktopCatalog(t, a)
 	a.bus.Add(vpn.AccessFail, "生产报表数据库 127.0.0.1:3306 本地端口被占用")
 	a.bus.Add(vpn.AccessFail, "IntelliJ IDEA 接管失败：出口接入点已失效")
 

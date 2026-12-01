@@ -185,7 +185,7 @@ func TestLibraryEditorAndRecentViewHaveVisibleActions(t *testing.T) {
 	a := layoutApp(t)
 	tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true); a.libraryDialogs(c) }, 1120, 780)
 	tt.Frame()
-	if err := tt.Click("添加网站"); err != nil {
+	if err := tt.Click("添加网站收藏"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -200,11 +200,13 @@ func TestLibraryEditorAndRecentViewHaveVisibleActions(t *testing.T) {
 	if a.libraryEditor.open || len(a.librarySnapshot().Shared.Sites) != 3 {
 		t.Fatal("save did not reach shared library", a.libraryEditor.err)
 	}
-	if err := tt.Click("显示最近网站"); err != nil {
+	a.browserOpened("Recent only", "https://recent-only.test/", "", "")
+	tt.Frame()
+	if err := tt.Click("清空最近使用"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.libraryRecent || !tt.HasText("成功启动浏览器后会显示在这里；不代表网站已经连通。") {
-		t.Fatal("recent empty state missing")
+	if len(a.librarySnapshot().Local.Recents) != 0 || len(a.librarySnapshot().Shared.Sites) != 3 {
+		t.Fatal("clearing recent websites changed saved websites")
 	}
 }

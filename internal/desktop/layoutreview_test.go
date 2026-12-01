@@ -82,7 +82,7 @@ func TestLayoutBoundsWithinWindow(t *testing.T) {
 	a := layoutApp(t)
 	labels := map[int][]string{
 		0: {"接入点", "全部接入点重新登录", "统一入口", "＋ 添加接入点"},
-		1: {"内网服务", "搜索网站和服务", "过滤资源", "网络授权与路由"},
+		1: {"内网服务", "搜索网站和服务", "筛选内网服务", "收藏与最近使用"},
 		3: {"本机软件", "搜索本机项目", "＋ 添加项目", "公司主网关", "办公网线路"},
 	}
 	sizes := []struct{ w, h int }{{1120, 780}, {880, 560}, {1440, 900}, {720, 520}}
@@ -242,12 +242,10 @@ func TestGroupHeadersToggle(t *testing.T) {
 		{3, "办公网线路", "内网 GitLab"},
 	} {
 		a.tab = tc.tab
-		tt := ui.NewTester(a.view, 1120, 780)
 		if tc.tab == 1 {
-			if err := tt.Click("按接入点管理"); err != nil {
-				t.Fatal(err)
-			}
+			waitDesktopCatalog(t, a)
 		}
+		tt := ui.NewTester(a.view, 1120, 780)
 		tt.Frame()
 		if !tt.HasText(tc.inside) {
 			t.Fatalf("tab %d: 展开状态缺少 %q", tc.tab, tc.inside)

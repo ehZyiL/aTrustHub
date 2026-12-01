@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/catalog"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,82 +49,84 @@ func (a *app) appCount() int {
 
 func (a *app) gatewayAppsSection(c *ui.Context) {
 	t := c.Theme()
-	all := a.allApps()
-	pageBar(c, "网关资源", fmt.Sprintf("%d 个", len(all)), func() {
-		if ui.Button(c, "网络授权与路由").FontSize(12).Clicked() {
-			a.openRoutes()
+	if a.serviceFilter == 1 || a.serviceFilter == 2 {
+		return
+	}
+	page := a.catalogPage()
+	groups := map[string][]catalog.Service{}
+	for _, entry := range page.Entries {
+		for _, service := range entry.Services {
+			groups[service.PointID] = append(groups[service.PointID], service)
 		}
-	})
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.SearchField(c, &a.appQuery).Placeholder("搜索资源名称、地址或标签").
-			Label("搜索资源").Grow(1).MinWidth(0)
-		ui.Segmented(c, &a.appFilterIndex, "所有", "已启用", "未启用").Label("过滤资源")
-	})
-	a.appFilter = appFilterValue(a.appFilterIndex)
-	query := strings.ToLower(strings.TrimSpace(a.appQuery))
-	shown := make([]appEntry, 0, len(all))
-	for _, entry := range all {
-		if query != "" && !appMatches(entry, query) {
+	}
+	online := false
+	for _, v := range a.serviceCatalog.versions {
+		if v.State != vpn.StateOnline {
 			continue
 		}
-		switch a.appFilter {
-		case "on":
-			if !a.appEnabled(entry.PointID, entry.App.ID) {
-				continue
-			}
-		case "off":
-			if a.appEnabled(entry.PointID, entry.App.ID) {
-				continue
-			}
+		online = true
+		services := groups[v.ID]
+		if len(services) == 0 && v.Count > 0 {
+			continue
 		}
-		shown = append(shown, entry)
-	}
-
-	scroll := ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0)
-	scroll.Children(func() {
-		ui.Column(c).Padding(0, 12, 0, 0).Gap(14).Children(func() {
-			if len(all) == 0 {
-				a.appsEmpty(c)
+		collapsed := a.appCollapsed[v.ID] && strings.TrimSpace(a.appQuery) == ""
+		ui.Column(c).Radius(8).Border(1, t.Border).Background(t.Surface).Children(func() {
+			a.appGroupHeader(c, v, len(services), collapsed)
+			if collapsed {
 				return
 			}
-			if len(shown) == 0 {
-				noResults(c, "没有匹配的资源", "试试其他名称、地址或标签，或切换启用状态筛选。")
-				return
+			for _, service := range services {
+				ui.Divider(c)
+				a.gatewayServiceRow(c, service)
 			}
-			// Group by access point, in the order the points appear.
-			var order []string
-			groups := map[string][]appEntry{}
-			names := map[string]string{}
-			for _, entry := range shown {
-				if _, ok := groups[entry.PointID]; !ok {
-					order = append(order, entry.PointID)
-				}
-				groups[entry.PointID] = append(groups[entry.PointID], entry)
-				names[entry.PointID] = entry.PointName
-			}
-			if a.appCollapsed == nil {
-				a.appCollapsed = map[string]bool{}
-			}
-			for _, pid := range order {
-				entries := groups[pid]
-				collapsed := a.appCollapsed[pid] && query == ""
-				ui.Column(c).Gap(8).Children(func() {
-					// 一组资源装在一个面板里：分组头是面板顶部的一条色带，行间用发丝分隔。
-					panel := ui.Column(c).Radius(8).Border(1, t.Border).
-						Background(t.Surface)
-					panel.Children(func() {
-						a.appGroupHeader(c, pid, names[pid], len(entries), collapsed)
-						if collapsed {
-							return
-						}
-						for _, entry := range entries {
-							ui.Divider(c)
-							a.appRow(c, entry)
-						}
-					})
-				})
+			if v.Count == 0 {
+				ui.Text(c, "服务器没有发布服务。你仍可保存并打开有权访问的内网网站。").FontSize(12).Padding(10).Wrap()
 			}
 		})
+	}
+	if a.serviceCatalog.pending == nil {
+		if !online {
+			a.appsEmpty(c)
+		} else if page.Total == 0 {
+			ui.Text(c, "没有匹配的服务，试试其他名称或地址。").FontSize(12).TextColor(t.TextMuted)
+		}
+	}
+	if page.Total > 32 {
+		ui.Row(c).Gap(8).Children(func() {
+			if ui.Button(c, "上一页服务").Disabled(a.catalogOffset == 0).Clicked() {
+				a.catalogOffset = max(0, a.catalogOffset-32)
+			}
+			ui.Text(c, fmt.Sprintf("第 %d 页，共 %d 项服务", a.catalogOffset/32+1, page.Total)).FontSize(12)
+			if ui.Button(c, "下一页服务").Disabled(page.NextOffset < 0).Clicked() {
+				a.catalogOffset = page.NextOffset
+			}
+		})
+	}
+}
+
+func (a *app) gatewayServiceRow(c *ui.Context, service catalog.Service) {
+	ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Label("服务详情 " + service.PointID + "/" + service.ID)
+		open.Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, service.Name).FontSize(13).Bold().Ellipsis("…")
+				state := "已启用"
+				if service.Disabled {
+					state = "已停用"
+				}
+				ui.Text(c, strings.Join(service.Tags, " · ")+" · "+state).FontSize(11).TextColor(c.Theme().TextMuted).Ellipsis("…")
+			})
+		})
+		if open.Clicked() {
+			a.openCatalogService(service)
+		}
+		label := "停用"
+		if service.Disabled {
+			label = "启用"
+		}
+		if ui.Button(c, label).Label("切换服务 " + service.PointID + "/" + service.ID).FontSize(11).Clicked() {
+			a.toggleCatalogService(service)
+		}
 	})
 }
 
@@ -148,83 +152,35 @@ func (a *app) appsEmpty(c *ui.Context) {
 	})
 }
 
-// appTunnelSwitch 画单个资源的「隧道代理」开关，卡片与行式列表共用。
-func (a *app) appTunnelSwitch(c *ui.Context, entry appEntry) {
-	t := c.Theme()
-	app := entry.App
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "隧道代理").FontSize(11).TextColor(t.TextMuted)
-		// 开关必须绑定到堆上的稳定变量：绑局部变量时点击写回的是
-		// 已经失效的地址，状态既不会保存也不会还原。
-		key := entry.PointID + "/" + app.ID
-		on := a.appEnabled(entry.PointID, app.ID)
-		sw, ok := a.appSwitch[key]
-		if !ok {
-			v := on
-			sw = &v
-			if a.appSwitch == nil {
-				a.appSwitch = map[string]*bool{}
-			}
-			a.appSwitch[key] = sw
-		}
-		ui.Switch(c, sw).Label("隧道代理 " + app.Name).OnChange(func() {
-			a.setAppEnabled(entry.PointID, app.ID, *sw)
-		})
-	})
-}
-
 // appGroupHeader 是资源分组头：网关名、资源数，右侧整组启停。
-func (a *app) appGroupHeader(c *ui.Context, pid, name string, count int, collapsed bool) {
-	groupBar(c, collapsed, ui.Transparent, name, "", fmt.Sprintf("%d 个应用", count), func() {
+func (a *app) appGroupHeader(c *ui.Context, version vpn.DirectoryVersion, count int, collapsed bool) {
+	pid, name := version.ID, version.Name
+	groupBar(c, collapsed, ui.Transparent, name, "", fmt.Sprintf("本页 %d 项", count), func() {
 		if a.appCollapsed == nil {
 			a.appCollapsed = map[string]bool{}
 		}
 		a.appCollapsed[pid] = !collapsed
 		a.invalidate()
-	}, func() {
+	}, nil)
+	ui.Row(c).Padding(6, 12).Gap(8).Wrap().Children(func() {
+		if ui.Button(c, "网络规则与诊断").Label("网络规则与诊断 " + name).FontSize(11).Clicked() {
+			a.openRoutes()
+		}
 		if ui.Button(c, "启用所有").Label("启用所有 " + name).FontSize(11).Clicked() {
-			a.setAllAppsEnabled(pid, true)
+			a.setCatalogGroupEnabled(version, true)
 		}
 		if ui.Button(c, "停用所有").Label("停用所有 " + name).FontSize(11).Clicked() {
-			a.setAllAppsEnabled(pid, false)
+			a.setCatalogGroupEnabled(version, false)
 		}
 	})
 }
 
-// appRow 是资源页的一行：字母槽、名称与地址、类型、隧道代理开关和详情入口。
-// 行式密度让上百个资源能一屏扫过；分类、描述与停用状态都挤在副标题里。
-func (a *app) appRow(c *ui.Context, entry appEntry) {
-	t := c.Theme()
-	app := entry.App
-	enabled := a.appEnabled(entry.PointID, app.ID)
-	row := ui.Row(c).Padding(10, 14).Gap(10).AlignItems(ui.Center).Radius(8).
-		OnClick(func() { a.openAppDetail(entry) })
-	if row.Hovered() {
-		row = row.Background(t.SurfaceHover)
+func (a *app) setCatalogGroupEnabled(version vpn.DirectoryVersion, enabled bool) {
+	if !slices.Contains(a.mgr.DirectoryVersions(), version) || version.State != vpn.StateOnline {
+		a.setToast("服务列表已变化，请刷新后重试")
+		return
 	}
-	row.Children(func() {
-		appMark(c, t, app.Name)
-		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, app.Name).FontSize(13).Bold().Ellipsis("…")
-				if !enabled {
-					ui.Text(c, "已停用代理").FontSize(11).TextColor(t.Danger)
-				}
-			})
-			sub := app.AddressSummary()
-			if app.GroupName != "" {
-				sub = app.GroupName + " · " + sub
-			}
-			if app.Description != "" {
-				sub += " · " + app.Description
-			}
-			ui.Text(c, sub).FontSize(11).
-				TextColor(t.TextMuted).Ellipsis("…")
-		})
-		ui.Text(c, app.TypeLabel()).FontSize(12).TextColor(t.TextMuted)
-		a.appTunnelSwitch(c, entry)
-		ui.Text(c, "›").FontSize(16).TextColor(t.TextMuted).Tooltip("查看资源详情")
-	})
+	a.setAllAppsEnabled(version.ID, enabled)
 }
 
 func (a *app) openAppDetail(entry appEntry) {
@@ -515,30 +471,4 @@ func shortErr(err error) string {
 		s = s[:60] + "…"
 	}
 	return s
-}
-
-func appMatches(entry appEntry, query string) bool {
-	app := entry.App
-	fields := []string{app.Name, app.Description, app.GroupName, app.NodeGroupName,
-		entry.PointName, app.TypeLabel(), app.AppAddress, app.AccessAddress, app.AccessEntry}
-	fields = append(fields, app.AddressLines()...)
-	for _, field := range fields {
-		if strings.Contains(strings.ToLower(field), query) {
-			return true
-		}
-	}
-	return false
-}
-
-// appFilterValue maps the segmented control's choice to the filter used by the
-// list: 0 所有, 1 已启用, 2 未启用.
-func appFilterValue(index int) string {
-	switch index {
-	case 1:
-		return "on"
-	case 2:
-		return "off"
-	default:
-		return "all"
-	}
 }

@@ -26,20 +26,6 @@ type catalogServiceDetail struct {
 	result  string
 }
 
-func (a *app) openCatalogEntry(e catalog.Entry) {
-	if len(e.Saved) > 1 || len(e.Services) > 1 {
-		a.catalogSources = &catalogSourcesDetail{open: true, entry: e}
-		return
-	}
-	if len(e.Services) == 1 {
-		a.openCatalogService(e.Services[0])
-		return
-	}
-	if e.URL != "" {
-		a.libraryOpening = siteOpenDraft{true, catalogItem(e)}
-	}
-}
-
 func (a *app) openCatalogService(s catalog.Service) {
 	app, _, ok := a.mgr.DirectoryApp(s.PointID, s.Generation, s.ResourceVersion, s.ID)
 	if !ok {

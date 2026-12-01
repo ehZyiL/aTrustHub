@@ -113,6 +113,25 @@ func TestUnboundGatewaysNeverMergeByURLAlone(t *testing.T) {
 	}
 }
 
+func TestSeparateServicesKeepGatewayRowsAndWebsiteHistory(t *testing.T) {
+	input := sample(t)
+	input.SeparateServices = true
+	index := Build(input)
+	sites := index.Search(Query{Filter: "sites"})
+	services := index.Search(Query{Filter: "services"})
+	if sites.Total != 1 || len(sites.Entries[0].Services) != 0 || len(sites.Entries[0].Recents) != 1 || services.Total != 4 {
+		t.Fatal("section boundaries lost website history or service identities", sites, services)
+	}
+	for _, entry := range services.Entries {
+		if len(entry.Services) != 1 || len(entry.Saved) != 0 || len(entry.Recents) != 0 || entry.Name != entry.Services[0].Name {
+			t.Fatal("gateway row borrowed personal website metadata", entry)
+		}
+	}
+	if got := index.Search(Query{Filter: "services", Enabled: "on"}); got.Total != 3 {
+		t.Fatal("enabled filter failed", got)
+	}
+}
+
 func loadInput(t testing.TB, excess int) Input {
 	input := sample(t)
 	input.Services = nil

@@ -43,9 +43,6 @@ func (a *app) setAppEnabled(pointID, appID string, enabled bool) {
 		a.setConfig(a.store.Config())
 		return
 	}
-	if a.appSwitch != nil {
-		delete(a.appSwitch, pointID+"/"+appID)
-	}
 	if a.tunOn.Load() {
 		a.win.Update(func() {
 			// An empty snapshot is what the refresh path reads as "rebuild me".
@@ -94,8 +91,6 @@ func (a *app) setAllAppsEnabled(pointID string, enabled bool) {
 		a.toast = "保存失败：" + err.Error()
 		return
 	}
-	// 批量改了状态，让每个开关按记录重建。
-	a.appSwitch = map[string]*bool{}
 	if a.tunOn.Load() {
 		a.win.Update(func() {
 			a.tunPoints = ""

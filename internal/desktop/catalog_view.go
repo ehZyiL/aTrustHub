@@ -1,9 +1,7 @@
 package desktop
 
 import (
-	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/catalog"
@@ -12,9 +10,10 @@ import (
 )
 
 type catalogBuild struct {
-	index    *catalog.Index
-	revision uint64
-	versions []vpn.DirectoryVersion
+	index      *catalog.Index
+	revision   uint64
+	versions   []vpn.DirectoryVersion
+	incomplete bool
 }
 
 type desktopCatalog struct {
@@ -35,7 +34,7 @@ func publishedServiceURL(app vpn.App) string {
 }
 
 func buildDesktopCatalog(d library.Document, points []vpn.DirectoryPoint) catalogBuild {
-	in := catalog.Input{Library: d}
+	in := catalog.Input{Library: d, SeparateServices: true}
 	result := catalogBuild{revision: d.Revision}
 	for _, point := range points {
 		v := point.Version
@@ -51,6 +50,7 @@ func buildDesktopCatalog(d library.Document, points []vpn.DirectoryPoint) catalo
 		}
 	}
 	result.index = catalog.Build(in)
+	result.incomplete = result.index.Search(catalog.Query{Limit: 1}).Incomplete
 	return result
 }
 
@@ -88,8 +88,10 @@ func (a *app) catalogPage() catalog.Page {
 	if cache.index == nil {
 		return catalog.Page{NextOffset: -1}
 	}
-	sources := []string{"all", "favorites", "recent", "services"}
-	q := catalog.Query{Text: a.appQuery, Filter: sources[min(max(a.catalogSource, 0), 3)], Enabled: appFilterValue(a.appFilterIndex), Offset: a.catalogOffset, Limit: 32}
+	q := catalog.Query{Text: a.appQuery, Filter: "services", Offset: a.catalogOffset, Limit: 32}
+	if a.serviceFilter == 3 {
+		q.Enabled = "on"
+	}
 	if !cache.queried || q != cache.query {
 		if q.Text != cache.query.Text || q.Filter != cache.query.Filter || q.Enabled != cache.query.Enabled {
 			q.Offset, a.catalogOffset = 0, 0
@@ -105,66 +107,36 @@ func (a *app) catalogPage() catalog.Page {
 }
 
 func (a *app) appsSection(c *ui.Context) {
-	if a.gatewayGroupsOpen {
-		ui.Column(c).Grow(1).MinHeight(0).Gap(8).Children(func() {
-			if ui.Button(c, "返回统一搜索").Clicked() {
-				a.gatewayGroupsOpen = false
-			}
-			a.gatewayAppsSection(c)
-		})
-		return
-	}
 	a.refreshCatalog()
-	page := a.catalogPage()
 	t := c.Theme()
 	ui.Column(c).Grow(1).MinHeight(0).Gap(10).Children(func() {
-		pageBar(c, "内网服务", fmt.Sprintf("%d 项", page.Total), func() {
+		pageBar(c, "内网服务", "常用网站与网关服务，集中在这里。", func() {
 			if a.serviceSearchOpen && ui.Button(c, "返回首页").FontSize(12).Clicked() {
 				a.goTab(0)
 			}
-			if ui.Button(c, "网络授权与路由").FontSize(12).Clicked() {
-				a.openRoutes()
-			}
-			if ui.Button(c, "按接入点管理").FontSize(12).Clicked() {
-				a.gatewayGroupsOpen = true
-			}
 		})
-		ui.SearchField(c, &a.appQuery).Placeholder("搜索网站、服务、地址或接入点").Label("搜索网站和服务").MinWidth(0)
-		ui.Row(c).Gap(8).Wrap().Children(func() {
-			ui.Segmented(c, &a.catalogSource, "全部", "收藏", "最近", "网关服务").Label("筛选来源")
-			ui.Segmented(c, &a.appFilterIndex, "所有状态", "已启用", "未启用").Label("过滤资源")
-			if ui.Button(c, "添加网站").FontSize(12).Clicked() {
-				a.editLibrarySite(librarySiteItem{})
-			}
-		})
-		a.libraryNotice(c)
-		if a.serviceCatalog.pending != nil {
-			ui.Text(c, "正在更新服务列表…").FontSize(12).TextColor(t.TextMuted)
+		if ui.SearchField(c, &a.appQuery).Placeholder("搜索网站、服务名称或地址").Label("搜索网站和服务").MinWidth(0).Changed() {
+			a.catalogSiteOffset, a.catalogOffset = 0, 0
 		}
-		if page.Incomplete {
-			ui.Text(c, "部分网关资源尚未完整加载，或摘要已截断；搜索结果可能不完整。").FontSize(12).TextColor(t.Warning).Wrap()
+		if ui.Segmented(c, &a.serviceFilter, "全部", "收藏", "最近", "已启用").Label("筛选内网服务").Changed() {
+			a.catalogSiteOffset, a.catalogOffset = 0, 0
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
-			ui.Column(c).Gap(8).Children(func() {
-				if page.Total == 0 && a.serviceCatalog.pending == nil {
-					noResults(c, "没有匹配的网站或服务", "试试其他名称、地址或接入点；离线时仍可搜索已保存的网站。")
-				}
-				for _, entry := range page.Entries {
-					a.catalogRow(c, entry)
-				}
+			ui.Column(c).Gap(16).Children(func() {
+				a.libraryNotice(c)
+				a.librarySites(c, true)
+				ui.Column(c).Gap(8).Children(func() {
+					ui.Text(c, "网关发布").FontSize(14).Bold()
+					if a.serviceCatalog.pending != nil {
+						ui.Text(c, "正在更新服务列表…").FontSize(12).TextColor(t.TextMuted)
+					}
+					if a.serviceCatalog.incomplete {
+						ui.Text(c, "部分网关资源尚未完整加载，或摘要已截断；搜索结果可能不完整。").FontSize(12).TextColor(t.Warning).Wrap()
+					}
+					a.gatewayAppsSection(c)
+				})
 			})
 		})
-		if page.Total > 32 {
-			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, "上一页服务").Disabled(a.catalogOffset == 0).Clicked() {
-					a.catalogOffset = max(0, a.catalogOffset-32)
-				}
-				ui.Text(c, fmt.Sprintf("第 %d 页", a.catalogOffset/32+1)).FontSize(12)
-				if ui.Button(c, "下一页服务").Disabled(page.NextOffset < 0).Clicked() {
-					a.catalogOffset = page.NextOffset
-				}
-			})
-		}
 	})
 }
 
@@ -175,83 +147,6 @@ func catalogItem(entry catalog.Entry) librarySiteItem {
 		item.ID, item.SiteID, item.Name, item.Favorite = site.ID, site.ID, site.Name, site.Favorite
 	}
 	return item
-}
-
-func catalogSourceText(e catalog.Entry) string {
-	parts := []string{}
-	if len(e.Saved) > 0 {
-		parts = append(parts, "已保存")
-	}
-	if len(e.Recents) > 0 {
-		parts = append(parts, "最近打开")
-	}
-	if len(e.Services) > 0 {
-		parts = append(parts, fmt.Sprintf("网关发布 · %d 个服务", len(e.Services)))
-	}
-	if e.PointID == "" {
-		parts = append(parts, "未关联本机接入点")
-	} else {
-		parts = append(parts, e.PointName)
-		if !e.Online {
-			parts = append(parts, "离线")
-		}
-	}
-	return strings.Join(parts, " · ")
-}
-
-func (a *app) catalogRow(c *ui.Context, entry catalog.Entry) {
-	t := c.Theme()
-	ui.Column(c).Padding(10, 14).Gap(5).Radius(8).Border(1, t.Border).Background(t.Surface).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, entry.Name).FontSize(13).Bold().Grow(1).Ellipsis("…").OnClick(func() { a.openCatalogEntry(entry) })
-			if len(entry.Services) > 0 {
-				if ui.Button(c, "服务详情").Label("服务详情 " + entry.Key).FontSize(11).Clicked() {
-					a.openCatalogEntry(entry)
-				}
-			}
-			if entry.URL != "" {
-				if len(entry.Saved) > 1 {
-					if ui.Button(c, "选择网站来源").Label("选择网站来源 " + entry.Key).FontSize(11).Clicked() {
-						a.catalogSources = &catalogSourcesDetail{open: true, entry: entry}
-					}
-				} else {
-					if ui.Button(c, "打开网站").Label("打开搜索网站 " + entry.Key).FontSize(11).Clicked() {
-						if a.catalogWebAllowed(entry) {
-							a.libraryOpening = siteOpenDraft{true, catalogItem(entry)}
-						}
-					}
-					label := "收藏"
-					if entry.Favorite {
-						label = "取消收藏"
-					}
-					if ui.Button(c, label).Label("收藏搜索网站 " + entry.Key).FontSize(11).Clicked() {
-						a.toggleFavorite(catalogItem(entry))
-					}
-					if len(entry.Saved) > 0 && ui.Button(c, "编辑").Label("编辑搜索网站 "+entry.Key).FontSize(11).Clicked() {
-						a.editLibrarySite(catalogItem(entry))
-					}
-				}
-			}
-		})
-		ui.Text(c, catalogSourceText(entry)).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
-		if entry.URL != "" {
-			ui.Text(c, entry.URL).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
-		}
-		if len(entry.Services) == 1 {
-			s := entry.Services[0]
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, strings.Join(s.Tags, " · ")).FontSize(11).TextColor(t.TextMuted).Grow(1).Ellipsis("…")
-				label := "停用代理"
-				if s.Disabled {
-					label = "启用代理"
-					ui.Text(c, "未启用").FontSize(11).TextColor(t.Warning)
-				}
-				if ui.Button(c, label).Label("切换服务 " + entry.Key).FontSize(11).Clicked() {
-					a.toggleCatalogService(s)
-				}
-			})
-		}
-	})
 }
 
 // A saved alias must not create a second path around a disabled service.

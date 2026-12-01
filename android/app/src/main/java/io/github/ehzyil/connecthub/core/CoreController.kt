@@ -56,6 +56,7 @@ internal class CoreController(
     private var pendingCount = 0
     private var userLibrary = LibrarySnapshot()
     private var libraryFailure = false
+    private var lastAccessPoll = 0L
     // captureRetry retries an automatic capture that raced a configuration write
     // (the core refuses a plan built under a superseded revision).
     private var captureRetry = false
@@ -105,7 +106,7 @@ internal class CoreController(
             while (accepting.get()) {
                 delay(1500)
                 try {
-                    commands.withLock { refreshSnapshot() }
+                    commands.withLock { refreshSnapshot(); refreshAccessSafely() }
                 } catch (_: CancellationException) {
                     return@launch
                 } catch (failure: Throwable) {
@@ -117,6 +118,39 @@ internal class CoreController(
     }
 
     private fun core() = process ?: throw CoreFailure("core_unavailable")
+
+    private fun refreshAccessSafely() {
+        val supported = core().accessCapable
+        CoreStatus.update(this) { it.copy(access = it.access.copy(supported = supported)) }
+        if (!supported || !CoreStatus.accessForeground) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastAccessPoll < 3000) return
+        lastAccessPoll = now
+        try {
+            // Bound each poll to four pages, yielding the command mutex between polls.
+            for (i in 0 until 4) {
+                val old = CoreStatus.state.value.access
+                val request = JSONObject().put("runId", old.runID).put("clearEpoch", old.clearEpoch).put("cursor", old.cursor).put("limit", 32)
+                val page = parseAccessPage(core().request("access.page", request).getJSONObject("payload"))
+                requireCore(page.runID == core().runID, "access_invalid")
+                CoreStatus.update(this) { it.copy(access = mergeAccessPage(it.access, page)) }
+                if (!page.hasMore) break
+                requireCore(page.reset || page.nextCursor > old.cursor, "access_invalid")
+            }
+        } catch (failure: Throwable) {
+            if (failure is CancellationException) throw failure
+            val code = (failure as? CoreFailure)?.code ?: "access_invalid"
+            CoreStatus.update(this) { it.copy(access = it.access.copy(ready = false, code = code)) }
+        }
+    }
+
+    fun clearAccess(): String = submit("access.clear") {
+        requireCore(core().accessCapable, "access_unsupported")
+        val old = CoreStatus.state.value.access
+        val page = parseAccessPage(core().request("access.clear", JSONObject().put("runId", old.runID).put("clearEpoch", old.clearEpoch)).getJSONObject("payload"))
+        requireCore(page.runID == core().runID, "access_invalid")
+        CoreStatus.update(this) { it.copy(access = mergeAccessPage(AccessSnapshot(), page)) }
+    }
     private fun readResponse(operation: String): JSONObject {
         val response = core().request(operation).getJSONObject("payload")
         val bytes = core().readObject(ObjectDescriptor.from(response.getJSONObject("object")))

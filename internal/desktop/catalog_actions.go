@@ -218,7 +218,15 @@ func (a *app) probeCatalogService(d *catalogServiceDetail) {
 			lines := []string{}
 			for _, target := range targets {
 				attempt, done := context.WithTimeout(ctx, 800*time.Millisecond)
+				started := time.Now()
+				_, operation, owner := manager.BeginAccess(attempt, "connect", "service_probe", "tcp", target)
+				operation.Event.Managed = true
+				operation.Event.PlannedPointIDs = []string{s.PointID}
 				conn, dialErr := source.DialVPN(attempt, snapshot.Revision, target)
+				operation.AddAttempt(s.PointID, s.Generation, s.ResourceVersion, time.Since(started), dialErr)
+				if owner {
+					operation.Finish(dialErr)
+				}
 				if conn != nil {
 					_ = conn.Close()
 				}

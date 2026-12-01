@@ -2,13 +2,13 @@ package androidcore
 
 import (
 	"context"
-	"errors"
 	"net"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/accesslog"
 	"github.com/ehzyil/connect-hub/internal/netpolicy"
 	"github.com/ehzyil/connect-hub/internal/packetstack"
 	"github.com/ehzyil/connect-hub/internal/proxy"
@@ -66,18 +66,22 @@ func (p *dataPlane) acquire() error {
 		p.flows.Add(1)
 		return nil
 	default:
-		return errors.New("Android flow limit reached")
+		return accesslog.Failure("flow_limit")
 	}
 }
 
 func (p *dataPlane) release() { <-p.slots; p.flows.Done() }
 func (p *dataPlane) routeContext() context.Context {
 	ctx := vpn.WithCapturedOwnership(p.ctx, p.guards)
+	if p.dns != nil {
+		ctx = accesslog.WithMetadata(ctx, p.dns.metadata)
+	}
 	return vpn.WithOriginalDial(ctx, p.original.DialContext)
 }
 
 func (p *dataPlane) NewConnection(_ context.Context, incoming net.Conn, metadata M.Metadata) error {
 	if err := p.acquire(); err != nil {
+		p.recordRejection("tcp4", metadata.Destination.String(), err)
 		return err
 	}
 	defer p.release()
@@ -99,6 +103,7 @@ func (p *dataPlane) NewConnection(_ context.Context, incoming net.Conn, metadata
 
 func (p *dataPlane) NewPacketConnection(_ context.Context, incoming N.PacketConn, metadata M.Metadata) error {
 	if err := p.acquire(); err != nil {
+		p.recordRejection("udp4", metadata.Destination.String(), err)
 		return err
 	}
 	defer p.release()
@@ -114,6 +119,12 @@ func (p *dataPlane) NewPacketConnection(_ context.Context, incoming N.PacketConn
 	defer upstream.Close()
 	packetstack.RelayUDP(p.ctx, incoming, metadata.Destination, upstream)
 	return nil
+}
+
+func (p *dataPlane) recordRejection(network, address string, err error) {
+	if p.ctx.Err() == nil && accesslog.ErrorCode(err) == "flow_limit" && p.manager != nil {
+		p.manager.RecordAccessRejection(p.routeContext(), network, address, err)
+	}
 }
 
 func (p *dataPlane) NewError(context.Context, error) {

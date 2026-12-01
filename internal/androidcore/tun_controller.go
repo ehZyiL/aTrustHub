@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/accesslog"
 	"github.com/ehzyil/connect-hub/internal/coreipc"
 	"github.com/ehzyil/connect-hub/internal/dnsmapping"
 	"github.com/ehzyil/connect-hub/internal/netpolicy"
@@ -214,6 +215,7 @@ func (c *TUNController) Commit(ctx context.Context, message coreipc.Message, req
 		return c.status, err
 	}
 	dnsEngine := &mobileDNS{manager: c.manager, original: original, servers: slices.Clone(c.network.DNSServers), domains: slices.Clone(pending.plan.GuardDomains),
+		metadata: accesslog.Metadata{Entry: "tun", NetworkEpoch: pending.plan.NetworkEpoch, TUNEpoch: pending.plan.TUNEpoch},
 		bindings: make(map[string]dnsBinding), slots: make(chan struct{}, 32), current: func() bool {
 			return c.ctx.Err() == nil && c.revision() == pending.plan.ConfigRevision && slices.Equal(pending.plan.Gateways, versions(c.manager.ResourceGateways()))
 		}}

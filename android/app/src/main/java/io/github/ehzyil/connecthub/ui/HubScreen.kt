@@ -102,6 +102,7 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
     var resourcePoint by rememberSaveable { mutableStateOf<String?>(null) }
     var captureOpen by rememberSaveable { mutableStateOf(false) }
     var shareOpen by rememberSaveable { mutableStateOf(false) }
+    var accessOpen by rememberSaveable { mutableStateOf(false) }
     var relayImportOpen by rememberSaveable { mutableStateOf(false) }
     var relayDiscoveryOpen by rememberSaveable { mutableStateOf(false) }
     var relayNotice by remember { mutableStateOf("") }
@@ -253,6 +254,7 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                             item(key = "connections-heading") {
                                 PageHeading("CONNECTIONS", "你的连接", if (sorted.isEmpty()) "添加接入点，开始访问内网。" else "选择已保存的接入点，一键连接内网。")
                             }
+                            item(key = "access-failures") { AccessFailureSummary(state) { accessOpen = true } }
                             if (sorted.isEmpty()) item {
                                 if (state.ready) {
                                     SectionCard("连接你的私有网络", "还没有接入点，添加后即可登录并访问内网服务。") {
@@ -345,6 +347,15 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
             dismissButton = { TextButton(onClick = { confirmConnection = null; captureOpen = true }) { Text("设置应用范围") } })
     } }
     if (captureOpen) CapturePage(state, enabled) { captureOpen = false }
+    if (accessOpen) AccessFailuresPage(state, { accessOpen = false }, point = { id ->
+        accessOpen = false; destinationName = Destination.Points.name
+        if (state.points.any { it.id == id } && configuration.containsKey(id)) {
+            editingID = id; certificateRepairID = null; connectAfterEditing = false; editing = true
+        }
+    }, reconnect = { id ->
+        accessOpen = false; destinationName = Destination.Points.name
+        state.points.firstOrNull { it.id == id }?.let { connect(it) }
+    }, rules = { id -> accessOpen = false; resourcePoint = id; CoreStatus.resources(id) })
     if (shareOpen) SharePage(state, sharePointID.ifEmpty { null }, enabled && state.shareSupported) { shareOpen = false }
     if (relayImportOpen) RelayImportPage(state, state.ready) {
         relayImportOpen = false

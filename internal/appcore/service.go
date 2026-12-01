@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/ehzyil/connect-hub/internal/accesslog"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/store"
 	"github.com/ehzyil/connect-hub/internal/vpn"
@@ -17,6 +18,7 @@ var (
 )
 
 type Options struct {
+	RunID                 string
 	Store                 *store.Store
 	Connector             vpn.Connector
 	Credentials           CredentialStore
@@ -36,6 +38,7 @@ type Service struct {
 	options          Options
 	config           *ConfigService
 	library          *LibraryService
+	accessEvents     *accesslog.Store
 	commands         sync.Mutex
 	mu               sync.Mutex
 	manager          *vpn.Manager
@@ -52,6 +55,7 @@ func New(options Options) (*Service, error) {
 		return nil, errors.New("application core requires configuration, connector and credential host")
 	}
 	s := &Service{options: options, state: "idle", recovery: make(map[string]*pointRecovery)}
+	s.accessEvents = accesslog.New(options.RunID)
 	s.library = NewLibraryService(options.Store, false)
 	s.config = NewConfigService(options.Store, func(cfg model.Config) error {
 		s.mu.Lock()
@@ -68,6 +72,8 @@ func New(options Options) (*Service, error) {
 }
 
 func (s *Service) Library() *LibraryService { return s.library }
+
+func (s *Service) AccessEvents() *accesslog.Store { return s.accessEvents }
 
 func (s *Service) changed() {
 	if s.options.Notify != nil {
@@ -93,6 +99,7 @@ func (s *Service) Start(ctx context.Context) error {
 	s.state = "starting"
 	s.mu.Unlock()
 	options := s.options.Manager
+	options.AccessObserver = s.accessEvents
 	options.DeferredStart = true
 	options.Credentials = s.credentials
 	manager := vpn.NewManagerWithOptions(s.options.Connector, nil, nil, s.changed, options)

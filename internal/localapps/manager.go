@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/accesslog"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/proxy"
 )
@@ -153,6 +154,9 @@ func (m *Manager) Start(p model.LocalApp, proxyAddress string, connections ...Co
 		return errors.New("此项目已经启动")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	if p.Mode == model.LocalAppBrowser {
+		ctx = accesslog.WithMetadata(ctx, accesslog.Metadata{Entry: "browser"})
+	}
 	setupDone := make(chan struct{})
 	r := &run{
 		view:      View{ID: p.ID, PointID: p.PointID, Mode: p.Mode, Starting: true, Observed: true},

@@ -107,7 +107,7 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	}
 	connection.Start(ctx)
 	defer func() { connection.Close(nil); connection.Wait() }()
-	hello, _ := json.Marshal(coreipc.Hello{Capabilities: []string{"application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll", "resources_page", "vpn_ip_resources", "vpn_mapped_dns", "lan_share", "lan_relay", "user_library_v1"}, WorkerVersion: workeripc.Version, WorkerSHA256: options.WorkerSHA256, MaxMessage: coreipc.MaxMessage})
+	hello, _ := json.Marshal(coreipc.Hello{Capabilities: []string{"application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll", "resources_page", "vpn_ip_resources", "vpn_mapped_dns", "lan_share", "lan_relay", "user_library_v1", "business_events_v1"}, WorkerVersion: workeripc.Version, WorkerSHA256: options.WorkerSHA256, MaxMessage: coreipc.MaxMessage})
 	if err := connection.Send(coreipc.Message{Type: "hello", Operation: "hello", Payload: hello}); err != nil {
 		return err
 	}
@@ -150,7 +150,7 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	// The relay connector is built before the manager exists; the callback is
 	// late-bound so SaveSnapshot can seed the live protection gate.
 	var liveManager atomic.Pointer[vpn.Manager]
-	service, err := appcore.New(appcore.Options{Store: st, Credentials: host,
+	service, err := appcore.New(appcore.Options{Store: st, Credentials: host, RunID: options.RunID,
 		Connector: vpn.NewProtocolConnectorWithWorker(vpn.ZJUOptions{UnderlayFactory: underlay, SessionStates: states, SessionRefreshInterval: 5 * time.Minute}, options.Worker,
 			relayRegistration(st, func() *vpn.Manager { return liveManager.Load() })),
 		Manager: vpn.ManagerOptions{UnderlayFactory: underlay, SessionStates: states}, RecoverTransient: true, PersistOnClose: true,
@@ -338,6 +338,9 @@ func controlCommand(ctx context.Context, request coreipc.Message, deps controlDe
 		return nil, err, false
 	}
 	switch request.Operation {
+	case "access.page", "access.clear":
+		payload, err := accessCommand(request, service.AccessEvents())
+		return payload, err, false
 	case "library.page", "library.mutate", "library.import_legacy", "library.retry":
 		value, err := libraryCommand(request, service.Library(), objects)
 		if err != nil {

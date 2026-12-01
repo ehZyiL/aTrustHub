@@ -12,14 +12,18 @@
 | P1 存储与迁移 | `bfb92ff` Go 事务与迁移器；PC 启动迁移；Android [UserLibrary.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/UserLibrary.kt) 只读预览/分页，Service 唯一核心写入、多点置顶、旧源备份、失败重试；原 Kotlin 写入方已移除 | Android 设备升级/旋转/恢复验收；迁移中断真实设备验证 |
 | P2 PC 入口 | `dcc0251` 多点置顶；`122b283` 首页收藏/最近、完整分页、编辑/删除/清空、成功启动统一记最近；本机项目候选匹配和显式关联；已接 P3 入口 | 三平台真实浏览器与窗口验证 |
 | P3 统一搜索 | [catalog.go](../../internal/catalog/catalog.go) 纯索引；[catalog_view.go](../../internal/desktop/catalog_view.go) 后台构建/版本失效/分页；简单模式入口与多来源服务详情、启停、明确 TCP 检查；[视图测试](../../internal/desktop/catalog_view_test.go)、最小窗口与 race 通过 | Kotlin 共用样例；三平台真实窗口和大量资源实机验收 |
-| P4 业务失败 | 尚未实现业务事件采集和 Android 详情 | 按后文工作包继续 |
+| P4 业务失败 | [accesslog](../../internal/accesslog/event.go) 共同终态、200/50 分桶缓存/48 KiB 分页/淘汰水位；路由重试合并、DNS 错误响应、映射/限额采集；[Android 页面](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/AccessFailuresPage.kt) 摘要/详情/当前状态操作/脱敏导出；Go/Kotlin 共读事件 fixture | 实际 TUN 失败、前后台/重启/清空与导出设备验收；没有可信 serviceId 时不提供历史事件直接探测 |
 | P5 验收 | 共享库、应用服务、Android 命令层单测及 race；Go build/vet、内核测试、workeripc/vpn race、protogen；Android 脚本 20 项。另使用缓存 Kotlin 2.2.21 独立编译 main/debug/test 源码，Robolectric SDK 34 的 93 项 JVM 测试通过（含 7 项共享资料契约），不生成 APK/收据 | 全量 Go 原有 `TestLANSharePanelRecommendsTheReachableAdapter` 仍受宿主网卡影响；标准 Android 全门禁仍因 `go1.27.4-X:nodwarf5` 被拒，独立 JVM 检查不能替代 Gradle/lint/APK/设备验收；三端真实窗口尚未验 |
 
 当前实施补充：最近项增加 `actionId` 以保证打开动作重试幂等；迁移记录保存源摘要、源 ID 与跳过原因；
 PC 增加本机 `launch.bind` 意图，服务端复核当前项目 URL/点与网站相符后才关联，不改变项目配置；
 `library.retry` 显式重试资料库读取和配置协调。实际迁移命令使用 `library.import_legacy`（遵循现有小写 operation 校验）；
 下文原规划的 `library.importLegacy` 不作为线上命令。旧 schema/未知持久字段拒绝写回，不覆盖原文件。
-以上仅是基础层提交，尚不能视为用户要求的四项功能已经交付。
+功能界面与核心采集已接入，但投影转换和完整验收仍未完成，尚不能视为四项功能全部交付。
+
+P4 本地证据：Go 新增终态、DNS 响应/取消、分页/隐私/并发用例通过；`accesslog/vpn/androidcore/appcore` race 通过。
+隔离缓存 Kotlin 编译 main/debug/test 后 98 项 JVM 测试通过，含共享事件 fixture、默认脱敏、清空/重启/缺口和详情动作测试。
+该方式未生成 APK，不替代标准 Gradle、lint、收据及设备验收。
 
 搜索基准（2026-12-01，当前 Linux / AMD Ryzen 7 8845HS；`go test ./internal/catalog -run '^$' -bench . -benchtime=100ms`）：
 16,384 条服务索引构建约 43.9 ms/op、累计分配 39.5 MB/op；查询约 0.565 ms/op、49.7 KB/op。

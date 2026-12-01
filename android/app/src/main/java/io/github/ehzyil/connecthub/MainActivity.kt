@@ -33,6 +33,9 @@ class MainActivity : ComponentActivity() {
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    override fun onStart() { super.onStart(); CoreStatus.accessVisibility(true) }
+    override fun onStop() { CoreStatus.accessVisibility(false); super.onStop() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val appearance = AppearanceStore(this)
         setTheme(if (appearance.darkTheme()) R.style.Theme_ConnectHub else R.style.Theme_ConnectHub_Light)

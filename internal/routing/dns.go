@@ -26,7 +26,7 @@ func (b DNSBinding) Validate() error {
 }
 
 func DecideDNS(name, boundID string, gateways []Gateway, bindings []DNSBinding, groups ...Group) Decision {
-	d := Decision{Action: "blocked"}
+	d := Decision{Action: "blocked", ReasonCode: "invalid_target"}
 	host, err := NormalizeHost(name)
 	if err != nil {
 		d.Reason = "无效 DNS 名称"
@@ -37,6 +37,7 @@ func DecideDNS(name, boundID string, gateways []Gateway, bindings []DNSBinding, 
 		return d
 	}
 	d.Target = host
+	d.ReasonCode = "gateway_offline"
 	if boundID == "" {
 		for _, b := range bindings {
 			if b.Validate() == nil && MatchPattern(b.Pattern, host) {
@@ -81,6 +82,7 @@ func DecideDNS(name, boundID string, gateways []Gateway, bindings []DNSBinding, 
 	if len(owners) > 1 {
 		group, ok := equivalentDNSGroup(groups, owners, host)
 		if !ok {
+			d.ReasonCode = "ownership_conflict"
 			d.Reason = "DNS 归属冲突，请设置该域名的默认网关"
 			return d
 		}

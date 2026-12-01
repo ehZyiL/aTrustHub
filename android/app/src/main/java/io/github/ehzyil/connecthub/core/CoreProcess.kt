@@ -93,6 +93,9 @@ internal class CoreProcess(
         private set
     var libraryCapable: Boolean = false
         private set
+
+    var accessCapable: Boolean = false
+        private set
     private val pendingLock = Any()
     private val pending = mutableMapOf<String, Pending>()
     private val late = linkedMapOf<String, Late>()
@@ -140,6 +143,7 @@ internal class CoreProcess(
             shareCapable = supported.contains("lan_share")
             relayCapable = supported.contains("lan_relay")
             libraryCapable = supported.contains("user_library_v1")
+            accessCapable = supported.contains("business_events_v1")
             val accepted = request("hello", JSONObject().put("workerVersion", 7).put("workerSha256", receipt.workerDigest), timeoutMS = 5000)
             requireCore(accepted.getJSONObject("payload").text("state") == "ready", "incompatible")
         } catch (failure: Throwable) {

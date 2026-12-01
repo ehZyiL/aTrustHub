@@ -7,6 +7,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/accesslog"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/routing"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
@@ -74,7 +75,15 @@ func (m *Manager) dialBound(ctx context.Context, network, addr, id string, gen i
 	return m.dialRoute(ctx, r, &routedSession{candidate: candidate{id: id}, endpoint: ep, gen: gen})
 }
 
-func (m *Manager) dialRoute(ctx context.Context, request routing.Request, required *routedSession) (net.Conn, error) {
+func (m *Manager) dialRoute(ctx context.Context, request routing.Request, required *routedSession) (result net.Conn, resultErr error) {
+	kind := "connect"
+	if request.Network == "udp" || request.Network == "udp4" {
+		kind = "udp_ready"
+	}
+	ctx, operation, owner := m.BeginAccess(ctx, kind, "proxy", request.Network, request.Address)
+	if owner {
+		defer func() { operation.Finish(resultErr) }()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -85,14 +94,20 @@ func (m *Manager) dialRoute(ctx context.Context, request routing.Request, requir
 	}
 	gateways, sessions, settings := m.routeSnapshot(request.GatewayID)
 	if required != nil {
+		operation.Event.Managed = true
+		operation.Event.PlannedPointIDs = []string{required.id}
 		current, ok := sessions[required.id]
 		if !ok || current.gen != required.gen || current.endpoint != required.endpoint || !m.currentRoute(current, request.GatewayID) {
 			return nil, net.ErrClosed
 		}
 	}
 	decision := routing.Decide(request, gateways, settings.SharedExits, settings.RoutePolicies...)
+	if request.Mapped && request.OriginalAddress != "" {
+		operation.Event.Target = accesslog.ParseTarget(network, request.OriginalAddress)
+	}
 	if udp && decision.Action == "direct" {
 		decision.Action, decision.Reason = "blocked", "UDP 捕获没有可用的原网络出口"
+		decision.ReasonCode = "unsupported"
 	}
 	m.mu.RLock()
 	historyGate := m.relayHistoryUnverified
@@ -103,9 +118,11 @@ func (m *Manager) dialRoute(ctx context.Context, request routing.Request, requir
 		// instead of silently sending it out the local network.
 		decision.Action = "blocked"
 		decision.Reason = "局域网分享的历史归属无法校验，暂不允许未知目标直连"
+		decision.ReasonCode = "history_unverified"
 	}
+	accessDecision(operation, decision)
 	if decision.Action == "blocked" {
-		err := errors.New(decision.Reason)
+		err := accesslog.WithCode(errors.New(decision.Reason), decision.ReasonCode)
 		m.logRoute(request, decision, routedSession{}, 0, 0, err)
 		return nil, err
 	}
@@ -120,6 +137,7 @@ func (m *Manager) dialRoute(ctx context.Context, request routing.Request, requir
 	defer cancel()
 	if decision.Action == "direct" {
 		if err := checkCapturedDirect(ctx, decision); err != nil {
+			operation.Event.Managed = true
 			decision.Action = "blocked"
 			decision.Reason = err.Error()
 			m.logRoute(request, decision, routedSession{}, 0, 0, err)
@@ -134,6 +152,7 @@ func (m *Manager) dialRoute(ctx context.Context, request routing.Request, requir
 			return nil, net.ErrClosed
 		}
 		m.logRoute(request, decision, routedSession{}, 1, time.Since(started), err)
+		operation.AddAttempt("", 0, "", time.Since(started), err)
 		return conn, err
 	}
 	if settings.Routing == model.RoutingHash {
@@ -157,6 +176,7 @@ func (m *Manager) dialRoute(ctx context.Context, request routing.Request, requir
 		c := sessions[selected.id]
 		if !m.currentRoute(c, decision.GatewayID) {
 			lastErr = net.ErrClosed
+			operation.AddAttempt(c.id, c.gen, c.version, 0, lastErr)
 			continue
 		}
 		attempt, stop := context.WithTimeout(ctx, time.Duration(each)*time.Millisecond)
@@ -194,6 +214,7 @@ func (m *Manager) dialRoute(ctx context.Context, request routing.Request, requir
 		if !m.currentRoute(c, decision.GatewayID) {
 			err = net.ErrClosed
 		}
+		operation.AddAttempt(c.id, c.gen, c.version, time.Since(started), err)
 		if err != nil {
 			if conn != nil {
 				conn.Close()
@@ -214,7 +235,7 @@ func (m *Manager) dialRoute(ctx context.Context, request routing.Request, requir
 		return conn, nil
 	}
 	if lastErr == nil {
-		lastErr = errors.New("所属网关不可用")
+		lastErr = accesslog.WithCode(errors.New("所属网关不可用"), "gateway_offline")
 	}
 	return nil, lastErr
 }

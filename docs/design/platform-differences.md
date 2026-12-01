@@ -78,7 +78,7 @@
 | 出口组、DNS 默认归属、拨号预算 | 有编辑入口 | 没有完整配置展示与编辑入口；仍复用共享路由引擎，不能写成核心完全没有策略能力 |
 | 网站入口 | 简单/完整模式有收藏/最近与分页管理、统一搜索；多个本机启动项目可选择 | 独立收藏、最近使用、临时地址；首页展示常用网站 |
 | 浏览器 | 启动本机 Chrome / Edge / Chromium，使用代理和独立配置目录 | 用户选择外部浏览器；校验实际接管范围，允许明确确认后调整范围并打开 |
-| 业务访问记录 | 成功 / 失败筛选、实际出口和路由详情 | 没有对应业务访问记录界面；操作诊断不等同于访问日志 |
+| 业务访问记录 | 原有成功 / 失败筛选、实际出口和路由详情；另装配共同结构化采集器 | 连接页最近三条受管失败、完整详情与切换后成功记录；内存有界缓存、清空/重启/缺口提示、当前接入点操作；不推断 HTTP、TLS 或包名，待设备验证 |
 | 操作诊断 | 运行日志、TUN 日志、复制入口 | 最多 200 条，中文说明、聚合、严重级、失败筛选；导出原始 `time/operation/code` 到下载目录 |
 
 依据：[桌面资源](../../internal/desktop/apps_view.go)、[策略界面](../../internal/desktop/routeview.go)、
@@ -87,7 +87,9 @@
 [服务检查](../../internal/androidcore/service_probe.go)、[预览字段](../../internal/androidcore/preview.go)、
 [服务页面](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/ServicesPage.kt)、
 [浏览器范围调整](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/WebsiteLauncher.kt)、
-[操作诊断](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/Diagnostics.kt)。
+[操作诊断](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/Diagnostics.kt)、
+[共同终态契约](../../internal/accesslog/event.go)、[有界分页](../../internal/accesslog/store.go)、
+[Android 业务详情](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/AccessFailuresPage.kt)。业务记录独立复制/导出，默认去除目标；现有操作诊断不增加资源或账号。
 
 ## 4. 认证、安全与分享
 
@@ -185,7 +187,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 以下建议基于现有两端实现，按减少重复操作、缩短失败后的处理路径来评估；它们不是已实施承诺。
 
 已选定的 PC 最近使用、常用点置顶、统一搜索，以及 Android 业务失败详情和共同数据格式，见
-[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。两端已接入同一资料库、迁移器和核心命令；PC 置顶、收藏/最近与统一搜索已接入，Android 业务详情仍待完成。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[后台搜索](../../internal/desktop/catalog_view.go)、[服务操作](../../internal/desktop/catalog_actions.go)、[交互测试](../../internal/desktop/catalog_view_test.go)、[Android 资料命令](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/CoreController.kt)。
+[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。两端已接入同一资料库、迁移器和核心命令；PC 置顶、收藏/最近与统一搜索、Android 业务详情均已接入，完整投影和设备验收仍在进行。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[后台搜索](../../internal/desktop/catalog_view.go)、[服务操作](../../internal/desktop/catalog_actions.go)、[交互测试](../../internal/desktop/catalog_view_test.go)、[Android 资料命令](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/CoreController.kt)。
 
 | 体验能力 | 现有差异 | 可借鉴方向与用户收益 |
 |---|---|---|
@@ -194,7 +196,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 | 首页直接打开常用网站 | Android 首页展示最多 8 个收藏/最近网站；PC 简单模式已有最多 8 个网站磁贴，但来源和排序不同 | 统一“我常用什么”的排序语义；PC 已有入口，无需重新造一个首页 |
 | 同一处搜索网站与网关服务 | Android 服务页已有搜索；PC 也已接入网站/最近/网关服务统一索引，本机项目管理仍独立 | 两端均减少查找入口的成本；PC 简单模式与真实窗口体验待实机 |
 | 出错后就地修复 | Android 打开网站时可确认调整浏览器接管范围并继续打开；不只是拒绝访问 | 保留这种“说明原因 → 明确确认 → 修复后继续原动作”的流程，减少来回跳设置；各平台按自身接管模型实现 |
-| 最近失败与业务原因 | PC 有业务失败摘要和实际出口详情；Android 有操作诊断与静态路由预览，缺少业务记录 | Android 优先提供用户能理解的访问失败、关联服务与处理入口；逐应用归因需要额外能力，不能直接宣称已有 |
+| 最近失败与业务原因 | PC 有业务失败摘要和实际出口详情；Android 已接入业务终态记录、失败建议和接入点处理入口 | 当前没有可靠 serviceId 时不显示历史服务探测按钮，不按域名猜唯一服务；逐应用归因仍需额外能力 |
 | 诊断的整理与导出 | Android 有中文说明、同类聚合、严重级、下载目录导出；PC 以原始日志与复制为主 | PC 可借鉴一键导出与面向用户的原因/处理建议，减少排障沟通成本 |
 | 外部认证自动完成 | PC 浏览器认证可自动接回结果；Android 仍手工粘贴 | Android 补可靠回传与取消/过期处理，减少认证过程中切换应用和手抄结果 |
 | 主题跟随系统 | PC 已有，Android 仅浅/深手动选择 | Android 可补跟随系统，减少昼夜切换时的重复设置 |

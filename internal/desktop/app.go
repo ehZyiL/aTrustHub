@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/accesslog"
 	"github.com/ehzyil/connect-hub/internal/appcore"
 	"github.com/ehzyil/connect-hub/internal/library"
 	"github.com/ehzyil/connect-hub/internal/localapps"
@@ -424,7 +425,7 @@ func newApp() (*app, error) {
 		a.bus,
 		// 接入点状态变化也是事件源：合并到 33ms 一帧，交互路径另走即时。
 		a.invalidateCoalesced,
-		vpn.ManagerOptions{SessionStates: sessionStates},
+		vpn.ManagerOptions{SessionStates: sessionStates, AccessObserver: accesslog.New("")},
 	)
 	a.mgr.Apply(a.cfg)
 	a.setupLANShare()

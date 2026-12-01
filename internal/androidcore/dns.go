@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/accesslog"
 	"github.com/ehzyil/connect-hub/internal/routing"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 	"github.com/ehzyil/connect-hub/internal/vpn/contract"
@@ -31,78 +32,133 @@ type mobileDNS struct {
 	bindings map[string]dnsBinding
 	current  func() bool
 	slots    chan struct{}
+	metadata accesslog.Metadata
 }
 
-func (d *mobileDNS) exchange(ctx context.Context, packet []byte) ([]byte, error) {
+func (d *mobileDNS) exchange(ctx context.Context, packet []byte) (result []byte, resultErr error) {
 	query := new(dns.Msg)
 	if len(packet) > 65535 || query.Unpack(packet) != nil || query.Response || query.Opcode != dns.OpcodeQuery || len(query.Question) != 1 {
 		return nil, errors.New("invalid virtual DNS request")
 	}
-	fail := func(code int) ([]byte, error) { return new(dns.Msg).SetRcode(query, code).Pack() }
+	parent := ctx
+	ctx = accesslog.WithMetadata(ctx, d.metadata)
+	ctx, operation, owner := d.manager.BeginAccess(ctx, "dns", "tun", "dns", net.JoinHostPort(query.Question[0].Name, "53"))
+	operation.Event.Stage = "dns"
+	var failure error
+	defer func() {
+		if !owner {
+			return
+		}
+		if parent.Err() != nil {
+			failure = parent.Err()
+		}
+		if failure == nil {
+			failure = resultErr
+		}
+		if failure == nil {
+			response := new(dns.Msg)
+			if response.Unpack(result) != nil {
+				failure = accesslog.Failure("dns_invalid_reply")
+			} else {
+				switch response.Rcode {
+				case dns.RcodeSuccess:
+				case dns.RcodeNameError:
+					failure = accesslog.Failure("dns_nxdomain")
+				case dns.RcodeRefused:
+					failure = accesslog.Failure("dns_refused")
+				default:
+					failure = accesslog.Failure("dns_failed")
+				}
+			}
+		}
+		operation.Finish(failure)
+	}()
+	fail := func(rcode int, code string) ([]byte, error) {
+		failure = accesslog.Failure(code)
+		if code != "timeout" && code != "connect_failed" && code != "refused" && code != "unreachable" {
+			operation.Event.Stage = accesslog.Stage(code)
+		}
+		if err := ctx.Err(); err != nil {
+			failure = err
+		}
+		return new(dns.Msg).SetRcode(query, rcode).Pack()
+	}
+	name, err := routing.NormalizeHost(query.Question[0].Name)
+	nameErr := err
+	decision := d.manager.PreviewDNS(query.Question[0].Name, "")
+	guarded := slices.ContainsFunc(d.domains, func(domain string) bool { return routing.DomainSpecificity(domain, name) > 0 })
+	operation.Event.Managed = len(decision.Owners) > 0 || decision.GatewayID != "" || guarded
+	operation.Event.RuleID = decision.RuleID
+	operation.Event.PlannedPointIDs = append([]string{}, decision.Owners...)
 	if query.Question[0].Qclass != dns.ClassINET || query.IsTsig() != nil || query.Question[0].Qtype == dns.TypeANY || query.Question[0].Qtype == dns.TypeAXFR || query.Question[0].Qtype == dns.TypeIXFR {
-		return fail(dns.RcodeRefused)
+		return fail(dns.RcodeRefused, "dns_query_unsupported")
 	}
 	select {
 	case d.slots <- struct{}{}:
 		defer func() { <-d.slots }()
 	default:
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, "flow_limit")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	if !d.current() {
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, "resource_changed")
 	}
-	name, err := routing.NormalizeHost(query.Question[0].Name)
-	if err != nil {
-		return fail(dns.RcodeRefused)
+	if nameErr != nil {
+		return fail(dns.RcodeRefused, "invalid_target")
 	}
-	decision := d.manager.PreviewDNS(query.Question[0].Name, "")
 	if decision.Action != "vpn" {
-		guarded := slices.ContainsFunc(d.domains, func(domain string) bool { return routing.DomainSpecificity(domain, name) > 0 })
 		if len(decision.Owners) > 0 || decision.GatewayID != "" || guarded {
-			return fail(dns.RcodeServerFailure)
+			return fail(dns.RcodeServerFailure, decision.ReasonCode)
 		}
-		return d.public(ctx, query)
+		return d.public(ctx, query, operation)
 	}
 	if len(decision.Candidates) != 1 {
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, "ownership_conflict")
 	}
 	binding, found := d.bindings[decision.Candidates[0].ID]
 	if !found || !binding.connection.Active() || binding.connection.MappedDNS == nil {
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, "resource_changed")
 	}
 	key, selectedCurrent, err := d.manager.SelectMappedDNS(packet)
 	if err != nil || key != binding.connection.Key {
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, "mapping_expired")
 	}
 	finish, err := binding.connection.BeginPublication(binding.prefix)
 	if err != nil {
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, "mapping_expired")
 	}
 	defer finish()
 	started := time.Now()
 	reply, err := binding.connection.MappedDNS(ctx, packet, binding.prefix)
+	candidate := decision.Candidates[0]
+	defer func() {
+		attemptErr := failure
+		if attemptErr == nil {
+			attemptErr = dnsResponseError(result)
+		}
+		operation.AddAttempt(candidate.ID, candidate.Generation, candidate.Version, time.Since(started), attemptErr)
+	}()
 	if err != nil {
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, accesslog.ErrorCode(err))
 	}
 	response := new(dns.Msg)
 	if response.Unpack(reply.DNS) != nil || !response.Response || response.Id != query.Id || len(response.Question) != 1 || response.Question[0] != query.Question[0] {
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, "dns_invalid_reply")
 	}
 	spent := time.Since(started)
 	for _, alias := range reply.DNSAliases {
 		if spent >= time.Duration(alias.TTL)*time.Second {
-			return fail(dns.RcodeServerFailure)
+			return fail(dns.RcodeServerFailure, "mapping_expired")
 		}
 	}
 	if ctx.Err() != nil || !d.current() || !selectedCurrent() {
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, "resource_changed")
 	}
 	// Every synthetic block route was installed before this engine started.
 	// Stage happened in AppConnection.MappedDNS; Confirm precedes publication.
 	if err := binding.connection.ConfirmAliases(reply.DNSAliases); err != nil {
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, "mapping_expired")
 	}
 	elapsed := uint32((spent + time.Second - 1) / time.Second)
 	for _, section := range [][]dns.RR{response.Answer, response.Ns, response.Extra} {
@@ -113,16 +169,35 @@ func (d *mobileDNS) exchange(ctx context.Context, packet []byte) ([]byte, error)
 		}
 	}
 	if !d.current() || !selectedCurrent() {
-		return fail(dns.RcodeServerFailure)
+		return fail(dns.RcodeServerFailure, "resource_changed")
 	}
 	return response.Pack()
 }
 
-func (d *mobileDNS) public(ctx context.Context, query *dns.Msg) ([]byte, error) {
+func dnsResponseError(packet []byte) error {
+	response := new(dns.Msg)
+	if response.Unpack(packet) != nil {
+		return accesslog.Failure("dns_invalid_reply")
+	}
+	switch response.Rcode {
+	case dns.RcodeSuccess:
+		return nil
+	case dns.RcodeNameError:
+		return accesslog.Failure("dns_nxdomain")
+	case dns.RcodeRefused:
+		return accesslog.Failure("dns_refused")
+	default:
+		return accesslog.Failure("dns_failed")
+	}
+}
+
+func (d *mobileDNS) public(ctx context.Context, query *dns.Msg, operation *accesslog.Operation) ([]byte, error) {
 	for _, server := range d.servers {
 		for _, network := range []string{"udp4", "tcp4"} {
+			started := time.Now()
 			conn, err := d.original.DialContext(ctx, network, net.JoinHostPort(server, "53"))
 			if err != nil {
+				operation.AddAttempt("", 0, "", time.Since(started), err)
 				continue
 			}
 			client := &dns.Client{Net: "udp", Timeout: 3 * time.Second}
@@ -132,9 +207,18 @@ func (d *mobileDNS) public(ctx context.Context, query *dns.Msg) ([]byte, error) 
 			response, _, err := client.ExchangeWithConnContext(ctx, query, &dns.Conn{Conn: conn})
 			_ = conn.Close()
 			if err != nil || response == nil || response.Truncated || !d.current() {
+				if err == nil {
+					err = accesslog.Failure("dns_invalid_reply")
+				}
+				operation.AddAttempt("", 0, "", time.Since(started), err)
 				continue
 			}
-			return response.Pack()
+			packet, err := response.Pack()
+			if err == nil {
+				err = dnsResponseError(packet)
+			}
+			operation.AddAttempt("", 0, "", time.Since(started), err)
+			return packet, nil
 		}
 	}
 	return new(dns.Msg).SetRcode(query, dns.RcodeServerFailure).Pack()

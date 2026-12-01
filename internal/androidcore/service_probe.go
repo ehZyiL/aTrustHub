@@ -110,7 +110,14 @@ func probeService(ctx context.Context, service *appcore.Service, message coreipc
 		}
 		attempt, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
 		started := time.Now()
+		_, operation, owner := manager.BeginAccess(attempt, "connect", "service_probe", "tcp", address)
+		operation.Event.Managed = true
+		operation.Event.PlannedPointIDs = []string{message.PointID}
 		conn, dialErr := source.DialVPN(attempt, snapshot.Revision, address)
+		operation.AddAttempt(message.PointID, message.Generation, message.ResourceVersion, time.Since(started), dialErr)
+		if owner {
+			operation.Finish(dialErr)
+		}
 		connected := dialErr == nil
 		if conn != nil {
 			_ = conn.Close()

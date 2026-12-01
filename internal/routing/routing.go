@@ -47,6 +47,7 @@ type Decision struct {
 	Action     string // vpn, direct, blocked
 	Target     string
 	Reason     string
+	ReasonCode string // stable machine category; Reason remains display text
 	RuleID     string
 	GatewayID  string // effective binding after user policy
 	Owners     []string
@@ -199,7 +200,7 @@ func claim(s *workeripc.ResourceSnapshot, host string, port int, network string)
 }
 
 func Decide(r Request, gateways []Gateway, groups []Group, policies ...Policy) Decision {
-	d := Decision{Action: "blocked"}
+	d := Decision{Action: "blocked", ReasonCode: "invalid_target"}
 	host, port, network, err := ParseRequest(r)
 	if err != nil {
 		d.Reason = err.Error()
@@ -207,6 +208,7 @@ func Decide(r Request, gateways []Gateway, groups []Group, policies ...Policy) D
 	}
 	d.Target = net.JoinHostPort(host, strconv.Itoa(port))
 	if ip, e := netip.ParseAddr(host); e == nil && netip.MustParsePrefix(workeripc.CaptureAliasBlock).Contains(ip) && !r.Mapped {
+		d.ReasonCode = "mapping_expired"
 		d.Reason = "合成地址缺少有效的会话映射身份，请重新解析"
 		return d
 	}
@@ -221,6 +223,7 @@ func Decide(r Request, gateways []Gateway, groups []Group, policies ...Policy) D
 		policyHost = original
 	}
 	r, d.RuleID, action, reason = applyPolicy(r, policyHost, port, network, policies)
+	d.ReasonCode = "policy_blocked"
 	d.GatewayID = r.GatewayID
 	if action != "" {
 		d.Action, d.Reason = action, reason
@@ -229,6 +232,7 @@ func Decide(r Request, gateways []Gateway, groups []Group, policies ...Policy) D
 	if r.Mapped {
 		ip, e := netip.ParseAddr(host)
 		if e != nil || !netip.MustParsePrefix(workeripc.CaptureAliasBlock).Contains(ip) || r.GatewayID == "" || network != "tcp" && network != "udp" {
+			d.ReasonCode = "mapping_expired"
 			d.Reason = "无效的映射身份"
 			return d
 		}
@@ -240,7 +244,7 @@ func Decide(r Request, gateways []Gateway, groups []Group, policies ...Policy) D
 				return d
 			}
 		}
-		d.Reason = "映射所属会话不可用"
+		d.Reason, d.ReasonCode = "映射所属会话不可用", "resource_changed"
 		return d
 	}
 	if ip, e := netip.ParseAddr(host); e == nil && netip.MustParsePrefix(workeripc.CaptureAliasBlock).Contains(ip) {
@@ -289,32 +293,39 @@ func Decide(r Request, gateways []Gateway, groups []Group, policies ...Policy) D
 		d.Matches = append(d.Matches, matches(g, host, port, network)...)
 	}
 	if len(owners) > 1 && !equivalent(groups, owners, host, port, network) {
+		d.ReasonCode = "ownership_conflict"
 		d.Reason = "资源归属冲突，请指定网关或配置同业务出口"
 		return d
 	}
 	if ip, e := netip.ParseAddr(host); e == nil && !ip.Is4() {
+		d.ReasonCode = "unsupported"
 		d.Reason = "内网 IPv6 尚不支持"
 		return d
 	}
 	if network != "tcp" && network != "udp" {
+		d.ReasonCode = "unsupported"
 		d.Reason = "内网业务协议尚不支持，仅支持 IPv4 TCP"
 		return d
 	}
 	for _, g := range owners {
 		_, allow, dnsOnly := claim(g.Current, host, port, network)
 		if !g.Online || (g.Excluded && r.GatewayID != g.ID) {
+			d.ReasonCode = "gateway_offline"
 			d.Reason = "所属网关不可用"
 			continue
 		}
 		if !allow && !dnsOnly {
+			d.ReasonCode = "policy_blocked"
 			d.Reason = "当前资源端口或协议未授权"
 			continue
 		}
 		if !g.Strict {
+			d.ReasonCode = "unsupported"
 			d.Reason = "所属网关缺少严格 VPN 拨号能力，请更新配套核心"
 			continue
 		}
 		if network == "udp" && !g.UDP {
+			d.ReasonCode = "unsupported"
 			d.Reason = "所属网关没有可用的 IPv4 UDP 隧道，或核心版本不匹配"
 			continue
 		}

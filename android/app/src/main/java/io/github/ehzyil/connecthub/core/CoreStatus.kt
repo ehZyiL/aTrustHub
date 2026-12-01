@@ -44,6 +44,7 @@ internal fun pointFailureDiagnostics(previous: List<PointStatus>, current: List<
 }
 
 data class CoreSnapshot(
+    val access: AccessSnapshot = AccessSnapshot(),
     val library: LibrarySnapshot = LibrarySnapshot(),
     val active: Boolean = false,
     val ready: Boolean = false,
@@ -92,6 +93,8 @@ data class CoreSnapshot(
 // display data and ask the Service to initialize on entry. Recovery and login
 // remain owned by the Service and Manager.
 object CoreStatus {
+    @Volatile internal var accessForeground: Boolean = false
+    fun accessVisibility(visible: Boolean) { accessForeground = visible }
     private val mutable = MutableStateFlow(CoreSnapshot())
     val state = mutable.asStateFlow()
     private var target: WeakReference<CoreController>? = null
@@ -105,6 +108,7 @@ object CoreStatus {
         target = WeakReference(controller)
         mutable.value = mutable.value.copy(active = true, ready = false, busy = false, points = emptyList(),
             library = mutable.value.library.copy(ready = false, code = ""),
+            access = mutable.value.access.copy(ready = false, supported = false, code = ""),
             authentication = emptyList(), details = null, authenticationLoadingID = "", authenticationFailureID = "",
             authenticationFailure = "", operations = emptyList(), servicePages = emptyMap(), resources = null,
             appliedApplicationMode = "", appliedPackages = emptyList(), preparationFailure = "", captureFailure = "",
@@ -124,6 +128,7 @@ object CoreStatus {
         target = null
         mutable.value = mutable.value.copy(ready = false, busy = false, points = emptyList(), authentication = emptyList(), details = null,
             library = mutable.value.library.copy(ready = false),
+            access = mutable.value.access.copy(ready = false),
             authenticationLoadingID = "", authenticationFailureID = "", authenticationFailure = "", operations = emptyList(),
             servicePages = emptyMap(), resources = null, inspection = null, serviceProbe = null, preview = "",
             appliedApplicationMode = "", appliedPackages = emptyList(), captureFailure = "", tunState = "inactive", tunFailure = "",
@@ -162,6 +167,7 @@ object CoreStatus {
     fun mutateLibrary(mutation: LibraryMutation, expectedRevision: Long): String = controller()?.mutateLibrary(mutation, expectedRevision)
         ?: unavailable("library.mutate", "")
     fun retryLibrary(): String = controller()?.retryLibrary() ?: unavailable("library.retry", "")
+    fun clearAccess(): String = controller()?.clearAccess() ?: unavailable("access.clear", "")
     private fun unavailable(operation: String, pointID: String): String {
         val result = CommandResult(newID(), operation, pointID, "failed", "core_unavailable")
         val event = SafeDiagnostic(System.currentTimeMillis(), operation, "core_unavailable")

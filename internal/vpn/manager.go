@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/accesslog"
 	"github.com/ehzyil/connect-hub/internal/dnsmapping"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/proxy"
@@ -118,11 +119,12 @@ type Manager struct {
 	dnsCache   splitdns.Cache
 	mappings   dnsmapping.Registry
 
-	connector    Connector
-	creds        CredentialFunc
-	contextCreds func(context.Context, string) (Credentials, error)
-	bus          *LogBus
-	notify       func()
+	connector      Connector
+	creds          CredentialFunc
+	contextCreds   func(context.Context, string) (Credentials, error)
+	bus            *LogBus
+	accessObserver accesslog.Observer
+	notify         func()
 
 	aggregate    *proxy.Server
 	aggregateErr string
@@ -248,6 +250,7 @@ func NewManager(connector Connector, creds CredentialFunc, bus *LogBus, notify f
 }
 
 type ManagerOptions struct {
+	AccessObserver  accesslog.Observer
 	UnderlayFactory UnderlayFactory
 	SessionStates   *SessionStates
 	Credentials     func(context.Context, string) (Credentials, error)
@@ -267,8 +270,9 @@ func NewManagerWithOptions(connector Connector, creds CredentialFunc, bus *LogBu
 	}
 	lifetime, cancelLifetime := context.WithCancel(context.Background())
 	m := &Manager{
-		contextCreds: options.Credentials,
-		lifetime:     lifetime, cancelLifetime: cancelLifetime, closeDone: make(chan struct{}), workDone: make(chan struct{}),
+		accessObserver: options.AccessObserver,
+		contextCreds:   options.Credentials,
+		lifetime:       lifetime, cancelLifetime: cancelLifetime, closeDone: make(chan struct{}), workDone: make(chan struct{}),
 		underlayFactory:       options.UnderlayFactory,
 		sessionStates:         options.SessionStates,
 		sessionStatesExplicit: explicitStates,

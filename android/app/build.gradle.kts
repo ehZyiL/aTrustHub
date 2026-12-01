@@ -81,8 +81,8 @@ android {
         applicationId = "io.github.ehzyil.connecthub"
         minSdk = (mobile["min_sdk"] as Number).toInt()
         targetSdk = (mobile["target_sdk"] as Number).toInt()
-        versionCode = 1
-        versionName = "0.1.0-core-debug"
+        versionCode = 2
+        versionName = "0.2.2"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -305,19 +305,21 @@ func (a *app) librarySiteRow(c *ui.Context, item librarySiteItem, manage bool) {
 			a.libraryOpening = siteOpenDraft{true, item}
 		}
 		if manage {
-			favorite, favoriteLabel := "收藏", "收藏网站 "+item.ID
-			if item.Favorite {
-				favorite, favoriteLabel = "取消收藏", "取消收藏网站 "+item.ID
-			}
-			if ui.Button(c, favorite).Label(favoriteLabel).FontSize(12).Clicked() {
-				a.toggleFavorite(item)
-			}
-			if ui.Button(c, "编辑").Label("编辑网站 " + item.ID).FontSize(12).Clicked() {
-				a.editLibrarySite(item)
-			}
-			if item.SiteID != "" && ui.Button(c, "删除").Label("删除网站 "+item.ID).FontSize(12).Clicked() {
-				a.libraryDeleting = item.SiteID
-			}
+			ui.PopoverMenuButton(c, "", func(m *ui.Menu) {
+				favorite := "收藏"
+				if item.Favorite {
+					favorite = "取消收藏"
+				}
+				if m.Item(favorite).Chosen() {
+					a.toggleFavorite(item)
+				}
+				if m.Item("编辑网站").Chosen() {
+					a.editLibrarySite(item)
+				}
+				if item.SiteID != "" && m.Item("删除网站").Chosen() {
+					a.libraryDeleting = item.SiteID
+				}
+			}).Label("网站操作 " + item.ID).FontSize(12)
 		}
 	})
 }

@@ -28,44 +28,60 @@ func TestCommonWebsitesFollowAndroidHome(t *testing.T) {
 	}
 }
 
-func TestWebsiteActionsAreInline(t *testing.T) {
+func TestWebsiteActionsUseArrowMenu(t *testing.T) {
 	a := testApp(t)
-	if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: "inline", Name: "Inline website", URL: "https://inline.test/"}) {
+	if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: "menu", Name: "Menu website", URL: "https://menu.test/"}) {
 		t.Fatal("save")
 	}
 	tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true); a.libraryDialogs(c) }, 720, 520)
-	if _, ok := tt.Find("网站操作 inline"); ok {
-		t.Fatal("website actions must not require an overflow menu")
+	if _, ok := tt.Find("网站操作 menu"); !ok {
+		t.Fatal("website actions must retain the dropdown trigger")
 	}
-	for _, label := range []string{"收藏网站 inline", "编辑网站 inline", "删除网站 inline"} {
-		if _, ok := tt.Find(label); !ok {
-			t.Errorf("missing inline action %q", label)
+	for _, text := range tt.Texts() {
+		if text == "⋯" || text == "..." || text == "…" {
+			t.Errorf("dropdown trigger must omit ellipsis text %q", text)
 		}
 	}
-	if t.Failed() {
-		return
+	for _, label := range []string{"收藏", "编辑网站", "删除网站"} {
+		if _, ok := tt.Find(label); ok {
+			t.Errorf("action %q must stay inside the dropdown", label)
+		}
 	}
-	if err := tt.Click("收藏网站 inline"); err != nil {
+	if err := tt.Click("网站操作 menu"); err != nil {
 		t.Fatal(err)
 	}
-	if site, ok := a.librarySnapshot().Site("inline"); !ok || !site.Favorite || a.libraryOpening.open {
-		t.Fatal("inline favorite did not save independently of opening")
+	for _, label := range []string{"收藏", "编辑网站", "删除网站"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Errorf("missing dropdown action %q", label)
+		}
 	}
-	if err := tt.Click("删除网站 inline"); err != nil {
+	if err := tt.Click("收藏"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := a.librarySnapshot().Site("inline"); !ok {
+	if site, ok := a.librarySnapshot().Site("menu"); !ok || !site.Favorite || a.libraryOpening.open {
+		t.Fatal("menu favorite did not save independently of opening")
+	}
+	if err := tt.Click("网站操作 menu"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.Find("取消收藏"); !ok {
+		t.Fatal("favorite state did not update in menu")
+	}
+	if err := tt.Click("删除网站"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.librarySnapshot().Site("menu"); !ok {
 		t.Fatal("delete must wait for confirmation")
 	}
 	if err := tt.Click("取消删除网站"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := a.librarySnapshot().Site("inline"); !ok || a.libraryDeleting != "" {
+	if _, ok := a.librarySnapshot().Site("menu"); !ok || a.libraryDeleting != "" {
 		t.Fatal("cancel must retain the website and close confirmation")
 	}
 }
 
-func TestWebsiteActionsRetainIdentityAcrossHistoryReordering(t *testing.T) {
+func TestWebsiteMenuRetainsIdentityAcrossHistoryReordering(t *testing.T) {
 	for _, action := range []string{"编辑网站", "删除网站"} {
 		t.Run(action, func(t *testing.T) {
 			a := testApp(t)
@@ -75,19 +91,26 @@ func TestWebsiteActionsRetainIdentityAcrossHistoryReordering(t *testing.T) {
 				}
 			}
 			tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true); a.libraryDialogs(c) }, 1120, 780)
+			if err := tt.Click("网站操作 a"); err != nil {
+				t.Fatal(err)
+			}
 			a.browserOpened("b", "https://b.test/", "", "b")
 			tt.Frame()
-			if err := tt.Click(action + " a"); err != nil {
+			// Closing the menu on refresh is also safe; retargeting it is not.
+			if _, visible := tt.Find(action); !visible {
+				return
+			}
+			if err := tt.Click(action); err != nil {
 				t.Fatal(err)
 			}
 			if action == "编辑网站" && a.libraryEditor.id != "a" || action == "删除网站" && a.libraryDeleting != "a" {
-				t.Fatal("website action retargeted after history reordered its row")
+				t.Fatal("website menu retargeted after history reordered its row")
 			}
 		})
 	}
 }
 
-func TestWebsiteInlineActionsFitMinimumWindow(t *testing.T) {
+func TestWebsiteArrowMenuFitsMinimumWindow(t *testing.T) {
 	for _, favorite := range []bool{false, true} {
 		t.Run(fmt.Sprint(favorite), func(t *testing.T) {
 			a := testApp(t)
@@ -96,12 +119,8 @@ func TestWebsiteInlineActionsFitMinimumWindow(t *testing.T) {
 			}
 			a.tab = 1
 			tt := ui.NewTester(a.view, 720, 520)
-			favoriteLabel := "收藏网站 long"
-			if favorite {
-				favoriteLabel = "取消收藏网站 long"
-			}
 			var previous ui.Rect
-			for i, label := range []string{"打开网站 long", favoriteLabel, "编辑网站 long", "删除网站 long"} {
+			for i, label := range []string{"打开网站 long", "网站操作 long"} {
 				r, ok := tt.Find(label)
 				if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.Y < 0 || r.X+r.W > 720 || r.Y+r.H > 520 {
 					t.Fatalf("website action %q outside minimum window: %+v", label, r)
@@ -111,42 +130,47 @@ func TestWebsiteInlineActionsFitMinimumWindow(t *testing.T) {
 				}
 				previous = r
 			}
+			if err := tt.Click("网站操作 long"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.Click("编辑网站"); err != nil {
+				t.Fatal(err)
+			}
+			if !a.libraryEditor.open || a.libraryEditor.id != "long" || a.libraryOpening.open {
+				t.Fatal("minimum-window menu did not edit the selected website")
+			}
 		})
 	}
 }
 
-func TestWebsiteActionReleaseAfterReorderingDoesNotRetarget(t *testing.T) {
-	for _, action := range []string{"收藏网站", "编辑网站", "删除网站"} {
-		t.Run(action, func(t *testing.T) {
-			a := testApp(t)
-			for _, id := range []string{"a", "b"} {
-				if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: id, Name: id, URL: "https://" + id + ".test/"}) {
-					t.Fatal("save")
-				}
-			}
-			tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true); a.libraryDialogs(c) }, 720, 520)
-			r, ok := tt.Find(action + " a")
-			if !ok {
-				t.Fatal("missing action")
-			}
-			x, y := r.X+r.W/2, r.Y+r.H/2
-			tt.Press(x, y)
-			a.browserOpened("b", "https://b.test/", "", "b")
-			tt.Frame()
-			moved, _ := tt.Find(action + " a")
-			if moved.Y == r.Y {
-				t.Fatal("fixture did not reorder")
-			}
-			tt.Release(x, y)
-			for _, site := range a.librarySnapshot().Shared.Sites {
-				if site.Favorite {
-					t.Fatal("release favorited another row")
-				}
-			}
-			if a.libraryOpening.open || a.libraryEditor.open || a.libraryDeleting != "" {
-				t.Fatal("release activated a row after it moved")
-			}
-		})
+func TestWebsiteMenuReleaseAfterReorderingDoesNotRetarget(t *testing.T) {
+	a := testApp(t)
+	for _, id := range []string{"a", "b"} {
+		if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: id, Name: id, URL: "https://" + id + ".test/"}) {
+			t.Fatal("save")
+		}
+	}
+	tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true); a.libraryDialogs(c) }, 720, 520)
+	r, ok := tt.Find("网站操作 a")
+	if !ok {
+		t.Fatal("missing action")
+	}
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	tt.Press(x, y)
+	a.browserOpened("b", "https://b.test/", "", "b")
+	tt.Frame()
+	moved, _ := tt.Find("网站操作 a")
+	if moved.Y == r.Y {
+		t.Fatal("fixture did not reorder")
+	}
+	tt.Release(x, y)
+	for _, site := range a.librarySnapshot().Shared.Sites {
+		if site.Favorite {
+			t.Fatal("release favorited another row")
+		}
+	}
+	if a.libraryOpening.open || a.libraryEditor.open || a.libraryDeleting != "" {
+		t.Fatal("release activated a row after it moved")
 	}
 }
 
@@ -251,12 +275,15 @@ func TestServicesWebsitePaginationSearchAndActions(t *testing.T) {
 	if _, ok := tt.Find("打开网站 page-32"); !ok || a.catalogSiteOffset != 32 {
 		t.Fatal("second website page missing")
 	}
-	if err := tt.Click("收藏网站 page-32"); err != nil {
+	if err := tt.Click("网站操作 page-32"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("收藏"); err != nil {
 		t.Fatal(err)
 	}
 	site, ok := a.librarySnapshot().Site("page-32")
 	if !ok || !site.Favorite {
-		t.Fatal("website action did not favorite its own identity")
+		t.Fatal("website menu did not favorite its own identity")
 	}
 	a.appQuery = "page-33.test"
 	tt.Frame()

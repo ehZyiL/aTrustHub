@@ -295,7 +295,18 @@ go -C third_party/zju-connect test -mod=readonly ./...
 
 # 针对高频通信包运行竞态检测 (-race)
 go test -race ./internal/workeripc ./internal/vpn
+# 跨端资料、查询与业务事件（内存有界分页和配置协调）
+go test -race ./internal/library ./internal/appcore ./internal/catalog ./internal/accesslog ./internal/androidcore
 ```
+
+Go/Kotlin 共读契约样例位于 `internal/library/testdata`、`internal/catalog/testdata` 与
+`internal/accesslog/testdata`；Gradle 已将三处纳入 test resources。修改持久字段、URL 规范化、匹配或事件分页时需同时运行两侧测试。
+离线投影转换测试在 `internal/androidcore/portable_test.go` 使用临时目录和真实移动平台校验，
+`PreparePortableImport` 只生成审阅副本；不要将它直接当成生产配置写入或自动同步入口。
+
+Android 完整本地验证仍走 `GO=/官方锁定工具链/bin/go JAVA_HOME=/JDK17 ANDROID_HOME=/SDK ./scripts/android.sh test --variant all`。
+存在本地工具状态或开发改动时可用既有 `--development`，收据会明确标记开发来源；不能当发行批准。
+2026-12-01 此流程验证 100 项 JVM 测试、两种 lint、APK 和收据通过，详见[跨端实施记录](plans/cross-platform-experience-data-2026-12-01.md)。
 
 ### 7.2 核心组件通信一致性检查
 打包或提交前，确保两端的协议定义文件完全一致：

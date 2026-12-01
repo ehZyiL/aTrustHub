@@ -1,25 +1,25 @@
 # 跨端体验与统一数据格式实施方案
 
 日期：2026-12-01。核实基线：`8f2b81f53ce022ecc748711814709ced64a9576c`。
-状态：**实施中**。已落地范围与验证见下表；其余字段、接口和验收项仍为拟定设计。
-当前能力仍以 [平台差异](../design/platform-differences.md) 为准，不能用本方案作为已支持的证明。
+状态：**代码实现及本地门禁已完成，实机验收待完成**。提交与验证见下表；正文保留设计约束，实际边界以进度说明为准。
+当前能力与待实机范围同步见 [平台差异](../design/platform-differences.md)。
 
 ### 实施进度（2026-12-01）
 
 | 工作包 | 当前证据 | 尚需完成 |
 |---|---|---|
-| P0 公共契约 | [library/model.go](../../internal/library/model.go)、Go/Kotlin 共读资料/URL/业务事件/搜索匹配 fixture；[portable.go](../../internal/appcore/portable.go) 白名单投影及 [portable_draft.go](../../internal/appcore/portable_draft.go) 离线转换；[两设备往返测试](../../internal/androidcore/portable_test.go) 保留网站/置顶/稳定引用及未确认指纹 | 本轮不提供正式导入/同步 UI；临时审阅对象不等同于运行时持久库 |
+| P0 公共契约 | `bfb92ff`、`fd25991`、`f378030`；[library/model.go](../../internal/library/model.go)、Go/Kotlin 共读资料/URL/业务事件/搜索匹配 fixture；[portable.go](../../internal/appcore/portable.go) 白名单投影及 [portable_draft.go](../../internal/appcore/portable_draft.go) 离线转换；[两设备往返测试](../../internal/androidcore/portable_test.go) 保留网站/置顶/稳定引用及未确认指纹 | 本轮不提供正式导入/同步 UI；临时审阅对象不等同于运行时持久库 |
 | P1 存储与迁移 | `bfb92ff` Go 事务与迁移器；PC 启动迁移；Android [UserLibrary.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/UserLibrary.kt) 只读预览/分页，Service 唯一核心写入、多点置顶、旧源备份、失败重试；原 Kotlin 写入方已移除 | Android 设备升级/旋转/恢复验收；迁移中断真实设备验证 |
 | P2 PC 入口 | `dcc0251` 多点置顶；`122b283` 首页收藏/最近、完整分页、编辑/删除/清空、成功启动统一记最近；本机项目候选匹配和显式关联；已接 P3 入口 | 三平台真实浏览器与窗口验证 |
 | P3 统一搜索 | [catalog.go](../../internal/catalog/catalog.go) 纯索引；[catalog_view.go](../../internal/desktop/catalog_view.go) 后台构建/版本失效/分页；简单模式入口与多来源服务详情、启停、明确 TCP 检查；[视图测试](../../internal/desktop/catalog_view_test.go)、最小窗口与 race 通过；Kotlin 共读 [匹配样例](../../internal/catalog/testdata/matching-contract.json) | 三平台真实窗口和大量资源实机验收 |
 | P4 业务失败 | [accesslog](../../internal/accesslog/event.go) 共同终态、200/50 分桶缓存/48 KiB 分页/淘汰水位；路由重试合并、DNS 错误响应、映射/限额采集；[Android 页面](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/AccessFailuresPage.kt) 摘要/详情/当前状态操作/脱敏导出；Go/Kotlin 共读事件 fixture | 实际 TUN 失败、前后台/重启/清空与导出设备验收；没有可信 serviceId 时不提供历史事件直接探测 |
-| P5 验收 | 共享库、应用服务、Android 命令层单测及 race；Go build/vet、内核测试、workeripc/vpn race、protogen；Android 脚本 20 项。另使用缓存 Kotlin 2.2.21 独立编译 main/debug/test 源码，Robolectric SDK 34 的 93 项 JVM 测试通过（含 7 项共享资料契约），不生成 APK/收据 | 全量 Go 原有 `TestLANSharePanelRecommendsTheReachableAdapter` 仍受宿主网卡影响；标准 Android 全门禁仍因 `go1.27.4-X:nodwarf5` 被拒，独立 JVM 检查不能替代 Gradle/lint/APK/设备验收；三端真实窗口尚未验 |
+| P5 验收 | Go 完整单测、build/vet、内核测试、协议生成与格式检查通过；`accesslog/library/appcore/catalog/androidcore/workeripc/vpn` race 通过；Windows amd64/macOS arm64 交叉编译通过；Android 脚本 20 项；标准 `android.sh test --variant all --development` 的 100 项 JVM 测试（0 失败/跳过）、两种 lint（0 错误）、debug/unsigned release APK、测试 APK、双层收据校验通过 | 当前仅 development 来源，非发行批准；ADB 未连接设备，升级/旋转/真实 TUN/导出及桌面三平台真实窗口和浏览器验收尚未执行 |
 
 当前实施补充：最近项增加 `actionId` 以保证打开动作重试幂等；迁移记录保存源摘要、源 ID 与跳过原因；
 PC 增加本机 `launch.bind` 意图，服务端复核当前项目 URL/点与网站相符后才关联，不改变项目配置；
 `library.retry` 显式重试资料库读取和配置协调。实际迁移命令使用 `library.import_legacy`（遵循现有小写 operation 校验）；
 下文原规划的 `library.importLegacy` 不作为线上命令。旧 schema/未知持久字段拒绝写回，不覆盖原文件。
-功能界面、核心采集与离线投影转换已接入，完整构建与设备验收仍待完成，尚不能视为发行验收通过。
+功能界面、核心采集与离线投影转换已接入，本地构建门禁通过；设备验收仍待完成，不能视为发行批准。
 
 离线转换边界：`PreparePortableImport` 只生成配置/资料副本与待确认资料，必须显式给定稳定引用、本机 ID 和平台校验器；不会保存文件或连接网络。
 已有点只有显式选择且可移植字段匹配时才可关联，冲突和 Android 64 点超限整体拒绝。
@@ -27,9 +27,9 @@ PC 增加本机 `launch.bind` 意图，服务端复核当前项目 URL/点与网
 待确认资料仅在该离线审阅对象中保留，不新增第二份可编辑配置文件，也不宣称 `config.json` 与资料库有跨文件原子导入。
 两临时目录的 PC→Android→PC 往返、平台限制、重复字段/未知 schema、资料与权限边界有回归测试。
 
-P4 本地证据：Go 新增终态、DNS 响应/取消、分页/隐私/并发用例通过；`accesslog/vpn/androidcore/appcore` race 通过。
-隔离缓存 Kotlin 编译 main/debug/test 后 100 项 JVM 测试通过，含共享事件/搜索 fixture、默认脱敏、清空/重启/缺口、零时间旧最近记录和详情动作测试。
-该方式未生成 APK，不替代标准 Gradle、lint、收据及设备验收。
+P4 提交 `fd25991`；后续 `0699797` 区分指定浏览器入口中的公网失败，并验证主动取消不显示会话失败。
+Go 终态、DNS 响应/取消、分页/隐私/并发用例通过；Kotlin 的共享事件/搜索 fixture、默认脱敏、清空/重启/缺口、零时间旧最近记录和详情动作测试通过。
+早期隔离缓存 Kotlin 验证已由标准 Gradle 100 项测试与两种 lint 补齐；`3e5669a` 修复 lint 检出的 Android 29 网址解码 API 兼容问题。
 
 搜索基准（2026-12-01，当前 Linux / AMD Ryzen 7 8845HS；`go test ./internal/catalog -run '^$' -bench . -benchtime=100ms`）：
 16,384 条服务索引构建约 43.9 ms/op、累计分配 39.5 MB/op；查询约 0.565 ms/op、49.7 KB/op。
@@ -48,13 +48,15 @@ P4 本地证据：Go 新增终态、DNS 响应/取消、分页/隐私/并发用�
 本轮完成同步所需的数据契约与离线转换验证；账号、同步服务、自动上传、端到端加密及同步冲突 UI 留到同步功能立项。
 “最近使用”本轮指网站打开记录，常用接入点由用户主动置顶，不根据连接频次自动调整。
 
-## 2. 已核实的接入点
+## 2. 实施前基线与接入位置
 
-| 当前事实 | 代码位置 | 对本方案的影响 |
+本节记录制定方案时的结构与改造原因；实施后的资料库、搜索与采集器状态见文首进度表及平台差异文档。
+
+| 实施前事实 | 接入位置 | 对本方案的影响 |
 |---|---|---|
 | 两端共用 `Config`，顶层 `version/settings/points/localApps`；Android 有独立合法性校验 | [model.go](../../internal/model/model.go)、[control.go](../../internal/androidcore/control.go) `validateMobileConfig` | 保留运行配置与平台校验；不能把桌面配置文件直接当移动端同步包 |
 | 配置写入会推进 revision 并通过应用服务发布给 Manager | [store.go](../../internal/store/store.go) `Commit`、[appcore/config.go](../../internal/appcore/config.go) | 收藏与最近记录使用独立事务，避免一次打开网站引起运行配置重新应用 |
-| Android 网站独立存于 `website-shortcuts.json`；置顶一个点存于 SharedPreferences | [SiteStore.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/SiteStore.kt)、[HubScreen.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/HubScreen.kt) | 迁移文件与偏好，并将 Kotlin 写入改为核心命令 |
+| Android 网站独立存于 `website-shortcuts.json`；置顶一个点存于 SharedPreferences | 旧写入方 `SiteStore.kt` 已移除；现由 [UserLibrary.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/UserLibrary.kt) 读取旧源、[CoreController.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/CoreController.kt) 请求迁移 | 迁移文件与偏好，并将 Kotlin 写入改为核心命令 |
 | Android 已有统一服务搜索、收藏和打开后更新最近记录 | [ServicesPage.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/ServicesPage.kt)、[WebsiteLauncher.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/WebsiteLauncher.kt) | 保留操作习惯，替换数据来源；最近记录仍只表示浏览器打开动作成功 |
 | PC 网站项目属于 `LocalAppBrowser`，还包含本机执行路径、参数与工作目录 | [localapp.go](../../internal/model/localapp.go)、[desktop/localapps.go](../../internal/desktop/localapps.go) | 提取网站元数据，保留本机项目及其启动语义 |
 | PC 简单模式已有最多 8 个网站磁贴，完整模式快捷区展示在线点与运行中项目 | [dashboard_simple.go](../../internal/desktop/dashboard_simple.go)、[shell_launcher.go](../../internal/desktop/shell_launcher.go) | 扩展现有入口和排序，无须增加一个顶级页面 |
@@ -372,12 +374,21 @@ P4 的终态归类和 P1 的迁移是主要风险，应各自形成可回退提�
 设备测试只走 `./scripts/android.sh device-test` 备份流程，覆盖升级、旋转、后台恢复、打开浏览器与实际失败详情。
 桌面 Windows/Linux/macOS 各验收资料与浏览器体验；网络能力按各平台原有边界分别验证。
 
-### 当前环境前置项
+### 本地验证环境与剩余前置项
 
-此前平台差异文档核验已发现：当前桌面全量测试中的 `TestLANSharePanelRecommendsTheReachableAdapter`
-受宿主真实网卡选择影响失败；Android 门禁要求 `go1.27.4`，本机工具链返回 `go1.27.4-X:nodwarf5` 而被拒。
-实施验收前需分别处理测试环境可重复性与官方工具链；不能把这些写成通过，也不能放宽门禁。
-本方案仅修改文档，文档链接、JSON 示例和 diff 检查不等于上述功能验收。
+桌面既有 `TestLANSharePanelRecommendsTheReachableAdapter` 失败已定位为隧道与 Docker 网桥共享 IPv4 时按地址误选。
+`587d3c1` 改为同时匹配接口名与地址，识别 sing-box 虚拟接口，新增确定性重复地址用例；原面板测试与全量 Go 测试通过。
+未修改断言、工具链锁、协议或收据门禁。
+
+本次下载并按官方元数据 SHA-256 校验 Go 1.27.4，使用 JDK 17 与 SDK 36 / build-tools 36.0.0。
+在这些环境变量下执行 `./scripts/android.sh check` 和 `./scripts/android.sh test --variant all --development`。
+development 原因是工作区已有 `.unipi/config/settings-version.json` 未跟踪工具文件；没有删除或提交该文件。
+原生收据标记 `development=true`，APK 收据维持 `release_approved=false`。APK 位于
+`android/app/build/outputs/apk/debug/app-debug.apk` 与 `android/app/build/outputs/apk/release/app-release-unsigned.apk`。
+
+剩余验收需连接 Android 测试设备，并提供 Windows/macOS 运行环境及测试网关。当前 `adb devices` 没有设备。
+设备流程仍必须使用 `scripts/android.sh device-test` 的备份路径；没有执行卸载或修改用户数据。
+真实设备结果缺失时，不将构建成功、JVM 测试或交叉编译写成实机通过。
 
 ## 9. 收尾文档与完成定义
 

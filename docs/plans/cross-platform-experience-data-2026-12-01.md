@@ -10,8 +10,9 @@
 |---|---|---|
 | P0 公共契约 | [library/model.go](../../internal/library/model.go)、URL 和 JSON fixture；[portable.go](../../internal/appcore/portable.go) 白名单接入点投影及离线候选转换 | Kotlin 读取同一 fixture；业务事件 schema；完整双向投影导入验证 |
 | P1 存储与迁移 | `bfb92ff`：Go 事务、迁移器、配置协调与 Android 命令；PC 已接入资料库及启动迁移，失败可重试 | Android Activity/Service 切换到 Go 写入、只读预览、多点置顶与旧写入方退役；迁移错误展示完善 |
-| P2 PC 入口 | `dcc0251` 多点置顶；[library_sites.go](../../internal/desktop/library_sites.go) 首页收藏/最近、完整分页、编辑/删除/清空；[library_actions.go](../../internal/desktop/library_actions.go) 成功启动统一记最近；本机项目候选匹配和显式关联 | 与 P3 搜索入口集成；三平台真实浏览器与窗口验证 |
-| P3–P4 | 尚未实现统一搜索与业务事件采集 | 按后文工作包继续 |
+| P2 PC 入口 | `dcc0251` 多点置顶；`122b283` 首页收藏/最近、完整分页、编辑/删除/清空、成功启动统一记最近；本机项目候选匹配和显式关联 | 与 P3 搜索入口集成；三平台真实浏览器与窗口验证 |
+| P3 统一搜索 | [catalog.go](../../internal/catalog/catalog.go) 纯数据索引、来源保留、跨点去重边界、排序/过滤/分页/不完整标记；[测试](../../internal/catalog/catalog_test.go) 与 race 通过 | 接入桌面内网服务页、后台构建/版本失效与操作复核、简单模式搜索入口；Kotlin 共用样例 |
+| P4 业务失败 | 尚未实现业务事件采集和 Android 详情 | 按后文工作包继续 |
 | P5 验收 | 首批共享库、应用服务和 Android 命令层单测及 race 通过；Go build/vet、内核测试、workeripc/vpn race、protogen 通过；Android 脚本 20 项测试通过 | 全量 Go 测试仍在原有 `TestLANSharePanelRecommendsTheReachableAdapter` 失败（选择宿主虚拟网桥）；Android 全门禁仍因工具链 `go1.27.4-X:nodwarf5` 被拒；Kotlin/设备/三端真实窗口尚未验证 |
 
 当前实施补充：最近项增加 `actionId` 以保证打开动作重试幂等；迁移记录保存源摘要、源 ID 与跳过原因；
@@ -19,6 +20,10 @@ PC 增加本机 `launch.bind` 意图，服务端复核当前项目 URL/点与网
 `library.retry` 显式重试资料库读取和配置协调。实际迁移命令使用 `library.import_legacy`（遵循现有小写 operation 校验）；
 下文原规划的 `library.importLegacy` 不作为线上命令。旧 schema/未知持久字段拒绝写回，不覆盖原文件。
 以上仅是基础层提交，尚不能视为用户要求的四项功能已经交付。
+
+搜索基准（2026-12-01，当前 Linux / AMD Ryzen 7 8845HS；`go test ./internal/catalog -run '^$' -bench . -benchtime=100ms`）：
+16,384 条服务索引构建约 43.9 ms/op、累计分配 39.5 MB/op；查询约 0.565 ms/op、49.7 KB/op。
+这是纯逻辑基准，不证明实际窗口不卡顿；后续界面必须后台构建并按 revision/generation/version 复用索引。
 
 ## 1. 目标与实现顺序
 

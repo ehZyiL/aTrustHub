@@ -306,7 +306,7 @@ Go/Kotlin 共读契约样例位于 `internal/library/testdata`、`internal/catal
 
 Android 完整本地验证仍走 `GO=/官方锁定工具链/bin/go JAVA_HOME=/JDK17 ANDROID_HOME=/SDK ./scripts/android.sh test --variant all`。
 存在本地工具状态或开发改动时可用既有 `--development`，收据会明确标记开发来源；不能当发行批准。
-2026-12-01 此流程验证 100 项 JVM 测试、两种 lint、APK 和收据通过，详见[跨端实施记录](plans/cross-platform-experience-data-2026-12-01.md)。
+2026-12-01 三轮 review 修复后，此流程验证 102 项 JVM 测试、两种 lint、APK 和收据通过；Go 全量与 8 包竞态通过，逐轮发现和命令见[跨端实施记录](plans/cross-platform-experience-data-2026-12-01.md)。设备验收仍单独记录。
 
 ### 7.2 核心组件通信一致性检查
 打包或提交前，确保两端的协议定义文件完全一致：

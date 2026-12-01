@@ -177,7 +177,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 | 锁屏 / Doze / 升级 | 同一设备有锁屏等待解锁、升级数据一致性、息屏与强制深睡记录；主机业务保持，深睡 mDNS 发现降级 | 不能推广成所有厂商长期后台可靠 |
 | Android → Windows 接收端 | 后续检查表记有用户实机确认 | 记录明确没有在仓库设备上复现，应保留证据等级 |
 | 发布 | Android 候选打包、外部签名入口与收据校验已实现；`release_approved=false` | 实际外部签名与干净来源证据、Android 10/16 与 16 KiB 等完整矩阵尚缺；Always-on / 锁定模式未完成 |
-| 本次跨端体验（2026-12-01） | Go 全量单测/build/vet、共享层 race、Windows/macOS 交叉编译；官方锁定环境下 Android 100 项 JVM、两种 lint、两种 APK/测试 APK/收据校验通过；Linux 实际窗口与 Chrome 的隔离冒烟通过 | 使用 development 模式；Linux 冒烟采用测试连接器和回环页面，不代替真实网关及完整交互验收；ADB 无设备，Android 与 Windows/macOS 实机验收待完成 |
+| 本次跨端体验（2026-12-01） | 三轮 Standards / Spec review 共确认 7 项问题，修复复测通过；Go 全量单测/build/vet、8 包 race、Windows/macOS 交叉编译；官方锁定环境下 Android 102 项 JVM、两种 lint、两种 APK/测试 APK/收据校验通过；Linux 实际窗口与 Chrome 的隔离冒烟通过 | 使用 development 模式；Linux 冒烟采用测试连接器和回环页面，不代替真实网关及完整交互验收；ADB 无设备，Android 与 Windows/macOS 实机验收待完成 |
 
 依据：[桌面专项](lan-relay-discovery-2026-11-24.md)、[macOS 边界](../MACOS-QUICKSTART.md#connect-hub--macos-用户快速入门手册)、
 [Android 后续实机记录 §八点二至八点四](../review/android-lan-sharing-2026-11-29.md#八点二最终设备验收2026-11-29-深夜nx721j--android-14)、

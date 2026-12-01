@@ -1,7 +1,7 @@
 # 跨端体验与统一数据格式实施方案
 
 日期：2026-12-01。核实基线：`8f2b81f53ce022ecc748711814709ced64a9576c`。
-状态：**代码实现及本地门禁已完成，实机验收待完成**。提交与验证见下表；正文保留设计约束，实际边界以进度说明为准。
+状态：**代码实现、三轮 review 与本地测试已完成，实机验收待完成**。三轮确认的 7 项问题已修复并复测，详见 §8 的审查记录；没有标记整体验收完成。提交与验证见下表；正文保留设计约束，实际边界以进度说明为准。
 当前能力与待实机范围同步见 [平台差异](../design/platform-differences.md)。
 
 ### 实施进度（2026-12-01）
@@ -13,7 +13,7 @@
 | P2 PC 入口 | `dcc0251` 多点置顶；`122b283` 首页收藏/最近、完整分页、编辑/删除/清空、成功启动统一记最近；本机项目候选匹配和显式关联；Linux 原生窗口与真实 Chrome 的隔离冒烟通过，见下方环境记录 | Windows/macOS 窗口与浏览器；三平台完整交互及真实网关验收 |
 | P3 统一搜索 | [catalog.go](../../internal/catalog/catalog.go) 纯索引；[catalog_view.go](../../internal/desktop/catalog_view.go) 后台构建/版本失效/分页；简单模式入口与多来源服务详情、启停、明确 TCP 检查；[视图测试](../../internal/desktop/catalog_view_test.go)、最小窗口与 race 通过；Kotlin 共读 [匹配样例](../../internal/catalog/testdata/matching-contract.json)；Linux 原生窗口确认收藏/服务合并展示 | Windows/macOS 原生窗口，以及大量资源和真实输入/滚动验收 |
 | P4 业务失败 | [accesslog](../../internal/accesslog/event.go) 共同终态、200/50 分桶缓存/48 KiB 分页/淘汰水位；路由重试合并、DNS 错误响应、映射/限额采集；[Android 页面](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/AccessFailuresPage.kt) 摘要/详情/当前状态操作/脱敏导出；Go/Kotlin 共读事件 fixture | 实际 TUN 失败、前后台/重启/清空与导出设备验收；没有可信 serviceId 时不提供历史事件直接探测 |
-| P5 验收 | Go 完整单测、build/vet、内核测试、协议生成与格式检查通过；`accesslog/library/appcore/catalog/androidcore/workeripc/vpn` race 通过；Windows amd64/macOS arm64 交叉编译通过；Android 脚本 20 项；标准 `android.sh test --variant all --development` 的 100 项 JVM 测试（0 失败/跳过）、两种 lint（0 错误）、debug/unsigned release APK、测试 APK、双层收据校验通过；补充 Linux 原生窗口/Chrome 隔离冒烟 | 当前仅 development 来源，非发行批准；ADB 未连接设备，升级/旋转/真实 TUN/导出及桌面完整用户流程仍待实机验收 |
+| P5 验收 | 三轮 Standards / Spec 审查及修复复核通过；Go 完整单测、build/vet、内核测试、协议生成与格式检查通过；`accesslog/library/appcore/catalog/androidcore/workeripc/vpn/desktop` race 通过；Windows amd64/macOS arm64 交叉编译通过；Android 脚本 20 项；标准 `android.sh test --variant all --development` 的 102 项 JVM 测试（0 失败/错误/跳过）、两种 lint（0 错误）、debug/unsigned release APK、测试 APK、双层收据校验通过；补充 Linux 原生窗口/Chrome 隔离冒烟 | 当前仅 development 来源，非发行批准；ADB 未连接设备，升级/旋转/真实 TUN/导出及桌面完整用户流程仍待实机验收 |
 
 当前实施补充：最近项增加 `actionId` 以保证打开动作重试幂等；迁移记录保存源摘要、源 ID 与跳过原因；
 PC 增加本机 `launch.bind` 意图，服务端复核当前项目 URL/点与网站相符后才关联，不改变项目配置；
@@ -22,14 +22,16 @@ PC 增加本机 `launch.bind` 意图，服务端复核当前项目 URL/点与网
 功能界面、核心采集与离线投影转换已接入，本地构建门禁通过；设备验收仍待完成，不能视为发行批准。
 
 离线转换边界：`PreparePortableImport` 只生成配置/资料副本与待确认资料，必须显式给定稳定引用、本机 ID 和平台校验器；不会保存文件或连接网络。
-已有点只有显式选择且可移植字段匹配时才可关联，冲突和 Android 64 点超限整体拒绝。
+已有点只有显式选择、可移植字段匹配，且尚未绑定稳定引用或已使用相同 `pointRef` 时才可关联。
+字段相同但已各自建立不同 `pointRef` 的两点不会自动合并身份；当前返回冲突并保留原网站/置顶/绑定。
+合并两个既有身份涉及关联资料的重新归属，不在本轮离线转换范围内。其他冲突和 Android 64 点超限也整体拒绝。
 `ExportPortableDraft` 可将审阅对象往返转换，保留证书提示与未配对 relay 描述；运行配置不写入这些信任信息。
 待确认资料仅在该离线审阅对象中保留，不新增第二份可编辑配置文件，也不宣称 `config.json` 与资料库有跨文件原子导入。
 两临时目录的 PC→Android→PC 往返、平台限制、重复字段/未知 schema、资料与权限边界有回归测试。
 
 P4 提交 `fd25991`；后续 `0699797` 区分指定浏览器入口中的公网失败，并验证主动取消不显示会话失败。
 Go 终态、DNS 响应/取消、分页/隐私/并发用例通过；Kotlin 的共享事件/搜索 fixture、默认脱敏、清空/重启/缺口、零时间旧最近记录和详情动作测试通过。
-早期隔离缓存 Kotlin 验证已由标准 Gradle 100 项测试与两种 lint 补齐；`3e5669a` 修复 lint 检出的 Android 29 网址解码 API 兼容问题。
+早期隔离缓存 Kotlin 验证已由标准 Gradle 测试与两种 lint 补齐；三轮审查后的最终报告为 102 项测试通过。`3e5669a` 修复 lint 检出的 Android 29 网址解码 API 兼容问题。
 
 搜索基准（2026-12-01，当前 Linux / AMD Ryzen 7 8845HS；`go test ./internal/catalog -run '^$' -bench . -benchtime=100ms`）：
 16,384 条服务索引构建约 43.9 ms/op、累计分配 39.5 MB/op；查询约 0.565 ms/op、49.7 KB/op。
@@ -267,6 +269,7 @@ Android 首轮保留现有服务分页 UI；公共 DTO、URL 判定和匹配样�
 
 1. 搜索忽略大小写与首尾空白，关键词匹配以上字段；名称精确/前缀匹配优先，再按收藏、最近时间、稳定 ID 排序。首版不引入全文搜索引擎或模糊搜索依赖。
 2. 已保存网站和最近列表按同一网站身份去重；同 URL + 同 pointRef 的网关结果可合并展示多个来源。多个网关或多个不同 serviceId 不能丢掉各自详情与启停动作。
+   迁移/合并保留的多个网站 ID 也各自保留操作，PC 用“选择网站来源”明确打开、收藏或编辑哪一条。旧列表动作读取当前元数据并使用同一 revision；地址或关联已变化时拒绝旧动作。
 3. 网站的保存身份不依赖临时 serviceId。可记录来源提示，但网关资源换版本或重新编号后，收藏 URL 仍保留；每次操作重新查当前权威资源。
 4. 对网站与网关服务分别显示“已保存/最近打开/网关发布”“未关联/离线/未启用”等状态；来源不是授权标识。已保存网站即便关联已禁用服务，也不能通过另一条按钮绕过现有路由校验。
 5. 新搜索的 Web 操作只使用合法的明确发布地址或用户保存 URL，采用 Android `publishedWebURL` 的语义；PC 旧的猜测地址行为作为兼容差异单独检查，不能直接复用 `appOpenURL` 作为统一分类器。
@@ -318,6 +321,7 @@ TCP 建立只表示连接建立；UDP 通道就绪不等于有业务应答。
 6. Worker 提供的结果经 `ValidFlowResult` 校验后映射；共享路由判定补稳定 reasonCode，已有 Go 错误用类型/`errors.Is/As` 分类；无法可靠分类时使用 `connect_failed`，不按中文子串猜测。
 7. 包名或 serviceId 无可信来源时为空。域名/端口匹配服务只能提示“可能相关”；多个候选不能强行归给第一项。历史 generation/version 与当前不同时，不能反向用新资源解释旧事件。
 8. 内存建议保存最近 200 条失败与 50 条发生出口切换后建立连接的事件，每条最多 4 KiB、最多 8 个尝试摘要，总缓存受字节上限约束。普通成功流量不挤掉失败历史；运行结束不持久化访问目标。
+   Go 缓存与 Kotlin 已读取缓存均按上述额度优先保留受管事件，超限先淘汰最旧公网记录；没有公网记录才淘汰最旧受管记录。新公网记录可能立即被回收，但淘汰水位仍推进。
 
 ### 7.3 IPC 与页面
 
@@ -403,6 +407,46 @@ Linux 补充冒烟（源码 `c5e9414`，仅文档较代码提交 `0699797` 更�
 剩余验收需连接 Android 测试设备，并提供 Windows/macOS 运行环境及测试网关。当前 `adb devices` 没有设备。
 设备流程仍必须使用 `scripts/android.sh device-test` 的备份路径；没有执行卸载或修改用户数据。
 真实设备结果缺失时，不将构建成功、JVM 测试或交叉编译写成实机通过。
+
+### 三轮 review 与测试记录（2026-12-01）
+
+固定范围：`git diff 718ac40f543d3049147ae91de9f70dd6620706e7...5a02773`；
+需求使用该基线提交中的原方案及用户追加的“三轮 review + 测试”，规范使用仓库 `AGENTS.md`。
+每轮均独立进行 Standards（规范/兼容性）与 Spec（需求/行为）审查，修复后复核与测试。
+下面保留两个维度的发现，不将两者的重合发现重复计为缺陷。
+
+| 轮次 | Standards 发现与修复复核 | Spec 发现与修复复核 | 修复提交与本轮测试 |
+|---|---|---|---|
+| R1：共同格式、迁移、离线转换 | 1 项：等价 URL 迁移后保留多个 ID，却不能按 ID 编辑；现允许原键不变的独立编辑，继续拒绝新重复与隐式歧义 | 2 项：上述编辑问题；Android 额外的 16,384 行限制拒绝 Go 合法资料。现按共同 4 MiB 预算读取，16,385 条历史绑定回归通过。独立 `pointRef` 不自动重绑作为明确边界补入注释及回归 | `daff293`；`library/appcore/catalog/androidcore` 的 `-race -count=1` 通过；标准 Android 门禁通过（当轮 JVM 101 项） |
+| R2：PC 入口、搜索与操作 | 3 项：旧搜索条目配新 revision 覆盖资料；合并结果操作固定首个网站 ID；打开方式过长使取消按钮越界。全部修复并静态复核 | 2 项：最近取消收藏回写旧名称；多保存身份的按钮状态与实际目标不一致。原复现及新增回归通过 | `ec054fe`；`desktop/catalog/library/appcore` 的 `-race -count=1` 通过；20 接入点/项目、720×520 滚动与取消测试通过 |
+| R3：Android 失败采集、缓存与处理 | 1 项：relay 类型错误未映射，明确的超时/权限/会话错误退化为 `connect_failed`。现按稳定码分类，未知码及笼统上游失败仍保留通用分类，消息不进入事件 | 1 项：公网失败可在 Go 与 Kotlin 两层挤掉受管失败。两端均在原额度内优先保留受管记录；真实路由复现、跨页及跨 run 回归通过 | `5a02773`；最终 8 包 `-race -count=1`、Go 全量及标准 Android 门禁通过；两位审查者修复复核通过 |
+
+Standards 共确认 5 项，最严重为旧快照覆盖当前用户资料；Spec 共确认 5 项，最严重同为网站数据回退。
+去重后共 7 项，均已修复，没有遗留已确认的代码问题。这个结论只覆盖本次审查范围，不等于设备或发行验收通过。
+
+回归证据与实现位置：
+
+- [迁移与等价网址编辑](../../internal/library/migrate_test.go)、[变更规则](../../internal/library/mutate.go)、[Android 分页/迁移测试](../../android/app/src/test/java/io/github/ehzyil/connecthub/ui/SiteStoreTest.kt)、[只读投影](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/UserLibrary.kt)。
+- [离线身份边界](../../internal/appcore/portable_draft.go)、[两设备转换及冲突不写回测试](../../internal/androidcore/portable_test.go)。
+- [网站旧快照与长列表测试](../../internal/desktop/library_sites_test.go)、[搜索来源测试](../../internal/desktop/catalog_view_test.go)；修复位于 [library_sites.go](../../internal/desktop/library_sites.go)、[catalog_view.go](../../internal/desktop/catalog_view.go)、[catalog_actions.go](../../internal/desktop/catalog_actions.go)。
+- [错误分类/缓存/隐私测试](../../internal/accesslog/store_test.go)、[真实路由调用链](../../internal/vpn/access_events_test.go)、[主动探测授权事件](../../internal/androidcore/usability_test.go)、[Kotlin 跨页跨 run 缓存测试](../../android/app/src/test/java/io/github/ehzyil/connecthub/core/AccessEventsTest.kt)；修复位于 [event.go](../../internal/accesslog/event.go)、[store.go](../../internal/accesslog/store.go)、[AccessEvents.kt](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/AccessEvents.kt)。
+
+最终测试口径（以下 `go` 均指 `/tmp/connect-hub-official-go-1.27.4/go/bin/go`；没有放宽工具链或内核锁）：
+
+| 检查 | 命令与实际结果 |
+|---|---|
+| Go 主模块 | `GOWORK=off go test -count=1 -mod=readonly ./...`、`go build -mod=readonly ./...`、`go vet -mod=readonly ./...` 全部通过；包含真实 worker 的 `tests/e2e` |
+| 核心竞态 | `GOWORK=off go test -race -count=1 -mod=readonly ./internal/accesslog ./internal/vpn ./internal/androidcore ./internal/workeripc ./internal/desktop ./internal/catalog ./internal/library ./internal/appcore` 全部通过 |
+| 内核模块 | `GOWORK=off go -C third_party/zju-connect test -count=1 -mod=readonly ./...` 通过；内核未修改 |
+| 平台编译 | `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -mod=readonly ./...` 与 `GOOS=darwin GOARCH=arm64` 同命令通过；编译不能替代平台运行测试 |
+| 工程门禁 | `bash scripts/build.sh -development -action check`、协议 `protogen -check`、受管 Go 文件 `gofmt -l`、`git diff --check` 均通过 |
+| Android 脚本 | `python3 -m unittest discover -s scripts -p test_android.py -v`：20 项通过 |
+| Android 标准流程 | `./scripts/android.sh test --variant all --development`：21 个 JVM 测试类、102 项测试，0 失败/错误/跳过；debug/release lint 均 0 错误（分别 6/5 项 warning）；debug APK、unsigned release APK、测试 APK、原生与 APK 收据校验通过 |
+
+Android 使用 `JAVA_HOME=/usr/local/jbr_jcef-17.0.14-linux-x64-b1367.22`、
+`ANDROID_HOME=/home/ehzyil/android-sdk` 与上述 `GO`。第三轮标准流程测试的是含 `5a02773` 全部修复的工作树，收据如实标记 development；不作为干净发行来源。
+测试报告位于 `android/app/build/test-results/testDebugUnitTest/` 与 `android/app/build/reports/lint-results-{debug,release}.xml`，均为忽略的本地产物。
+最终再次检查 `adb devices` 仍为空，未执行设备测试；Android 升级/旋转/真实 TUN/导出，以及 Windows/macOS 真实交互仍保留待验，P5 整体验收未完成。
 
 ## 9. 收尾文档与完成定义
 

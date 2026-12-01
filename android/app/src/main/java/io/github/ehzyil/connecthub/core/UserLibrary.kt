@@ -195,6 +195,7 @@ internal fun legacyLibrary(context: Context): ByteArray {
 
 internal fun readLibraryPages(request: (JSONObject) -> JSONObject, migrated: Boolean): LibrarySnapshot {
     var revision = 0L
+    var retainedBytes = 0L
     val collections = linkedMapOf<String, List<JSONObject>>()
     for (name in listOf("pointBindings", "sites", "recents", "pointPreferences")) {
         var cursor = 0
@@ -205,11 +206,14 @@ internal fun readLibraryPages(request: (JSONObject) -> JSONObject, migrated: Boo
             if (revision == 0L) revision = page.integer("revision") else requireCore(revision == page.integer("revision"), "library_conflict")
             val chunk = page.items("entries")
             val total = page.integer("total")
-            val next = page.integer("nextCursor").toInt()
-            requireCore(chunk.size <= 32 && next == cursor + chunk.size && total in 0..16384 && next <= total, "library_invalid")
+            val next = page.integer("nextCursor")
+            requireCore(chunk.size <= 32 && next == cursor.toLong() + chunk.size && total in 0..LIBRARY_BYTES.toLong() && next <= total, "library_invalid")
+            // Historical point bindings have no separate row limit in the Go
+            // document. Bound retained data by the shared file byte budget.
+            retainedBytes += chunk.sumOf { it.toString().toByteArray(Charsets.UTF_8).size.toLong() + 1 }
+            requireCore(retainedBytes <= LIBRARY_BYTES, "library_limit")
             entries += chunk
-            requireCore(entries.size <= 16384, "library_limit")
-            cursor = next
+            cursor = next.toInt()
             val more = page.getBoolean("hasMore")
             requireCore(more == (next < total) && (!more || chunk.isNotEmpty()), "library_invalid")
         } while (more)

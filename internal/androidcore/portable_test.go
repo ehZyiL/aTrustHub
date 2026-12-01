@@ -209,3 +209,40 @@ func TestPortableRelayRemainsPendingAndConflictingLocalChoiceIsRejected(t *testi
 		t.Fatal("matching name replaced local connection", err)
 	}
 }
+
+func TestPortableExistingChoiceDoesNotRewriteIndependentIdentity(t *testing.T) {
+	bundle, _ := desktopPortableFixture(t)
+	mobile := mobileConfigFixture(t)
+	ref := bundle.Profiles[0].ID
+	point, err := appcore.ProfileDraft(bundle.Profiles[0], "independent-local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	point.InPool = true
+	if _, _, err := mobile.Commit(0, func(c *model.Config) error {
+		c.Points = append(c.Points, point)
+		return validateMobileConfig(*c)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := appcore.NewLibraryService(mobile, false)
+	if _, err := service.Mutate(0, library.Mutation{Operation: "point.pin", LocalPointID: point.ID, Pinned: true}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := service.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	localRef := d.PointRef(point.ID)
+	if localRef == ref || localRef == "" {
+		t.Fatal("expected independently created identity")
+	}
+	_, err = appcore.PreparePortableImport(bundle, mobile.Config(), d, []appcore.ProfileChoice{{PointRef: ref, LocalPointID: point.ID, UseExisting: true}}, validateMobileConfig)
+	if !errors.Is(err, library.ErrConflict) {
+		t.Fatal("independent identity was silently reassigned", err)
+	}
+	after, err := service.Snapshot()
+	if err != nil || !reflect.DeepEqual(after, d) || !after.IsPinned(point.ID) || after.PointRef(point.ID) != localRef {
+		t.Fatal("rejected association changed local identity or preferences", err)
+	}
+}

@@ -83,6 +83,43 @@ func TestAndroidMigrationFailureLeavesNoMarkerOrPartialData(t *testing.T) {
 	}
 }
 
+func TestMigratedEquivalentURLsRemainIndividuallyEditable(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.ImportAndroid(1, LegacyAndroid{Schema: 1, Sites: []LegacySite{
+		{ID: "first", Name: "First", URL: "https://portal.test", PointID: "point"},
+		{ID: "second", Name: "Second", URL: "https://PORTAL.test:443/", PointID: "point"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := d.PointRef("point")
+	d, err = s.Mutate(d.Revision, Mutation{Operation: "site.upsert", ID: "first", Name: "Renamed", URL: "https://portal.test/", PointRef: ref})
+	if err != nil {
+		t.Fatal("cannot edit a migrated duplicate by identity", err)
+	}
+	first, _ := d.Site("first")
+	second, _ := d.Site("second")
+	if first.Name != "Renamed" || first.Favorite || second.Name != "Second" || !second.Favorite || len(d.Shared.Sites) != 2 {
+		t.Fatal("editing one identity modified its peer", d.Shared.Sites)
+	}
+	if _, err := s.Mutate(d.Revision, Mutation{Operation: "site.upsert", ID: "new", Name: "Duplicate", URL: first.URL, PointRef: ref}); !errors.Is(err, ErrConflict) {
+		t.Fatal("new duplicate was accepted", err)
+	}
+	if _, err := s.Mutate(d.Revision, Mutation{Operation: "site.upsert", URL: first.URL, PointRef: ref}); !errors.Is(err, ErrConflict) {
+		t.Fatal("ambiguous implicit update picked an identity", err)
+	}
+	d, err = s.Mutate(d.Revision, Mutation{Operation: "site.upsert", ID: "third", Name: "Third", URL: "https://other.test/", PointRef: ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Mutate(d.Revision, Mutation{Operation: "site.upsert", ID: "third", URL: first.URL, PointRef: ref}); !errors.Is(err, ErrConflict) {
+		t.Fatal("changing a target created a duplicate", err)
+	}
+}
+
 func TestDesktopMigrationPreservesProjectsAndMultipleLaunchers(t *testing.T) {
 	s, err := Open(t.TempDir())
 	if err != nil {

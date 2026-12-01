@@ -89,8 +89,17 @@ func (d *Document) upsert(m Mutation, now int64) error {
 		if m.ID != "" && s.ID == m.ID {
 			index = i
 		}
+	}
+	// Legacy migration and merges preserve distinct IDs even when their URLs
+	// normalize to the same key. Editing that explicit record must remain
+	// possible; creating a duplicate or moving onto another key is a conflict.
+	unchangedKey := index >= 0 && d.Shared.Sites[index].URL == u && d.Shared.Sites[index].PointRef == m.PointRef
+	for i, s := range d.Shared.Sites {
 		if s.URL == u && s.PointRef == m.PointRef {
 			if m.ID != "" && m.ID != s.ID {
+				if unchangedKey {
+					continue
+				}
 				return ErrConflict
 			}
 			index, m.ID = i, s.ID

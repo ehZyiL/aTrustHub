@@ -111,6 +111,26 @@ class SiteStoreTest {
         assertEquals(1, clear.length())
     }
 
+    @Test fun historicalPointBindingsUseSharedByteLimitInsteadOfAnAndroidRowLimit() {
+        val count = 16385
+        var requests = 0
+        val result = readLibraryPages({ request ->
+            requests++
+            val collection = request.getString("collection")
+            val cursor = request.getInt("cursor")
+            val total = if (collection == "pointBindings") count else 0
+            val next = minOf(cursor + 32, total)
+            val entries = JSONArray()
+            for (index in cursor until next) entries.put(JSONObject().put("pointRef", "historical-$index"))
+            JSONObject().put("schemaVersion", 1).put("revision", 1).put("collection", collection).put("entries", entries)
+                .put("nextCursor", next).put("total", total).put("hasMore", next < total)
+        }, true)
+        assertEquals(1L, result.revision)
+        assertTrue(result.sites.isEmpty())
+        assertTrue(result.pins.isEmpty())
+        assertEquals((count + 31) / 32 + 3, requests)
+    }
+
     @Test fun multiplePinsSortByTimeThenStableReferenceAndPreserveRest() {
         val snapshot = LibrarySnapshot(pins = listOf(LibraryPin("a", "p2", 2), LibraryPin("b", "p1", 1)))
         val points = listOf("p0", "p1", "p2", "p3").map { PointStatus(it, it, "easyconnect", "offline", 0, "", false) }

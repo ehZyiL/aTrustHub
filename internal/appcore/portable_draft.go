@@ -13,6 +13,8 @@ import (
 
 // ProfileChoice is an explicit local decision. Names/addresses are never used
 // to join independently created points. No listener or auto-connect is copied.
+// UseExisting reuses only the same portable identity or an unbound local point;
+// reconciling two existing identities and their references is a separate action.
 type ProfileChoice struct {
 	PointRef     string
 	LocalPointID string

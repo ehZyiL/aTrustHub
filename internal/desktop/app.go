@@ -282,6 +282,7 @@ type app struct {
 
 // Run starts the Connect Hub desktop application.
 func Run() {
+	prepareDesktopEnvironment()
 	// 软内存上限：将异常膨胀线设为 128MB，GOGC 适度设为 80，兼顾 CPU 调度与堆常驻规模。
 	debug.SetMemoryLimit(memoryLimitBytes)
 	debug.SetGCPercent(80)

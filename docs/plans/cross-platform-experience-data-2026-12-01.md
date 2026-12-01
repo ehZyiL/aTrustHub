@@ -4,7 +4,7 @@
 状态：**代码实现、三轮 review 与本地测试已完成，实机验收待完成**。三轮确认的 7 项问题已修复并复测，详见 §8 的审查记录；没有标记整体验收完成。提交与验证见下表；正文保留设计约束，实际边界以进度说明为准。
 当前能力与待实机范围同步见 [平台差异](../design/platform-differences.md)。
 
-补充需求：PC 分类日志合并正在实施，独立范围与三轮审查记录见 §10；文首原有三轮结果不替代此次验证。
+补充需求：PC 分类日志合并的代码实现、独立三轮审查与本地测试已完成，范围及验证边界见 §10；不改变文首跨端实机验收待完成的状态。
 
 ### 实施进度（2026-12-01）
 
@@ -462,7 +462,8 @@ Android 在一次真实网络失败后能看到可靠的阶段、出口尝试和
 
 ## 10. PC 日志合并补充需求（2026-12-01）
 
-基线：`8802adce52a7700b90c127acaee60064b1761a33`。状态：实施中，三轮审查与测试完成前不标记完成。
+基线：`8802adce52a7700b90c127acaee60064b1761a33`；实现提交：`dc11c547b98784d78b093fe9b3cf4fda7757a5bb`。
+状态：**此次日志合并的代码实现、三轮审查与本地测试已完成**。Windows/macOS 原生交互与真实特权 TUN 验证仍待实机；不作为发行批准，也不将原跨端 P5 实机验收标记完成。
 
 用户要求将独立的访问日志页面、设置中的运行日志和 TUN／接管日志合并，并按日志类别查看。
 本节是此次增量的 Spec；不改变前述跨端资料格式和 Android 设备验收状态。
@@ -487,4 +488,38 @@ Android 在一次真实网络失败后能看到可靠的阶段、出口尝试和
 |---|---|---|---|
 | R1：来源与读取 | 1 项：启动跳到 EOF 后将旧半行残片发布为新日志；修复后原 overlay 与正式回归通过 | 2 项：同一旧半行问题；软件 TCP 接管失败仍归入运行。均先复现再修复 | `TestLogFileTailStartupSkipsExistingPartialLine`、`TestSoftwareCaptureFailureReachesCaptureCategory`；`desktop/vpn/workeripc` 完整 `-race -count=1` 通过；主模块全量、内核、build/vet 与 Windows amd64/macOS arm64 交叉编译通过 |
 | R2：界面与导航 | 1 项：长路由详情在最小窗口挤掉关闭按钮；滚动正文修复后原复现通过 | 同一长详情问题；分页/筛选后滚动、Escape 与 Cmd+3 独立回归通过 | `TestUnifiedLogLongRouteDetailsRemainClosable` 先红后绿，移除修复的 overlay 再次失败；沿实际先渲染日志页再打开详情的路径验证。桌面整包 race、build/vet 通过；额外补齐系统代理失去管理权的接管分类，Windows/macOS 桌面测试程序交叉编译通过 |
-| R3：集成与最终回归 | 待执行 | 待执行 | 待记录 |
+| R3：集成与最终回归 | 0 项新增；独立 overlay 验证读取错误去重、恢复后续读、再次出错提示与停止后不再发布；前两轮问题复核通过 | 0 项新增；逐项核对本节需求、三文件装配和关闭顺序，独立 overlay 验证启动输出、读取错误、分段 JSON 与文件落盘 | 固定审查 `8802adc...dc11c54`；两轴补测及最终 `desktop/vpn/workeripc` 完整 race 均通过；全量单测、内核、build/vet、交叉编译与工程门禁见下表 |
+
+Standards 累计确认 2 项，Spec 累计确认 3 项；去重后为 3 项，均已修复并复测，没有遗留已确认的代码问题。
+审查过程中额外补齐 Windows 系统代理被其他软件替换时的来源分类及现有测试断言；本机只交叉编译该平台测试程序，不将它记为 Windows 运行通过。
+
+最终验证针对 `dc11c54`；以下 `go` 均使用 `/tmp/connect-hub-official-go-1.27.4/go/bin/go`，设置 `GOWORK=off`，未改动工具链、内核锁或门禁：
+
+| 检查 | 命令与实际结果 |
+|---|---|
+| 主模块与内核 | `go test -mod=readonly ./... -count=1`、`go -C third_party/zju-connect test -mod=readonly ./... -count=1` 通过；主模块含真实 worker 的 `tests/e2e` |
+| 构建与静态检查 | `go build -mod=readonly ./...`、`go vet -mod=readonly ./...` 通过 |
+| 最终竞态 | `go test -race -mod=readonly ./internal/desktop ./internal/vpn ./internal/workeripc -count=1` 通过，分别耗时 67.322 / 51.838 / 1.010 秒 |
+| 跨平台编译 | `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -mod=readonly ./...` 与 `GOOS=darwin GOARCH=arm64` 同命令通过；两平台 `go test -c -mod=readonly ./internal/desktop` 通过，仅编译未运行 |
+| 工程门禁 | 指定上述 `GO` 执行 `bash scripts/build.sh -development -action check` 通过（含内核/工具链/模块/协议校验）；受管 Go 文件 `gofmt -l` 无输出，`git diff --check` 通过 |
+| 界面回归 | 分类/结果筛选、全缓存分页/复制/选择性清空、路由详情、导航、简单模式与 720×520 控件边界测试通过；`EASYCONNECT_SHOTS=1 go test -mod=readonly ./internal/desktop -run '^TestLayoutShots$' -count=1` 通过 |
+| 日志文件回归 | 完整行/旧半行、截断后重增长、文件替换、缺文件、超长行和读取预算、错误去重/恢复、停止/关闭顺序，以及磁盘日志保留测试通过；R3 两轴额外 overlay 补测均以 race 运行通过 |
+
+本次未改 Kotlin、Android 协议或移动端行为，没有重复执行 Android Gradle 门禁；§8 的 Android 结果仍属于原跨端工作，不替代设备测试。
+
+Linux 原生窗口补充检查使用仓库外 overlay 和隔离目录，实际调用生产 `a.view`、`startTUNLogTail` 和 `LogBus`。
+用模拟助手文件及无特权拨号替身生成日志，没有访问真实网关、启动特权助手或操作用户数据。
+五个场景分别创建 720×520 原生窗口，截图逐一确认：全部类别、TUN／接管、访问失败、可滚动长详情及可见关闭按钮、简单模式日志。
+最初连续截图复用了未更新的首帧，已弃用；最终按场景新建窗口并检查图片不同，避免把旧帧当作切换证据。
+这项证据覆盖各场景的原生初始渲染；分类切换、翻页、关闭等交互由上述视图测试验证，不声称完成了真实鼠标流程。
+最终截图和隔离数据位于 `/tmp/connect-hub-log-native-final-7DW0Ya/`，诊断源码/overlay 位于 `/tmp/connect-hub-log-native-L1WcP5/`；均可能被系统清理，不属于发行产物。
+
+本节验收核对：
+
+1. 统一入口及导航：已完成；[pagenav.go](../../internal/desktop/pagenav.go)、[settings_view.go](../../internal/desktop/settings_view.go)、[shell_launcher.go](../../internal/desktop/shell_launcher.go)。
+2. 分类及访问详情：已完成；[logs_unified.go](../../internal/desktop/logs_unified.go)、[view.go](../../internal/desktop/view.go)。
+3. 分页/复制/选择性清空：已完成；[界面回归](../../internal/desktop/logs_unified_test.go)、[并发清空与磁盘保留回归](../../internal/vpn/logbus_test.go)。
+4. 接管来源：已完成；[capture_mode.go](../../internal/desktop/capture_mode.go)、[resource_tun.go](../../internal/desktop/resource_tun.go)、[localtraffic.go](../../internal/desktop/localtraffic.go)、[systemproxy_ownership.go](../../internal/desktop/systemproxy_ownership.go)。
+5. 旧助手日志接入：已完成；[tunlog_tail.go](../../internal/desktop/tunlog_tail.go)、[文件回归](../../internal/desktop/tunlog_tail_test.go)、[window_lifecycle.go](../../internal/desktop/window_lifecycle.go)。
+6. 文件保留、最小窗口与刷新：本地验证完成；[logsview.go](../../internal/desktop/logsview.go)、[logs_unified_test.go](../../internal/desktop/logs_unified_test.go) 及上述 Linux 初始渲染证据；Windows/macOS 原生与真实特权网络待验。
+7. 三轮审查与测试：已完成；两轴最终均通过，所有本次要求的本地门禁通过后才更新此状态。

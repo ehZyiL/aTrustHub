@@ -82,7 +82,11 @@ Hub 和 Worker 独立编译，但内核及 patched uTLS 来自同一子模块。
   - 每接入点独立端口从 `1081` 起（`Config.NextSocksPort` / `EnsurePorts`）；
   - worker 的私有 SOCKS 端口由 worker 自己绑 `127.0.0.1:0` 后在 `ready` 里回报。
 - **凭据**：默认走系统凭据库（`mygo.Secrets`），进程内再套一层 `SessionSecrets`；显式配置 `secretStore=file` 时落 `secrets.json`（0600）。
-- **日志**：`<数据目录>/app.log`（超过 4 MB 轮转为 `.1`）、`stderr.log`；访问日志另有独立文件。
+- **日志**：桌面统一在「设置 → 日志」按全部/访问/运行/TUN 与接管分类，显示本次运行缓存；
+  `LogBus` 将运行、接管和访问记录写入 `<数据目录>/app.log`（启动时超过 4 MB 则轮转为 `.1`），进程输出另存 `stderr.log`。
+  旧全局 TUN 助手的 `tun.log`、`tun-launch.log` 和 `tun-access.log` 新增记录也接入同一视图；窗口清空只影响缓存，保留磁盘文件。
+  见 [logs_unified.go](../../internal/desktop/logs_unified.go)、[tunlog_tail.go](../../internal/desktop/tunlog_tail.go)、
+  [启动装配](../../internal/desktop/window_lifecycle.go)、[日志写入](../../internal/vpn/logbus.go)。
 
 ## 5. 与旧文档的差异
 

@@ -2,7 +2,8 @@
 """Launch an actual Linux bundle and require a mapped window and clean GUI exit.
 
 Requires an X11/XWayland display, xprop and libX11; no root or VPN access.
-The temporary profile disables listeners, reconnect and update checks.
+The temporary profile disables reconnect and updates. Simple mode uses a
+temporary loopback proxy port; full mode disables that listener.
 """
 
 import argparse
@@ -12,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import tempfile
 import time
@@ -93,15 +95,20 @@ def main():
             runtime, profile = root / "runtime", root / "profile"
             runtime.mkdir(mode=0o700)
             profile.mkdir(mode=0o700)
+            with socket.socket() as reservation:
+                reservation.bind(("127.0.0.1", 0))
+                proxy_port = reservation.getsockname()[1]
             (profile / "config.json").write_text(json.dumps({
                 "version": 1, "points": [], "settings": {
-                    "listenHost": "127.0.0.1", "aggregateEnabled": False,
+                    "listenHost": "127.0.0.1", "aggregatePort": proxy_port,
+                    "aggregateEnabled": False,
                     "autoReconnect": False, "autoCheckUpdate": False,
                     "quitOnClose": True, "captureMode": "off", "simpleMode": args.mode == "simple",
                 },
             }), encoding="utf-8")
             env = os.environ.copy()
             env.update(CONNECT_HUB_HOME=str(profile), EASYCONNECT_HOME=str(profile),
+                       EASYCONNECT_LOG=str(profile / "app.log"),
                        XDG_CONFIG_HOME=str(root / "config"), XDG_RUNTIME_DIR=str(runtime),
                        GDK_BACKEND="x11")
             # Test the executable's defaults, not a launcher's workaround.
@@ -137,6 +144,9 @@ def main():
                     if process.wait(timeout=6) != 0:
                         raise RuntimeError("normal window close did not exit successfully")
                     print("PASS normal GUI close and exit 0", flush=True)
+                    configuration = json.loads((profile / "config.json").read_text())
+                    if configuration["settings"]["aggregatePort"] != proxy_port:
+                        raise RuntimeError("application changed the isolated proxy port")
                 finally:
                     if process.poll() is None:
                         # Only our temporary, offline test process; never user instances.

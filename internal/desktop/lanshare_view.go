@@ -272,28 +272,13 @@ func (a *app) lanShareEnableForm(c *ui.Context, d *lanShareDraft) {
 	ifa := d.interfaceName
 	iaLabels, iaByLabel := a.relayInterfaceChoices()
 	if len(iaLabels) > 0 {
-		current := ""
-		for label, cand := range iaByLabel {
-			if cand.IPv4 == d.ipv4 || (d.ipv4 == "" && cand.Name == ifa) {
-				current = label
-			}
+		var recommended relay.Interface
+		cands := newLANCandidates(lanAddresses{}.LANCandidates(), relayfirewall.SubnetOfAddress)
+		if pick := recommendLAN(cands, outboundIPv4()); pick >= 0 {
+			recommended = cands[pick].iface
 		}
-		if current == "" {
-			// No remembered choice: start on the recommendation, if there is one.
-			cands := newLANCandidates(lanAddresses{}.LANCandidates(), relayfirewall.SubnetOfAddress)
-			if pick := recommendLAN(cands, outboundIPv4()); pick >= 0 {
-				for label, cand := range iaByLabel {
-					if cand.IPv4 == cands[pick].iface.IPv4 {
-						current = label
-					}
-				}
-			}
-			if current == "" {
-				current = iaLabels[0]
-			}
-			d.ipv4 = iaByLabel[current].IPv4
-			d.interfaceName = iaByLabel[current].Name
-		}
+		current := chooseLANLabel(iaLabels, iaByLabel, ifa, d.ipv4, recommended)
+		d.ipv4, d.interfaceName = iaByLabel[current].IPv4, iaByLabel[current].Name
 		ui.Field(c, "使用网络", func() {
 			next := current
 			if ui.Select(c, &next, iaLabels).Width(320).Changed() {

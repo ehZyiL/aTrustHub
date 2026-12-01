@@ -50,6 +50,7 @@ func TestVirtualInterfaceCoversEveryPlatform(t *testing.T) {
 		// Linux
 		"docker0", "veth1234", "br-f431a3", "virbr0", "tun0", "wg0", "tailscale0",
 		"podman0", "incusbr0", "zt0",
+		"singbox_tun", "sing-box",
 		// macOS
 		"utun3", "bridge0", "awdl0", "llw0", "gif0", "stf0", "ipsec0",
 		// Windows (friendly names, incl. Hyper-V/WSL and VPN clients)
@@ -67,6 +68,26 @@ func TestVirtualInterfaceCoversEveryPlatform(t *testing.T) {
 	for _, name := range physical {
 		if virtualInterface(name) {
 			t.Errorf("%q was wrongly treated as virtual", name)
+		}
+	}
+}
+
+func TestLANChoiceDisambiguatesSameAddressOnDifferentInterfaces(t *testing.T) {
+	labels := []string{"docker", "vpn", "wifi"}
+	choices := map[string]relay.Interface{
+		"docker": {Name: "docker0", IPv4: "172.18.0.1"},
+		"vpn":    {Name: "singbox_tun", IPv4: "172.18.0.1"},
+		"wifi":   {Name: "wlan0", IPv4: "192.168.1.6"},
+	}
+	for range 50 {
+		if got := chooseLANLabel(labels, choices, "", "", choices["wifi"]); got != "wifi" {
+			t.Fatal("default did not use recommendation", got)
+		}
+		if got := chooseLANLabel(labels, choices, "singbox_tun", "172.18.0.1", choices["wifi"]); got != "vpn" {
+			t.Fatal("remembered interface replaced by duplicate IP", got)
+		}
+		if got := chooseLANLabel(labels, choices, "", "172.18.0.1", choices["wifi"]); got != "wifi" {
+			t.Fatal("ambiguous address guessed an interface", got)
 		}
 	}
 }

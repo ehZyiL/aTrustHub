@@ -82,6 +82,7 @@ func virtualInterface(name string) bool {
 		// Windows Wintun/WireGuard/OpenVPN adapters).
 		"tun", "utun", "wg", "wintun", "wireguard", "openvpn", "tailscale", "zerotier",
 		"nordlynx", "proton", "surfshark", "mullvad", "nebula", "hamachi", "n2n", "zt",
+		"singbox", "sing-box",
 		"isatap", "teredo", "6to4",
 		// macOS point-to-point / Apple wireless direct.
 		"awdl", "llw", "gif", "stf", "ipsec", "pdp_ip",
@@ -169,6 +170,41 @@ func lanChoiceLabel(cand lanCandidate, recommended bool) string {
 		label += "（点对点地址，其他设备不可达）"
 	}
 	return label
+}
+
+// chooseLANLabel uses interface identity as well as address. A tunnel and a
+// container bridge may have the same IPv4; map iteration must not choose one.
+func chooseLANLabel(labels []string, byLabel map[string]relay.Interface, name, address string, recommended relay.Interface) string {
+	for _, label := range labels {
+		c := byLabel[label]
+		if name != "" && c.Name == name && (address == "" || c.IPv4 == address) {
+			return label
+		}
+	}
+	if name == "" && address != "" {
+		found := ""
+		for _, label := range labels {
+			if byLabel[label].IPv4 == address {
+				if found != "" {
+					found = ""
+					break
+				}
+				found = label
+			}
+		}
+		if found != "" {
+			return found
+		}
+	}
+	for _, label := range labels {
+		if byLabel[label] == recommended {
+			return label
+		}
+	}
+	if len(labels) > 0 {
+		return labels[0]
+	}
+	return ""
 }
 
 // relayInterfaceChoices returns the label -> address mapping the panel offers.

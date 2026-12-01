@@ -66,11 +66,8 @@ func (a *app) gatewayAppsSection(c *ui.Context) {
 		}
 		online = true
 		services := groups[v.ID]
-		if len(services) == 0 && v.Count > 0 {
-			continue
-		}
 		collapsed := a.appCollapsed[v.ID] && strings.TrimSpace(a.appQuery) == ""
-		ui.Column(c).Radius(8).Border(1, t.Border).Background(t.Surface).Children(func() {
+		ui.Column(c).Key("gateway:"+v.ID).Radius(8).Border(1, t.Border).Background(t.Surface).Children(func() {
 			a.appGroupHeader(c, v, len(services), collapsed)
 			if collapsed {
 				return
@@ -105,7 +102,8 @@ func (a *app) gatewayAppsSection(c *ui.Context) {
 }
 
 func (a *app) gatewayServiceRow(c *ui.Context, service catalog.Service) {
-	ui.Row(c).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+	key := fmt.Sprintf("service:%s/%d/%s/%s", service.PointID, service.Generation, service.ResourceVersion, service.ID)
+	ui.Row(c).Key(key).Padding(8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Label("服务详情 " + service.PointID + "/" + service.ID)
 		open.Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
@@ -142,7 +140,7 @@ func (a *app) appsEmpty(c *ui.Context) {
 				"隧道应用沿用登录后的分流规则。").FontSize(13).TextColor(t.TextMuted).
 				Wrap().MaxWidth(460)
 			if ui.PrimaryButton(c, "去登录接入点").Clicked() {
-				a.tab = 0
+				a.goTab(0)
 			}
 			return
 		}

@@ -209,6 +209,7 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 		return
 	}
 	items := commonWebsiteItems(d)
+	hasWebsites := len(items) > 0
 	if complete {
 		items = slices.DeleteFunc(items, func(item librarySiteItem) bool {
 			pointName := ""
@@ -219,7 +220,12 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 				a.serviceFilter == 1 && !item.Favorite || a.serviceFilter == 2 && !item.HasRecent
 		})
 		if a.serviceFilter == 2 {
-			slices.SortStableFunc(items, func(a, b librarySiteItem) int { return cmp.Compare(b.LastOpenedAt, a.LastOpenedAt) })
+			slices.SortFunc(items, func(a, b librarySiteItem) int {
+				if n := cmp.Compare(b.LastOpenedAt, a.LastOpenedAt); n != 0 {
+					return n
+				}
+				return cmp.Compare(a.ID, b.ID)
+			})
 		}
 	}
 	ui.Column(c).Gap(8).Children(func() {
@@ -249,19 +255,21 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 		}
 		if len(items) == 0 {
 			text := "把常用内网网站放在这里，下次直接打开。"
-			if complete && len(commonWebsiteItems(d)) > 0 {
+			if complete && hasWebsites {
 				text = "没有匹配的网站。"
 			}
 			ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted).Wrap()
 		}
-		ui.Column(c).Radius(8).Border(1, c.Theme().Border).Background(c.Theme().Surface).Children(func() {
-			for i, item := range items {
-				if i > 0 {
-					ui.Divider(c)
+		if len(items) > 0 {
+			ui.Column(c).Radius(8).Border(1, c.Theme().Border).Background(c.Theme().Surface).Children(func() {
+				for i, item := range items {
+					if i > 0 {
+						ui.Divider(c)
+					}
+					a.librarySiteRow(c, item, complete)
 				}
-				a.librarySiteRow(c, item, complete)
-			}
-		})
+			})
+		}
 		if complete {
 			ui.Row(c).Gap(8).Wrap().Children(func() {
 				if ui.Button(c, "添加网站收藏").FontSize(12).Clicked() {
@@ -281,7 +289,11 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 }
 
 func (a *app) librarySiteRow(c *ui.Context, item librarySiteItem, manage bool) {
-	ui.Row(c).Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+	key := "recent:" + item.ID
+	if item.SiteID != "" {
+		key = "site:" + item.SiteID
+	}
+	ui.Row(c).Key(key).Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
 		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Label("打开网站 " + item.ID)
 		open.Children(func() {
 			ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {

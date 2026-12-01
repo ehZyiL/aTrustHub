@@ -27,6 +27,94 @@ func TestCommonWebsitesFollowAndroidHome(t *testing.T) {
 	}
 }
 
+func TestWebsiteMenuRetainsIdentityAcrossHistoryReordering(t *testing.T) {
+	for _, action := range []string{"编辑网站", "删除网站"} {
+		t.Run(action, func(t *testing.T) {
+			a := testApp(t)
+			for _, id := range []string{"a", "b"} {
+				if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: id, Name: id, URL: "https://" + id + ".test/"}) {
+					t.Fatal("save")
+				}
+			}
+			tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true); a.libraryDialogs(c) }, 1120, 780)
+			if err := tt.Click("网站操作 a"); err != nil {
+				t.Fatal(err)
+			}
+			a.browserOpened("b", "https://b.test/", "", "b")
+			tt.Frame()
+			// Closing the menu on refresh is also safe; retargeting it is not.
+			if _, visible := tt.Find(action); !visible {
+				return
+			}
+			if err := tt.Click(action); err != nil {
+				t.Fatal(err)
+			}
+			if action == "编辑网站" && a.libraryEditor.id != "a" || action == "删除网站" && a.libraryDeleting != "a" {
+				t.Fatal("website menu retargeted after history reordered its row")
+			}
+		})
+	}
+}
+
+func TestServiceSearchLoginReturnsToPoints(t *testing.T) {
+	a := catalogTestApp(t)
+	for _, point := range a.cfg.Points {
+		a.mgr.Disconnect(point.ID)
+	}
+	a.serviceSearchOpen = true
+	waitDesktopCatalog(t, a)
+	tt := ui.NewTester(a.view, 720, 520)
+	tt.Scroll(400, 350, 0, 10000)
+	tt.Frame()
+	if err := tt.Click("去登录接入点"); err != nil {
+		t.Fatal(err)
+	}
+	if a.serviceSearchOpen || a.tab != 0 {
+		t.Fatal("login action did not exit services search")
+	}
+}
+
+func TestEnabledFilterRetainsEmptyGatewayActions(t *testing.T) {
+	a := catalogTestApp(t)
+	for _, point := range a.mgr.DirectoryVersions() {
+		if point.Count > 0 {
+			a.setAllAppsEnabled(point.ID, false)
+		}
+	}
+	a.serviceFilter = 3
+	waitDesktopCatalog(t, a)
+	tt := ui.NewTester(func(c *ui.Context) { a.gatewayAppsSection(c) }, 1120, 780)
+	for _, point := range a.serviceCatalog.versions {
+		if point.Count == 0 {
+			continue
+		}
+		for _, label := range []string{"网络规则与诊断 " + point.Name, "启用所有 " + point.Name} {
+			if _, ok := tt.Find(label); !ok {
+				t.Errorf("empty gateway lost action %s", label)
+			}
+		}
+	}
+}
+
+func TestRecentWebsiteTiesFollowAndroidIdentityOrder(t *testing.T) {
+	a := catalogTestApp(t)
+	favorite, normal := true, false
+	_, err := a.libraryCommands().ImportAndroid(a.librarySnapshot().Revision, library.LegacyAndroid{Schema: 1, Sites: []library.LegacySite{
+		{ID: "tie-a", Name: "Z recent", URL: "https://tie-a.test/", Favorite: &normal, LastOpened: 42},
+		{ID: "tie-b", Name: "A favorite", URL: "https://tie-b.test/", Favorite: &favorite, LastOpened: 42},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.serviceFilter, a.appQuery = 2, "tie-"
+	tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true) }, 1120, 780)
+	first, okA := tt.Find("打开网站 tie-a")
+	second, okB := tt.Find("打开网站 tie-b")
+	if !okA || !okB || first.Y >= second.Y {
+		t.Fatal("recent timestamp ties must follow identity, independent of favorite or name")
+	}
+}
+
 func TestCommonWebsitesLimitAndHistoryProjection(t *testing.T) {
 	a := catalogTestApp(t)
 	for i := 0; i < 10; i++ {

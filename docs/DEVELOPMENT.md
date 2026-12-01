@@ -428,8 +428,9 @@ GitHub Actions 自动化流水线：
 
 - [build.yml](../.github/workflows/build.yml)：推送 `v*` 标签或手动 `workflow_dispatch` 触发；
   Windows（package-windows + Chocolatey 装 NSIS 出 Setup）、Linux（package-linux）、
-  macOS（`arm64` 用 `macos-latest`，`amd64` 用 `macos-15-intel`，package-mac 出 DMG + tar.gz）
-  及 Android 候选构建并行，最后汇集发布 Release。Intel 构建使用独立 runner 标签，避免两种架构均等待 ARM runner。
+  macOS（`arm64`/`amd64` 均用 `macos-15-intel`，由 `GOARCH` 指定目标，package-mac 出 DMG + tar.gz）
+  及 Android 候选构建并行，最后汇集发布 Release。纯 Go 构建在 Intel runner 上交叉编译 arm64，
+  避开 ARM runner 的容量限制；上传前用 `lipo -verify_arch` 检查主程序、worker 与 relay 的目标架构。
 - [android-core.yml](../.github/workflows/android-core.yml)：`android/**`、`cmd/app-core/**`、`cmd/android-probe/**`、
   `internal/**`、`scripts/android.*`、`packaging/build-inputs.json`、内核子模块等路径的 PR 触发；
   跑共享核心 `-race` 测试、`scripts/test_android.py` 与 `./scripts/android.sh test --variant all`，并上传 APK 与收据。

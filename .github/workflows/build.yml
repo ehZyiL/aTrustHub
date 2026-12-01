@@ -325,7 +325,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-latest
+            runner: macos-15-intel
           - arch: amd64
             runner: macos-15-intel
     steps:
@@ -372,6 +372,21 @@ jobs:
         run: |
           cd connect-hub
           bash ./scripts/package-mac.sh
+
+      - name: 校验 macOS 产物架构
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          case "$TARGET_ARCH" in
+            arm64) macho_arch=arm64 ;;
+            amd64) macho_arch=x86_64 ;;
+            *) exit 1 ;;
+          esac
+          bundle="connect-hub/build/connect-hub-macos-$TARGET_ARCH/Connect Hub.app/Contents/MacOS"
+          for component in connect-hub core/connect-hub-worker core/connect-hub-relay; do
+            lipo -verify_arch "$macho_arch" "$bundle/$component"
+          done
 
       - name: 上传 macOS 产物 (DMG 与便携包)
         uses: actions/upload-artifact@v4

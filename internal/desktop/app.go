@@ -228,9 +228,16 @@ type app struct {
 	appSwitch map[string]*bool
 	// appFilter narrows the workbench to enabled or disabled applications:
 	// "all", "on" or "off". appFilterIndex is the segmented control's choice.
-	appFilter      string
-	appFilterIndex int
-	accessFilter   int
+	appFilter         string
+	appFilterIndex    int
+	serviceCatalog    desktopCatalog
+	serviceSearchOpen bool
+	gatewayGroupsOpen bool
+	catalogSource     int
+	catalogOffset     int
+	catalogDetail     *catalogServiceDetail
+	catalogSources    *catalogSourcesDetail
+	accessFilter      int
 	// appCollapsed remembers which access points' app groups are collapsed
 	// (true = collapsed). A point is expanded by default.
 	appCollapsed map[string]bool

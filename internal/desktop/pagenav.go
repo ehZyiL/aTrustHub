@@ -42,6 +42,7 @@ func (a *app) clampTab() {
 // goTab 切页并离开设置页。设置是页面级的东西：切页就该回到页面本身，
 // 这也是「点设置后再点接入点没反应」的根因所在。
 func (a *app) goTab(page int) {
+	a.serviceSearchOpen = false
 	a.tab = page
 	a.settings.open = false
 	a.invalidate()

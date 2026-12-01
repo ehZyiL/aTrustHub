@@ -37,15 +37,15 @@ func (a *app) allApps() []appEntry {
 
 func (a *app) appCount() int {
 	n := 0
-	for _, v := range a.mgr.Views() {
+	for _, v := range a.mgr.DirectoryVersions() {
 		if v.State == vpn.StateOnline {
-			n += len(v.Apps)
+			n += v.Count
 		}
 	}
 	return n
 }
 
-func (a *app) appsSection(c *ui.Context) {
+func (a *app) gatewayAppsSection(c *ui.Context) {
 	t := c.Theme()
 	all := a.allApps()
 	pageBar(c, "网关资源", fmt.Sprintf("%d 个", len(all)), func() {
@@ -228,6 +228,7 @@ func (a *app) appRow(c *ui.Context, entry appEntry) {
 }
 
 func (a *app) openAppDetail(entry appEntry) {
+	a.catalogDetail = nil
 	a.detailApp = entry.App
 	a.detailPoint = entry.PointName
 	a.detailPointID = entry.PointID
@@ -239,6 +240,10 @@ func (a *app) openAppDetail(entry appEntry) {
 
 func (a *app) appDetailView(c *ui.Context) {
 	if !a.detailOpen {
+		return
+	}
+	if a.catalogDetail != nil {
+		a.catalogServiceDialog(c)
 		return
 	}
 	t := c.Theme()

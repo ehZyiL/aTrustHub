@@ -109,6 +109,7 @@ func (a *app) view(c *ui.Context) {
 	a.logoutView(c)
 	a.quitView(c)
 	a.appDetailView(c)
+	a.catalogSourcesDialog(c)
 	a.authenticationView(c)
 	a.localAppEditorView(c)
 	a.localAppDeleteView(c)
@@ -130,9 +131,9 @@ func accessTabLabel() string {
 
 func appTabLabel(n int) string {
 	if n > 0 {
-		return fmt.Sprintf("网关资源 %d", n)
+		return fmt.Sprintf("内网服务 %d", n)
 	}
-	return "网关资源"
+	return "内网服务"
 }
 
 // gearIcon 是设置入口的齿轮。

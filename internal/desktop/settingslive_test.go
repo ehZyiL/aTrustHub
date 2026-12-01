@@ -17,7 +17,7 @@ func TestNavigationLeavesSettings(t *testing.T) {
 		tab  string
 		want int
 	}{
-		{"切到另一页", 0, "网关资源", 1},
+		{"切到另一页", 0, "内网服务", 1},
 		{"切回当前页", 0, "接入点", 0},
 		{"切到日志页", 0, "访问日志", 2},
 		{"切到本机软件", 0, "本机软件", 3},

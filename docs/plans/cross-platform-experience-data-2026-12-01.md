@@ -10,8 +10,8 @@
 |---|---|---|
 | P0 公共契约 | [library/model.go](../../internal/library/model.go)、URL 和 JSON fixture；[portable.go](../../internal/appcore/portable.go) 白名单接入点投影及离线候选转换 | Kotlin 读取同一 fixture；业务事件 schema；完整双向投影导入验证 |
 | P1 存储与迁移 | `bfb92ff`：Go 事务、迁移器、配置协调与 Android 命令；PC 已接入资料库及启动迁移，失败可重试 | Android Activity/Service 切换到 Go 写入、只读预览、多点置顶与旧写入方退役；迁移错误展示完善 |
-| P2 PC 入口 | `dcc0251` 多点置顶；`122b283` 首页收藏/最近、完整分页、编辑/删除/清空、成功启动统一记最近；本机项目候选匹配和显式关联 | 与 P3 搜索入口集成；三平台真实浏览器与窗口验证 |
-| P3 统一搜索 | [catalog.go](../../internal/catalog/catalog.go) 纯数据索引、来源保留、跨点去重边界、排序/过滤/分页/不完整标记；[测试](../../internal/catalog/catalog_test.go) 与 race 通过 | 接入桌面内网服务页、后台构建/版本失效与操作复核、简单模式搜索入口；Kotlin 共用样例 |
+| P2 PC 入口 | `dcc0251` 多点置顶；`122b283` 首页收藏/最近、完整分页、编辑/删除/清空、成功启动统一记最近；本机项目候选匹配和显式关联；已接 P3 入口 | 三平台真实浏览器与窗口验证 |
+| P3 统一搜索 | [catalog.go](../../internal/catalog/catalog.go) 纯索引；[catalog_view.go](../../internal/desktop/catalog_view.go) 后台构建/版本失效/分页；简单模式入口与多来源服务详情、启停、明确 TCP 检查；[视图测试](../../internal/desktop/catalog_view_test.go)、最小窗口与 race 通过 | Kotlin 共用样例；三平台真实窗口和大量资源实机验收 |
 | P4 业务失败 | 尚未实现业务事件采集和 Android 详情 | 按后文工作包继续 |
 | P5 验收 | 首批共享库、应用服务和 Android 命令层单测及 race 通过；Go build/vet、内核测试、workeripc/vpn race、protogen 通过；Android 脚本 20 项测试通过 | 全量 Go 测试仍在原有 `TestLANSharePanelRecommendsTheReachableAdapter` 失败（选择宿主虚拟网桥）；Android 全门禁仍因工具链 `go1.27.4-X:nodwarf5` 被拒；Kotlin/设备/三端真实窗口尚未验证 |
 

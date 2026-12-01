@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/appcore"
+	"github.com/ehzyil/connect-hub/internal/catalog"
 	"github.com/ehzyil/connect-hub/internal/library"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/vpn"
@@ -17,6 +18,7 @@ type librarySiteItem struct {
 	ID, SiteID, Name, URL, PointRef string
 	Favorite                        bool
 	LastOpenedAt                    int64
+	Services                        []catalog.Service
 }
 
 func librarySiteItems(d library.Document, recent bool) []librarySiteItem {
@@ -130,6 +132,10 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 	ui.Column(c).Gap(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, "我的网站").FontSize(14).Bold()
+			if !complete && ui.Button(c, "搜索网站和服务").FontSize(12).Clicked() {
+				a.serviceSearchOpen = true
+				a.settings.open = false
+			}
 			if ui.Button(c, "收藏").Label("显示收藏网站").FontSize(12).Clicked() {
 				a.libraryRecent = false
 				a.libraryListPage = 0
@@ -321,7 +327,9 @@ func (a *app) libraryOpenDialog(c *ui.Context) {
 			}
 			for _, launcher := range launchers {
 				if ui.Button(c, "使用项目："+launcher.Name).Label("使用网站项目 " + launcher.ID).Clicked() {
-					a.startLocalApp(launcher.ID)
+					if a.libraryWebsiteAllowed(item, launcher.PointID) {
+						a.startLocalApp(launcher.ID)
+					}
 					o.open = false
 				}
 			}

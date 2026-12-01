@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ehzyil/connect-hub/internal/appcore"
+	"github.com/ehzyil/connect-hub/internal/catalog"
 	"github.com/ehzyil/connect-hub/internal/library"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 )
@@ -61,6 +62,9 @@ func (a *app) browserOpened(name, rawURL, pointID, siteID string, organization .
 // openLibraryWebsite uses the chosen local route without changing the saved
 // site's organizational association. PointRef itself is never an egress rule.
 func (a *app) openLibraryWebsite(item librarySiteItem, selectedPointID string) {
+	if !a.libraryWebsiteAllowed(item, selectedPointID) {
+		return
+	}
 	v, ok := a.mgr.View(selectedPointID)
 	if !ok || v.State != vpn.StateOnline {
 		a.setToast("请先连接所选接入点")
@@ -77,6 +81,26 @@ func (a *app) openLibraryWebsite(item librarySiteItem, selectedPointID string) {
 		return
 	}
 	a.browserOpened(item.Name, item.URL, pointID, item.SiteID, item.PointRef)
+}
+
+func (a *app) libraryWebsiteAllowed(item librarySiteItem, pointID string) bool {
+	if !a.catalogWebAllowed(catalog.Entry{Services: item.Services}) {
+		return false
+	}
+	// Also protect homepage/project actions after the search dialog has closed.
+	// A URL association is only a convenience gate, never a route permission.
+	view, ok := a.mgr.View(pointID)
+	if !ok {
+		a.setToast("接入点已变化，请重新选择")
+		return false
+	}
+	for _, service := range view.Apps {
+		if publishedServiceURL(service) == item.URL && !a.appEnabled(pointID, service.ID) {
+			a.setToast("关联服务未启用，请先在服务详情中启用代理")
+			return false
+		}
+	}
+	return true
 }
 
 func (a *app) launchWebsite(name, target, pointID, siteID string, launch func() error) error {

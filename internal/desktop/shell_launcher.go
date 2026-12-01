@@ -250,6 +250,10 @@ func (a *app) launcherBody(c *ui.Context) {
 		a.settingsPage(c)
 		return
 	}
+	if a.serviceSearchOpen {
+		a.appsSection(c)
+		return
+	}
 	switch a.tab {
 	case 1:
 		a.appsSection(c)

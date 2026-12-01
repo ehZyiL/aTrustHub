@@ -64,7 +64,7 @@ func testApp(t *testing.T) *app {
 		t.Fatal(err)
 	}
 	// 界面用例的基线是完整模式：简单模式是空配置的默认值（见
-	// model.DefaultSettings），而这里绝大多数用例按完整模式的四页布局写断言。
+	// model.DefaultSettings），而这里绝大多数用例按完整模式布局写断言。
 	// 需要简单模式的用例自己调 setSimpleMode，见 simplemode_test.go。
 	if _, err := st.Update(func(cfg *model.Config) error {
 		cfg.Settings.SimpleMode = false
@@ -547,7 +547,7 @@ func TestSetAllAppsEnabled(t *testing.T) {
 
 func TestAccessLogFiltersAndClearsAccessOnly(t *testing.T) {
 	a := testApp(t)
-	a.tab = 2
+	a.openLogs(logCategoryAccess)
 	a.bus.Add("app", "运行日志")
 	a.bus.Add(vpn.AccessOK, "访问成功的记录")
 	a.bus.Add(vpn.AccessFail, "访问失败的记录")
@@ -563,19 +563,19 @@ func TestAccessLogFiltersAndClearsAccessOnly(t *testing.T) {
 	if tt.HasText("访问成功的记录") || !tt.HasText("访问失败的记录") {
 		t.Fatal("按失败筛选后，应该只显示失败的访问记录")
 	}
-	if err := tt.Click("清空"); err != nil {
+	if err := tt.Click("清空筛选结果"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	remaining := a.bus.Tail(0)
-	if len(remaining) != 1 || remaining[0].Source != "app" || !tt.HasText("还没有访问记录") {
-		t.Fatalf("清空访问记录时应保留运行日志：%+v", remaining)
+	if len(remaining) != 2 || remaining[0].Source != "app" || remaining[1].Source != vpn.AccessOK || !tt.HasText("没有符合筛选条件的记录") {
+		t.Fatalf("清空失败筛选时应保留运行日志和成功访问：%+v", remaining)
 	}
 }
 
 func TestAccessLogKeepsUnifiedEntryVisible(t *testing.T) {
 	a := testApp(t)
-	a.tab = 2
+	a.openLogs(logCategoryAccess)
 	tt := ui.NewTester(a.view, 720, 520)
 	checkFooter := func(state string, height float32) {
 		t.Helper()
@@ -611,7 +611,10 @@ func TestAccessLogKeepsUnifiedEntryVisible(t *testing.T) {
 		t.Fatal("成功筛选应显示无结果提示")
 	}
 	checkFooter("筛选无结果", 520)
-	if err := tt.Click("清空"); err != nil {
+	if err := tt.Click("全部结果"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("清空筛选结果"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("还没有访问记录") {

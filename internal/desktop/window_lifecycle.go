@@ -72,7 +72,7 @@ func (a *app) start() {
 	}
 	log.SetOutput(a.bus.Writer("zju"))
 	a.bus.SetNotify(a.onLogEvent)
-	go a.tailAccessLog()
+	a.tunLogsDone = a.startTUNLogTail(a.tickersStop)
 	a.mgr.SetDataDir(a.dir)
 	// 上一轮如果被强杀，root helper 可能还占着 127.0.0.1:53。
 	a.cleanupStaleHelper()
@@ -152,7 +152,7 @@ func (a *app) start() {
 				a.tunLogf("旧版 TUN 巡检：on=%v pending=%v 已建=%q 当前=%q", a.tunOn.Load(), a.tunPending.Load(), func() string { s, _ := a.tunPointsA.Load().(string); return s }(), a.onlineSnapshot())
 				// 重绘统计：验证「隐藏时重绘 0 次」不用靠感觉。
 				fast, slow, draws, coalesced, gated := a.redrawCounts()
-				a.tunLogf("重绘统计：共 %d 帧（快 %d / 慢 %d），合并 %d 条，隐藏丢弃 %d 条",
+				a.appLogf("重绘统计：共 %d 帧（快 %d / 慢 %d），合并 %d 条，隐藏丢弃 %d 条",
 					draws, fast, slow, coalesced, gated)
 			}
 		}
@@ -198,7 +198,7 @@ func (a *app) createWindow() {
 	a.win.OnMinimize(a.onWindowMinimized)
 	a.win.OnRestore(a.onWindowRestored)
 	a.win.OnClose(func(e *mygo.CloseEvent) {
-		a.tunLogf("OnClose: quitRequested=%v", a.quitRequested.Load())
+		a.appLogf("OnClose: quitRequested=%v", a.quitRequested.Load())
 		if a.quitRequested.Load() {
 			return
 		}
@@ -236,6 +236,10 @@ func (a *app) shutdown() {
 		if a.tickersStop != nil {
 			close(a.tickersStop)
 			a.tickersStop = nil
+		}
+		if a.tunLogsDone != nil {
+			<-a.tunLogsDone
+			a.tunLogsDone = nil
 		}
 		// 先把排队的重绘停掉：窗口马上要销毁，别再排新的帧。
 		a.stopPainting()

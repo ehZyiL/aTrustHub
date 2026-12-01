@@ -29,7 +29,7 @@ func (a *app) cdpLoginCallback(ctx context.Context, point *model.AccessPoint, lo
 	}
 	name := point.Name
 	logf := func(format string, args ...any) {
-		a.tunLogf("[%s] "+format, append([]any{name}, args...)...)
+		a.appLogf("[%s] "+format, append([]any{name}, args...)...)
 	}
 	if !a.browserLoginMu.TryLock() {
 		return "", errors.New("已经在用浏览器登录，请在弹出的窗口里完成")
@@ -460,9 +460,9 @@ func (a *app) clearBrowserLoginProfile(pointID string) {
 	closeLoginBrowser(a.dir, pointID)
 	base := filepath.Join(a.dir, "browser", pointID)
 	if err := os.RemoveAll(base); err != nil {
-		a.tunLogf("清除浏览器登录数据失败：%v", err)
+		a.appLogf("清除浏览器登录数据失败：%v", err)
 	} else {
-		a.tunLogf("已清除该接入点的浏览器登录数据（cookie / localStorage）")
+		a.appLogf("已清除该接入点的浏览器登录数据（cookie / localStorage）")
 	}
 	// 重试时会让临时配置目录，一并清掉。
 	if matches, err := filepath.Glob(base + "-*"); err == nil {

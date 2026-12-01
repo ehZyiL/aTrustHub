@@ -467,10 +467,17 @@ GitHub Actions 自动化流水线：
 
 ### 5. Linux/macOS 上双击启动「什么都没发生」
 - **原因**：桌面版把自身 stdout/stderr 重定向进了配置目录，终端里看不到任何输出；真正的死因在日志里。
+
 - **对策**：先看 `<配置目录>/stderr.log` 与 `app.log`（Linux 为 `~/.config/connect-hub/`，
   macOS 为 `~/Library/Application Support/connect-hub/`，可用 `CONNECT_HUB_HOME` 覆盖）。
   `panic:` 之后的堆栈就是崩溃点；没有 panic 但仍退出，则检查 `app.log` 最后一行是否停在
   「窗口就绪」之前（多半是单实例锁被占：`pgrep -ax connect-hub`）。
+
+桌面日志界面现统一在「设置 → 日志」，实现见 `internal/desktop/logs_unified.go`。
+`vpn.AccessOK/AccessFail`（`访问/访问失败`）来源显示连接结果；`capture/tun` 显示接管状态和旧助手诊断，其余来源归入运行。
+应用接管状态原本写入 `app.log`，旧「接管日志」入口却只检查 `tun.log`，会错误提示没有日志；现入口直接定位接管分类。
+`tunlog_tail.go` 跟读旧助手三个文件，启动时跳过旧内容，完整行后才发布，检测替换/截断并在退出时停读；读取错误也进入接管分类。
+回归命令：`go test ./internal/desktop -run 'Test(CaptureLogShortcut|UnifiedLog|LogFileTail|TUNLogTail)'`。界面清空只删内存筛选结果，不删除磁盘文件。
 
 ### 6. 退出时要求确认、`kill` 之后进程还在
 - **原因**：`OnBeforeQuit` 里有「确认退出」流程，防止带 VPN 时误退；信号只触发询问，不会跳过对话框。

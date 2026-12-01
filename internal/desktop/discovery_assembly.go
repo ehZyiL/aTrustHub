@@ -10,7 +10,7 @@ import (
 // the UI thread on its next frame.
 func (a *app) setupLANDiscovery() {
 	d := &lanDiscovery{}
-	logf := func(format string, args ...any) { a.tunLogf("局域网发现："+format, args...) }
+	logf := func(format string, args ...any) { a.appLogf("局域网发现："+format, args...) }
 	emit := func(s discovery.Snapshot) {
 		d.mu.Lock()
 		if !d.shutDown && d.browsing && (d.pending == nil || s.Generation >= d.pending.Generation) {

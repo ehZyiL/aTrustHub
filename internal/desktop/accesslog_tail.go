@@ -1,13 +1,8 @@
 package desktop
 
 import (
-	"bufio"
-	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/ehzyil/connect-hub/internal/vpn"
 )
@@ -24,53 +19,6 @@ type accessRecord struct {
 // accessLogPath is where the TUN helper appends its access records.
 func (a *app) accessLogPath() string {
 	return filepath.Join(a.dir, "tun-access.log")
-}
-
-// tailAccessLog follows the helper's access log and republishes each record as
-// a regular access-log entry, so the access log keeps working in TUN mode.
-func (a *app) tailAccessLog() {
-	var offset int64
-	var lastSize int64 = -1
-	for {
-		time.Sleep(time.Second)
-		path := a.accessLogPath()
-		st, err := os.Stat(path)
-		if err != nil {
-			continue
-		}
-		// A new TUN session truncates the file: start over.
-		if st.Size() < lastSize {
-			offset = 0
-		}
-		lastSize = st.Size()
-		if st.Size() == offset {
-			continue
-		}
-		f, err := os.Open(path)
-		if err != nil {
-			continue
-		}
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			f.Close()
-			continue
-		}
-		r := bufio.NewReader(f)
-		for {
-			line, err := r.ReadString('\n')
-			if len(line) > 0 {
-				offset += int64(len(line))
-				line = line[:len(line)-1]
-				var rec accessRecord
-				if json.Unmarshal([]byte(line), &rec) == nil {
-					a.publishAccess(rec)
-				}
-			}
-			if err != nil {
-				break
-			}
-		}
-		f.Close()
-	}
 }
 
 // publishAccess turns one helper record into an access-log line.

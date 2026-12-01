@@ -212,7 +212,7 @@ func (a *app) syncLANDiscovery() {
 	}
 	if err := ann.Validate(); err != nil {
 		// A share that cannot be described correctly is not announced at all.
-		a.tunLogf("局域网发现：公告不可用：%v", err)
+		a.appLogf("局域网发现：公告不可用：%v", err)
 		d.pub.Clear()
 		return
 	}

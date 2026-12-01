@@ -11,7 +11,7 @@ type pageRef struct {
 }
 
 // pages 是当前模式下顶栏的段。简单模式下为单页面应用，不需要顶部分段 Tab；
-// 完整模式下保留四段。
+// 完整模式下保留三段，日志统一放在设置中。
 func (a *app) pages() []pageRef {
 	if a.simpleMode() {
 		return nil
@@ -19,7 +19,6 @@ func (a *app) pages() []pageRef {
 	return []pageRef{
 		{Tab: 0, Label: "接入点"},
 		{Tab: 1, Label: appTabLabel(a.appCount())},
-		{Tab: 2, Label: accessTabLabel()},
 		{Tab: 3, Label: "本机软件"},
 	}
 }

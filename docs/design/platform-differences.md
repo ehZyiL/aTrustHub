@@ -79,11 +79,11 @@
 | 网站入口 | 简单/完整模式有收藏/最近与分页管理、统一搜索；多个本机启动项目可选择 | 收藏、最近使用、临时地址；首页展示常用网站，数据来自共同资料库 |
 | 浏览器 | 启动本机 Chrome / Edge / Chromium，使用代理和独立配置目录 | 用户选择外部浏览器；校验实际接管范围，允许明确确认后调整范围并打开 |
 | 业务访问记录 | 原有成功 / 失败筛选、实际出口和路由详情；另装配共同结构化采集器 | 连接页最近三条受管失败、完整详情与切换后成功记录；内存有界缓存、清空/重启/缺口提示、当前接入点操作；不推断 HTTP、TLS 或包名，待设备验证 |
-| 操作诊断 | 运行日志、TUN 日志、复制入口 | 最多 200 条，中文说明、聚合、严重级、失败筛选；导出原始 `time/operation/code` 到下载目录 |
+| 操作诊断 | 设置内统一分类日志：全部/访问/运行/TUN 与接管；按筛选复制或清空窗口缓存，保留文件日志 | 最多 200 条，中文说明、聚合、严重级、失败筛选；导出原始 `time/operation/code` 到下载目录 |
 
 依据：[桌面资源](../../internal/desktop/apps_view.go)、[策略界面](../../internal/desktop/routeview.go)、
 [桌面磁贴](../../internal/desktop/dashboard_simple.go#L93)、[代理浏览器](../../internal/desktop/browser.go#L22)、
-[业务日志](../../internal/desktop/access_view.go)、[Android 资源快照](../../internal/androidcore/resources.go#L50)、
+[分类日志与路由详情](../../internal/desktop/logs_unified.go)、[Android 资源快照](../../internal/androidcore/resources.go#L50)、
 [服务检查](../../internal/androidcore/service_probe.go)、[预览字段](../../internal/androidcore/preview.go)、
 [服务页面](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/ServicesPage.kt)、
 [浏览器范围调整](../../android/app/src/main/java/io/github/ehzyil/connecthub/ui/WebsiteLauncher.kt)、
@@ -122,7 +122,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 
 | 能力 | 桌面 | Android |
 |---|---|---|
-| 主导航 | 完整模式四页，另有简单模式 | 连接 / 内网服务 / 设置三页 |
+| 主导航 | 完整模式三页（接入点/内网服务/本机软件），日志合并至设置；另有简单模式 | 连接 / 内网服务 / 设置三页 |
 | 设置 | 通用、网络与接管、日志、关于；Windows 额外提供维护 | 连接与恢复、外观、诊断、开发工具入口 |
 | 本机软件项目 | 代理浏览器、TCP 转发；Windows / Linux 额外支持软件 TCP 接管 | 不提供桌面软件启动与端口转发项目 |
 | 常用接入点置顶 | 多个置顶；离线快捷连接，在线去重；视图测试通过，实机待验 | 已接入多个置顶，旧单置顶自动迁移；核心保存、界面按共同规则排序，实机待验 |

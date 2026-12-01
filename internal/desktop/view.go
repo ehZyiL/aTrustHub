@@ -29,8 +29,8 @@ func (a *app) describeProgress() string {
 // 滚动区：ScrollbarInsets(8,6,8,4)（弹窗正文用 6）；滑块 8 DIP、悬停才显示。
 // 弹窗：dialogHeader + dialogFooter + 三档宽度，正文高度用 dialogBodyHeight 兜底。
 
-// pageShortcuts 是 ⌘1–⌘4 对应的四个页面，顺序与分段导航一致。
-var pageShortcuts = []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4}
+// pageShortcuts 的顺序与分段导航一致，日志从设置进入。
+var pageShortcuts = []ui.Key{ui.Key1, ui.Key2, ui.Key3}
 
 func (a *app) view(c *ui.Context) {
 	// 主线程上用框架的可见性校正门控标记：藏在托盘时不再重建整树。
@@ -57,7 +57,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	root.OnShortcut(ui.Cmd, ui.KeyN, a.openNewEditor)
 	root.OnShortcut(ui.Cmd, ui.KeyR, func() { a.mgr.ConnectAll(false) })
-	// ⌘1–⌘n 跳到顶栏对应的段：简单模式下只有两段，键位跟着段走。
+	// ⌘1–⌘n 跳到顶栏对应的段；简单模式不注册页面快捷键。
 	for i, ref := range a.pages() {
 		if i >= len(pageShortcuts) {
 			break
@@ -75,10 +75,8 @@ func (a *app) view(c *ui.Context) {
 			a.lanShareStrip(c)
 		}
 		a.launcherBody(c)
-		if !a.settings.open {
-			if !a.simpleMode() {
-				a.envStrip(c)
-			}
+		if !a.simpleMode() && (!a.settings.open || a.logViewsVisible()) {
+			a.envStrip(c)
 		}
 	})
 	// Esc 从设置页返回，和关闭弹窗的习惯一致。
@@ -95,7 +93,9 @@ func (a *app) view(c *ui.Context) {
 		ui.Modal(c, &a.routeDetailOpen, func() {
 			ui.Column(c).Width(dialogWide).Gap(10).Children(func() {
 				dialogHeader(c, "连接路由详情", "这一条请求为什么选了这个出口")
-				ui.Text(c, a.routeDetail).FontSize(13).Wrap()
+				ui.Scroll(c).Height(a.dialogBodyHeight(300)).ScrollbarInsets(6, 2, 6, 0).Children(func() {
+					ui.Text(c, a.routeDetail).FontSize(13).Wrap()
+				})
 				dialogFooter(c, func() {
 					ui.Row(c).Grow(1)
 					if ui.Button(c, "关闭详情").FontSize(11).Clicked() {
@@ -124,10 +124,6 @@ func (a *app) view(c *ui.Context) {
 }
 
 // qrCard was removed: WeCom's QR login now uses a WebView popup.
-
-func accessTabLabel() string {
-	return "访问日志"
-}
 
 func appTabLabel(n int) string {
 	if n > 0 {

@@ -146,7 +146,7 @@ func (a *app) acceptGatewayCertificate() {
 			d.err = "保存证书失败：" + err.Error()
 			return
 		}
-		a.tunLogf("已更新「%s」的网关证书信任，准备重新连接", logField(d.name))
+		a.appLogf("已更新「%s」的网关证书信任，准备重新连接", logField(d.name))
 		a.mgr.Connect(d.pointID)
 	}
 	d.open = false

@@ -37,7 +37,7 @@ func (a *app) credentials(id string) (vpn.Credentials, error) {
 			if errors.Is(err, errWeComLocalUnavailable) && point != nil && browserExecutable() != "" {
 				// 客户端只把本地桥开放给浏览器，本程序直接连会被重置；这时
 				// 交给真实浏览器，页面自己会去敲本地桥并弹确认框。
-				a.tunLogf("[%s] 本地企业微信认证不可用，改用系统浏览器完成", name)
+				a.appLogf("[%s] 本地企业微信认证不可用，改用系统浏览器完成", name)
 				return a.cdpLoginCallback(ctx, point, loginURL)
 			}
 			return cb, err

@@ -46,9 +46,7 @@ func (a *app) setupResourceTUN() {
 				port = "0"
 			}
 			return suspendProxyForResourceTUN(a.dir, net.JoinHostPort("127.0.0.1", port), func(message string) {
-				if a.bus != nil {
-					a.bus.Add("app", message)
-				}
+				a.tunLogf("%s", message)
 			})
 		}, Changed: func() {
 			view := a.resourceTUN.View()
@@ -63,8 +61,8 @@ func (a *app) setupResourceTUN() {
 			changed := message != "" && message != lastMessage
 			lastMessage = message
 			notifyMu.Unlock()
-			if changed && a.bus != nil {
-				a.bus.Add("app", message)
+			if changed {
+				a.tunLogf("%s", message)
 			}
 			if changed && view.Error != "" {
 				// 启动或接管失败要主动告知，不能只躺在设置页的状态行里。

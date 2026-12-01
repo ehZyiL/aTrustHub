@@ -209,8 +209,8 @@ func TestPageNavSimpleMode(t *testing.T) {
 		t.Fatal("完整模式应渲染导航容器")
 	}
 	pages := a.pages()
-	if len(pages) != 4 || pages[0].Label != "接入点" || pages[3].Tab != 3 {
-		t.Fatalf("完整模式应当是四段 0..3，实际 %+v", pages)
+	if len(pages) != 3 || pages[0].Label != "接入点" || pages[2].Tab != 3 {
+		t.Fatalf("完整模式应当是接入点、内网服务、本机软件三段，实际 %+v", pages)
 	}
 	a.setSimpleMode(true)
 	pages = a.pages()

@@ -61,14 +61,9 @@ func (a *app) statusBanner(c *ui.Context, views []vpn.View) {
 // recentFailures 把最近几条失败放到首屏卡片下面：首屏下半屏不再空着，
 // 需要处理的事一看就能去日志里查。
 //
-// 日志入口按模式走：简单模式没有「访问日志」页，落到设置页的日志分区，
-// 否则会跳到一个导航里不存在的页面。
+// 两种模式都进入设置中的访问分类。
 func (a *app) recentFailures(c *ui.Context) {
-	if a.simpleMode() {
-		a.recentFailuresFor(c, func() { a.openSettingsAt(settingLogs) })
-		return
-	}
-	a.recentFailuresFor(c, func() { a.tab = 2 })
+	a.recentFailuresFor(c, func() { a.openLogs(logCategoryAccess) })
 }
 
 // recentFailuresFor 是同一块面板的可换动作版本。
@@ -294,154 +289,10 @@ func (a *app) pointAction(c *ui.Context, v vpn.View) {
 		// password logs in by itself, WeCom opens the QR popup, single
 		// sign-on needs the browser.
 		if ui.PrimaryButton(c, "登录").Label("登录 " + v.Name).FontSize(12).Clicked() {
-			a.tunLogf("登录点击：%s（%s）", v.Name, v.ID)
+			a.appLogf("登录点击：%s（%s）", v.Name, v.ID)
 			a.mgr.Connect(v.ID)
 		}
 	}
-}
-
-func (a *app) logPanel(c *ui.Context) {
-	t := c.Theme()
-	// 复制拿全部，排版只取最近 60 行：跑流量时日志每秒几十条，
-	// 把 200 行全排版一遍的代价比它看起来贵得多。
-	all := a.bus.Tail(logCopyLimit)
-	entries := lastEntries(all, logRenderLimit)
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			summary := fmt.Sprintf("最近 %d 条", len(entries))
-			if len(all) > len(entries) {
-				summary = fmt.Sprintf("显示最近 %d 条，共 %d 条", len(entries), len(all))
-			}
-			ui.Text(c, summary).FontSize(11).
-				TextColor(t.TextMuted)
-			ui.Row(c).Grow(1)
-			if ui.Button(c, "复制全部").Label("复制全部日志").FontSize(11).Clicked() {
-				var b strings.Builder
-				for _, e := range all {
-					fmt.Fprintf(&b, "%s [%s] %s\n", e.At.Format("15:04:05"), e.Source, e.Line)
-				}
-				a.copyText(b.String())
-			}
-			if ui.Button(c, "清空").FontSize(11).Clicked() {
-				a.bus.Clear()
-			}
-		})
-		box := ui.Scroll(c).Height(180).Radius(12).Border(1, t.Border).
-			Background(t.Surface).Padding(10).ScrollbarInsets(6, 6, 6, 6)
-		box.Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				if len(entries) == 0 {
-					ui.Text(c, "还没有日志。登录、断开和连接失败都会记在这里。").
-						FontSize(11).TextColor(t.TextMuted)
-					return
-				}
-				for _, e := range entries {
-					ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-						ui.Text(c, e.At.Format("15:04:05")).Font("monospace").
-							FontSize(11).TextColor(t.TextMuted)
-						ui.Text(c, "["+e.Source+"]").Font("monospace").FontSize(11).
-							TextColor(t.Accent)
-						// 单行省略 + 悬停看全文：换行排版在长日志上是主要开销。
-						ui.Text(c, e.Line).Font("monospace").FontSize(11).
-							TextColor(t.Text).Grow(1).Ellipsis("…").Tooltip(e.Line)
-					})
-				}
-			})
-		})
-	})
-}
-
-// accessSection shows the access log tab: each proxied target with the
-// access point and application it went through.
-func (a *app) accessSection(c *ui.Context) {
-	t := c.Theme()
-	var entries []vpn.LogEntry
-	var succeeded, failed int
-	for _, e := range a.bus.Tail(600) {
-		switch e.Source {
-		case vpn.AccessOK:
-			succeeded++
-		case vpn.AccessFail:
-			failed++
-		default:
-			continue
-		}
-		entries = append(entries, e)
-	}
-	pageBar(c, "访问日志", fmt.Sprintf("%d 条", len(entries)), func() {
-		if ui.Button(c, "复制全部").FontSize(12).Clicked() {
-			var b strings.Builder
-			for _, e := range entries {
-				mark := "✔"
-				if e.Source == vpn.AccessFail {
-					mark = "✘"
-				}
-				fmt.Fprintf(&b, "%s %s %s\n", e.At.Format("15:04:05"), mark, e.Line)
-			}
-			a.copyText(b.String())
-		}
-		if ui.Button(c, "清空").FontSize(12).Clicked() {
-			a.bus.ClearAccess()
-			entries = nil
-			succeeded, failed = 0, 0
-		}
-	})
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Segmented(c, &a.accessFilter, "全部", "成功", "失败").Label("筛选访问结果")
-		ui.Text(c, fmt.Sprintf("成功 %d · 失败 %d", succeeded, failed)).FontSize(12).TextColor(t.TextMuted)
-	})
-	// 无结果时也保留占满剩余空间的正文，避免底栏随列表收起。
-	scroll := ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(8, 6, 8, 4)
-	scroll.Children(func() {
-		if len(entries) == 0 {
-			noResults(c, "还没有访问记录", "启动本机项目或通过接入点访问内网后，连接结果会显示在这里。")
-			return
-		}
-		if (a.accessFilter == 1 && succeeded == 0) || (a.accessFilter == 2 && failed == 0) {
-			noResults(c, "没有符合筛选条件的记录", "切换到全部可以查看其他访问记录。")
-			return
-		}
-		box := ui.Column(c).Padding(0, 10).Radius(8).Border(1, t.Border).
-			Background(t.Surface)
-		box.Children(func() {
-			ui.Column(c).Children(func() {
-				first := true
-				for i := len(entries) - 1; i >= 0; i-- {
-					e := entries[i]
-					ok := e.Source == vpn.AccessOK
-					if (a.accessFilter == 1 && !ok) || (a.accessFilter == 2 && ok) {
-						continue
-					}
-					if !first {
-						ui.Divider(c)
-					}
-					first = false
-					ui.Row(c).Padding(7, 2).Gap(8).AlignItems(ui.Start).Children(func() {
-						ui.Text(c, e.At.Format("15:04:05")).Font("monospace").
-							FontSize(11).TextColor(t.TextMuted)
-						tone, result := t.Danger, "失败"
-						if ok {
-							tone, result = t.Success, "成功"
-						}
-						ui.Text(c, result).FontSize(12).TextColor(tone)
-						ui.Text(c, e.Line).FontSize(12).
-							TextColor(t.Text).Grow(1).Wrap()
-						if e.Route != nil && ui.Button(c, "详情").Label("路由详情 "+e.Line).FontSize(11).Clicked() {
-							a.routeDetail = e.Route.Detail()
-							a.routeDetailOpen = true
-						}
-					})
-				}
-			})
-		})
-	})
-}
-
-func logLabel(open bool) string {
-	if open {
-		return "收起运行日志"
-	}
-	return "查看运行日志"
 }
 
 // stateBadge draws a status as a tinted pill: the same hue as

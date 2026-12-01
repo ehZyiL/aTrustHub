@@ -11,7 +11,7 @@ import (
 // the Dock icon back on macOS.
 func (a *app) showWindow() {
 	if a.win == nil || a.win.IsDestroyed() {
-		a.tunLogf("showWindow: 重建主窗口")
+		a.appLogf("showWindow: 重建主窗口")
 		a.createWindow()
 	}
 	a.showFromTray()

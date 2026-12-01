@@ -71,6 +71,9 @@ func TestExternalProxyReplacementReleasesStaleSwitchAndPreservesSettings(t *test
 				for _, entry := range a.bus.Tail(20) {
 					if strings.Contains(entry.Line, "本应用已停止管理该设置") {
 						logged = entry.Line
+						if logEntryCategory(entry) != logCategoryCapture {
+							t.Fatal("proxy ownership loss must appear in capture logs")
+						}
 					}
 				}
 				if !strings.Contains(logged, "socks=127.0.0.1:7890") {

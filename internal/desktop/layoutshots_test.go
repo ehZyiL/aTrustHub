@@ -48,7 +48,9 @@ func TestLayoutShots(t *testing.T) {
 
 	shot("01-points", 0, false, 1120, 780)
 	shot("02-resources", 1, false, 1120, 780)
-	shot("03-access", 2, false, 1120, 780)
+	a.openLogs(logCategoryAccess)
+	shot("03-access", 0, false, 1120, 780)
+	a.settings.open = false
 	shot("04-localapps", 3, false, 1120, 780)
 	shot("05-points-narrow", 0, false, 880, 560)
 	shot("06-localapps-narrow", 3, false, 880, 560)
@@ -57,7 +59,9 @@ func TestLayoutShots(t *testing.T) {
 	shot("09-resources-dark", 1, true, 1120, 780)
 	shot("25-points-min", 0, false, 720, 520)
 	shot("26-resources-min", 1, false, 720, 520)
-	shot("27-access-dark", 2, true, 880, 560)
+	a.openLogs(logCategoryAccess)
+	shot("27-access-dark", 0, true, 880, 560)
+	a.settings.open = false
 	shot("28-localapps-min", 3, false, 720, 520)
 
 	a.openLocalAppEditor(a.cfg.LocalApps[0].ID)
@@ -112,7 +116,9 @@ func TestLayoutShots(t *testing.T) {
 	a.bus.ClearAccess()
 	a.sysProxyOn.Store(false)
 	a.mgr.Start()
-	shot("30-access-empty", 2, false, 880, 560)
+	a.openLogs(logCategoryAccess)
+	shot("30-access-empty", 0, false, 880, 560)
+	a.settings.open = false
 	a.cfg.Settings.SimpleMode = true
 	shot("32-simple-multi", 0, false, 720, 520)
 	t.Logf("shots dir: %s", out)

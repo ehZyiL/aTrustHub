@@ -18,7 +18,7 @@ func (a *app) setupTray() {
 	}
 	icon := loadAppIconPNG()
 	if len(icon) == 0 {
-		a.tunLogf("托盘不可用：没有找到 icon.png，关窗将直接退出")
+		a.appLogf("托盘不可用：没有找到 icon.png，关窗将直接退出")
 		return
 	}
 	tray, err := mygo.NewTray(mygo.TrayOptions{
@@ -37,7 +37,7 @@ func (a *app) setupTray() {
 	if err != nil {
 		// 没有 libayatana-appindicator3，或面板没有 StatusNotifierWatcher
 		// （GNOME 需要 AppIndicator 扩展）：藏起来就再也叫不回来。
-		a.tunLogf("托盘不可用：%v；关窗将直接退出", err)
+		a.appLogf("托盘不可用：%v；关窗将直接退出", err)
 		return
 	}
 	tray.OnClick(a.showWindow)

@@ -79,7 +79,7 @@ func (a *app) resumeLANShare() {
 		return
 	}
 	if err := a.lanShare.Restore(context.Background()); err != nil {
-		a.tunLogf("局域网分享恢复：%v", err)
+		a.appLogf("局域网分享恢复：%v", err)
 	}
 	// Verify any rule left from the previous run before this run relies on it:
 	// an unverified rule is either reused (same share, same scope) or removed.
@@ -104,7 +104,7 @@ func (a *app) shutdownLANShare() {
 	a.cancelPendingFirewallOps()
 	a.reconcileLanShareFirewall(a.lanShareViewState())
 	if !a.awaitFirewallIdle(relayfirewall.FirewallShutdownBudget) {
-		a.tunLogf("局域网分享：防火墙规则清理未在退出前完成，已保留待处理记录")
+		a.appLogf("局域网分享：防火墙规则清理未在退出前完成，已保留待处理记录")
 	}
 }
 

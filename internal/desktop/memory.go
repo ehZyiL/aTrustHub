@@ -149,9 +149,9 @@ func (a *app) trimMemory() {
 	}
 	after := residentBytes()
 	if before > 0 && after > 0 {
-		a.tunLogf("窗口不在前台 %s 且无流量，已修剪工作集：常驻 %.1f MB → %.1f MB",
+		a.appLogf("窗口不在前台 %s 且无流量，已修剪工作集：常驻 %.1f MB → %.1f MB",
 			trimHiddenFor, float64(before)/(1<<20), float64(after)/(1<<20))
 		return
 	}
-	a.tunLogf("窗口不在前台 %s 且无流量，已修剪工作集", trimHiddenFor)
+	a.appLogf("窗口不在前台 %s 且无流量，已修剪工作集", trimHiddenFor)
 }

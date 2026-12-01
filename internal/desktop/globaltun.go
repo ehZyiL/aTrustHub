@@ -53,13 +53,10 @@ func shQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// startGlobalTUN launches the bundled ZJU-Connect TUN engine as root, using
-// the session already saved by the GUI (cookies + resource data), so no
-// second login is needed. It creates a utun, adds routes and hijacks DNS.
-// tunLogf writes a diagnostic line about the TUN helper to the app log.
+// tunLogf records capture lifecycle messages in the shared log bus and app.log.
 func (a *app) tunLogf(format string, args ...any) {
 	if a.bus != nil {
-		a.bus.Add("app", fmt.Sprintf(format, args...))
+		a.bus.Add(logCaptureSource, fmt.Sprintf(format, args...))
 	}
 }
 

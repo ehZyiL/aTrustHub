@@ -166,11 +166,21 @@ func (b *LogBus) Clear() {
 
 // ClearAccess removes access records while retaining the operational log.
 func (b *LogBus) ClearAccess() {
-	b.mu.Lock()
-	b.lines = slices.DeleteFunc(b.lines, func(entry LogEntry) bool {
+	b.ClearMatching(func(entry LogEntry) bool {
 		return entry.Source == AccessOK || entry.Source == AccessFail
 	})
+}
+
+// ClearMatching removes the selected in-memory records. The predicate runs
+// under the bus lock and must not call back into the bus. File logs are retained.
+func (b *LogBus) ClearMatching(matches func(LogEntry) bool) {
+	b.mu.Lock()
+	b.lines = slices.DeleteFunc(b.lines, matches)
+	notify := b.notify
 	b.mu.Unlock()
+	if notify != nil {
+		notify()
+	}
 }
 
 // Writer returns an io.Writer that adds what it receives to the bus under

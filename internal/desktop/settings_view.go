@@ -72,13 +72,15 @@ func (a *app) settingsPage(c *ui.Context) {
 			ui.Segmented(c, &d.section, labels...).Label("设置分类").Background(t.SurfaceHover).Radius(8)
 		})
 		ui.Divider(c)
+		if d.section == settingLogs {
+			a.logsSection(c)
+			return
+		}
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
 			ui.Column(c).Padding(0, 12, 0, 0).Gap(10).Children(func() {
 				switch d.section {
 				case settingNetwork:
 					a.captureSection(c)
-				case settingLogs:
-					a.logsSection(c)
 				case settingAbout:
 					a.aboutSection(c)
 				case settingMaintenance:
@@ -329,34 +331,6 @@ func (a *app) captureStatusGroup(c *ui.Context) {
 		}
 	})
 	a.captureStatus(c)
-}
-
-// logsSection 是「日志」：运行日志开关与访问日志页入口。
-func (a *app) logsSection(c *ui.Context) {
-	t := c.Theme()
-	settingsGroup(c, "运行日志", func() {
-		ui.Row(c).Gap(8).Wrap().Children(func() {
-			if ui.Button(c, logLabel(a.logsOpen)).FontSize(12).Clicked() {
-				a.logsOpen = !a.logsOpen
-			}
-			if ui.Button(c, "访问日志页").FontSize(12).Clicked() {
-				a.goTab(2)
-			}
-		})
-		if a.logsOpen {
-			a.logPanel(c)
-		} else {
-			ui.Text(c, "查看登录、断开、接管与连接失败的记录。").FontSize(12).TextColor(t.TextMuted).Wrap()
-		}
-	})
-	settingsGroup(c, "TUN 与接管日志", func() {
-		ui.Text(c, "排查应用接管和 TUN 的启动、运行或清理问题。").FontSize(12).TextColor(t.TextMuted).Wrap()
-		ui.Row(c).Children(func() {
-			if ui.Button(c, "打开 TUN 日志").FontSize(12).Clicked() {
-				a.openTUNLog()
-			}
-		})
-	})
 }
 
 // aboutSection 是「关于」：版本、更新、项目主页、数据目录与退出。

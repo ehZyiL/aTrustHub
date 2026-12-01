@@ -216,9 +216,8 @@ type app struct {
 	// deleting is the ID whose deletion the app asks about.
 	deleting string
 
-	logsOpen bool
-	toast    string
-	logFile  *os.File
+	toast   string
+	logFile *os.File
 
 	// tab is 0 for the access points and 1 for the application workbench.
 	tab int
@@ -239,6 +238,8 @@ type app struct {
 	catalogDetail     *catalogServiceDetail
 	catalogSources    *catalogSourcesDetail
 	accessFilter      int
+	logCategory       int
+	logPage           int
 	// appCollapsed remembers which access points' app groups are collapsed
 	// (true = collapsed). A point is expanded by default.
 	appCollapsed map[string]bool
@@ -283,6 +284,7 @@ type app struct {
 	// time.Tick channel can never be released, so both loops own a ticker they can
 	// stop.
 	tickersStop chan struct{}
+	tunLogsDone <-chan struct{}
 	// loadWarnings holds what loading the configuration had to correct, so
 	// start() can show it once the log sink exists.
 	loadWarnings []string

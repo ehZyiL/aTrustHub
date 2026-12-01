@@ -221,8 +221,8 @@ func (a *app) envStrip(c *ui.Context) {
 	ui.Divider(c)
 	ui.Row(c).AlignItems(ui.Center).Gap(14).Padding(2, 4).Children(func() {
 		listening := agg.Running && agg.Addr != ""
-		// 在访问日志页保留入口状态，便于排查为什么没有访问记录。
-		if a.tab == 2 || listening || a.sysProxyOn.Load() {
+		// 在日志分区保留入口状态，便于排查为什么没有访问记录。
+		if a.logViewsVisible() || listening || a.sysProxyOn.Load() {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Text(c, "统一入口").FontSize(12).Bold()
 				switch {
@@ -257,8 +257,6 @@ func (a *app) launcherBody(c *ui.Context) {
 	switch a.tab {
 	case 1:
 		a.appsSection(c)
-	case 2:
-		a.accessSection(c)
 	case 3:
 		if a.simpleMode() {
 			// 简单模式下「本机软件」收成「内网网站」：一个地址输入框加几个磁贴。

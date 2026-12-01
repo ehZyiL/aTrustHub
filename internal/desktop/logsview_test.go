@@ -6,63 +6,26 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/ehzyil/connect-hub/internal/vpn"
 )
 
-// 渲染只取最近 60 行，复制仍然拿 200 行。
-func TestLastEntriesCapsRenderOnly(t *testing.T) {
-	mk := func(n int) []vpn.LogEntry {
-		out := make([]vpn.LogEntry, n)
-		for i := range out {
-			out[i] = vpn.LogEntry{Line: fmt.Sprintf("line-%03d", i)}
-		}
-		return out
-	}
-	cases := []struct {
-		n, limit, want int
-		firstLine      string
-	}{
-		{0, 60, 0, ""},
-		{10, 60, 10, "line-000"},
-		{60, 60, 60, "line-000"},
-		{61, 60, 60, "line-001"},
-		{200, 60, 60, "line-140"},
-		{200, 0, 200, "line-000"},
-	}
-	for _, c := range cases {
-		got := lastEntries(mk(c.n), c.limit)
-		if len(got) != c.want {
-			t.Errorf("lastEntries(%d, %d) = %d 条，想要 %d", c.n, c.limit, len(got), c.want)
-			continue
-		}
-		if c.want > 0 && got[0].Line != c.firstLine {
-			t.Errorf("lastEntries(%d, %d) 首行 = %q，想要 %q", c.n, c.limit, got[0].Line, c.firstLine)
-		}
-	}
-}
-
-// 只有「日志面板真的在画」才算在看日志：
-// 离开设置后 logsOpen 还留着 true，不能因此就走 30 FPS 那一档。
+// 只有设置中的日志分区可见时才使用日志刷新频率。
 func TestLogEventRoutesByVisibleViews(t *testing.T) {
 	cases := []struct {
 		name     string
 		tab      int
-		logs     bool
 		settings bool
 		section  int
 		wantLog  bool
 	}{
-		{"接入点页", 0, false, false, 0, false},
-		{"访问日志页", 2, false, false, 0, true},
-		{"日志面板打开", 0, true, true, settingLogs, true},
-		{"日志分区但面板收着", 0, false, true, settingLogs, false},
-		{"离开设置后 logsOpen 残留", 0, true, false, 0, false},
-		{"设置页通用分区", 0, true, true, settingGeneral, false},
+		{"接入点页", 0, false, 0, false},
+		{"旧访问页号", 2, false, 0, false},
+		{"日志分区", 0, true, settingLogs, true},
+		{"关闭设置", 0, false, settingLogs, false},
+		{"设置页通用分区", 0, true, settingGeneral, false},
 	}
 	for _, c := range cases {
 		a := &app{}
 		a.tab = c.tab
-		a.logsOpen = c.logs
 		a.settings.open = c.settings
 		a.settings.section = c.section
 		if got := a.logViewsVisible(); got != c.wantLog {
@@ -96,7 +59,7 @@ func TestLogEventUsesTheRightScheduler(t *testing.T) {
 	slow.fire()
 
 	// 访问日志页：只排快档。
-	a.tab = 2
+	a.settings.open, a.settings.section = true, settingLogs
 	a.syncLogViewActive()
 	a.onLogEvent()
 	if !fast.armed() {
@@ -115,7 +78,7 @@ func TestLogViewSnapshotDrivesCallback(t *testing.T) {
 	a.redrawFast.schedule = fast.schedule
 	a.redrawSlow.schedule = slow.schedule
 
-	a.tab = 2
+	a.settings.open, a.settings.section = true, settingLogs
 	a.syncLogViewActive()
 	if !a.logViewActive.Load() {
 		t.Fatal("访问日志页的快照应当为 true")
@@ -126,7 +89,7 @@ func TestLogViewSnapshotDrivesCallback(t *testing.T) {
 	}
 	fast.fire()
 
-	a.tab = 0
+	a.settings.open = false
 	a.syncLogViewActive()
 	if a.logViewActive.Load() {
 		t.Fatal("离开日志页后快照应当为 false")
@@ -140,7 +103,6 @@ func TestLogViewSnapshotDrivesCallback(t *testing.T) {
 // 日志面板：排版 60 行、文案如实说明、复制按钮还在。
 func TestLogPanelRendersLastSixty(t *testing.T) {
 	a := testApp(t)
-	a.logsOpen = true
 	for i := 0; i < 100; i++ {
 		a.bus.Add("app", fmt.Sprintf("marker-%03d", i))
 	}
@@ -149,7 +111,7 @@ func TestLogPanelRendersLastSixty(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 780)
 	tt.Frame()
 	texts := strings.Join(tt.Texts(), "|")
-	for _, want := range []string{"marker-099", "marker-040", "显示最近 60 条，共 100 条", "复制全部"} {
+	for _, want := range []string{"marker-099", "marker-040", "第 1 / 2 页", "复制筛选结果"} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("日志面板缺少 %q", want)
 		}

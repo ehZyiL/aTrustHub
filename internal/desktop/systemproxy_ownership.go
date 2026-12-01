@@ -48,7 +48,7 @@ func (a *app) releaseLostSystemProxy() bool {
 		if reason == "" {
 			reason = "系统代理不再是本应用的入口"
 		}
-		a.bus.Add("app", "系统代理已由其他软件修改或关闭（"+reason+"），本应用已停止管理该设置")
+		a.tunLogf("系统代理已由其他软件修改或关闭（%s），本应用已停止管理该设置", reason)
 		// 同一个原因也要在界面上说一句：代理由开变关，用户第一感受是“网断了”。
 		a.setToast("系统代理已被其他软件改回或关闭（" + reason +
 			"），本应用已停止管理；需要的话请在「网络与接管」里重新选「系统代理」")

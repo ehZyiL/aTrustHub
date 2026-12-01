@@ -1,12 +1,9 @@
 package desktop
 
 import (
-	"github.com/egoist/mygo"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -312,14 +309,7 @@ func (a *app) applyCaptureMode(mode string) {
 }
 
 func (a *app) openTUNLog() {
-	path := filepath.Join(a.dir, "tun.log")
-	if _, err := os.Stat(path); err != nil {
-		a.toast = "尚无 TUN 日志；代理请求请查看访问日志"
-		return
-	}
-	if err := mygo.Shell.OpenPath(path); err != nil {
-		a.toast = "打开日志失败：" + err.Error()
-	}
+	a.openLogs(logCategoryCapture)
 }
 
 // firstOnlineATrustPoint 返回第一个在线的 aTrust 接入点：旧 TUN 组件只认

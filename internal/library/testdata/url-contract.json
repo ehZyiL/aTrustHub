@@ -1,0 +1,19 @@
+[
+  {"input":"portal.example.test", "output":"https://portal.example.test/"},
+  {"input":" HTTPS://Portal.Example.Test:443/Path?b=2&a=1#Section ", "output":"https://portal.example.test/Path?b=2&a=1#Section"},
+  {"input":"http://portal.test:80", "output":"http://portal.test/"},
+  {"input":"http://portal.test:8080/a%2Fb?q=ONE", "output":"http://portal.test:8080/a%2Fb?q=ONE"},
+  {"input":"https://[2001:db8::1]:443/", "output":"https://[2001:db8::1]/"},
+  {"input":"https://user:secret@portal.test/", "output":""},
+  {"input":"https://portal.test:/", "output":""},
+  {"input":"https://portal.test:0/", "output":""},
+  {"input":"https://portal.test:65536/", "output":""},
+  {"input":"https://portal.test/a\nb", "output":""},
+  {"input":"https://portal.test/a b", "output":""},
+  {"input":"https://portal.test\\@evil.test/", "output":""},
+  {"input":"ftp://portal.test/", "output":""},
+  {"input":"javascript:alert(1)", "output":""},
+  {"input":"//portal.test/", "output":""},
+  {"input":"https://", "output":""},
+  {"input":"", "output":""}
+]

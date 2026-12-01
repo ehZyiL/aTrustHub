@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "revision": 4,
+  "shared": {
+    "sites": [{
+      "id": "5b6f8d2031a947b4b1e9023466d4c087", "name": "工作门户",
+      "url": "https://portal.example.test/Path?q=one#Section",
+      "pointRef": "e65f4d3249744a858da589ea6befa420", "favorite": true,
+      "createdAt": 1796054400000, "updatedAt": 1796054401000,
+      "stamp": {"counter": 1, "actorId": "b8060d54d14e480caa30c0fd179d668d"}
+    }],
+    "pointPreferences": [{
+      "pointRef": "e65f4d3249744a858da589ea6befa420", "pinned": true, "pinnedAt": 1796054402000,
+      "stamp": {"counter": 2, "actorId": "b8060d54d14e480caa30c0fd179d668d"}
+    }],
+    "tombstones": []
+  },
+  "local": {
+    "actorId": "b8060d54d14e480caa30c0fd179d668d", "nextCounter": 3,
+    "pointBindings": [{"pointRef": "e65f4d3249744a858da589ea6befa420", "localPointId": "local-desktop-point"}],
+    "launchBindings": [{"siteId": "5b6f8d2031a947b4b1e9023466d4c087", "localAppId": "browser-project"}],
+    "recents": [{
+      "id": "a845781d10744534a02bda07a9225d85", "siteId": "5b6f8d2031a947b4b1e9023466d4c087",
+      "name": "工作门户", "url": "https://portal.example.test/Path?q=one#Section",
+      "pointRef": "e65f4d3249744a858da589ea6befa420", "lastOpenedAt": 1796054403000,
+      "actionId": "e8caa15cf3954327bdaf365ab7a23e99"
+    }],
+    "migrations": {}
+  }
+}

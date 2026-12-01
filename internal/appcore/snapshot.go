@@ -22,6 +22,7 @@ type PointStatus struct {
 type Snapshot struct {
 	State                 string        `json:"state"`
 	Config                ConfigStatus  `json:"config"`
+	Library               LibraryStatus `json:"library"`
 	Points                []PointStatus `json:"points"`
 	FirstFailure          string        `json:"firstFailure,omitempty"`
 	AggregateRunning      bool          `json:"aggregateRunning"`
@@ -35,6 +36,7 @@ func (s *Service) Snapshot() Snapshot {
 	manager := s.manager
 	s.mu.Unlock()
 	_, out.Config = s.config.Snapshot()
+	out.Library = s.library.Status()
 	if s.options.PendingAuthentication != nil {
 		out.PendingAuthentication = s.options.PendingAuthentication()
 	}

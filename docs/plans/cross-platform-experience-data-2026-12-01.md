@@ -1,8 +1,22 @@
 # 跨端体验与统一数据格式实施方案
 
 日期：2026-12-01。核实基线：`8f2b81f53ce022ecc748711814709ced64a9576c`。
-状态：**规划，尚未实施**。本文中的新文件、字段、接口、容量与验收项均为拟定设计。
+状态：**实施中**。已落地范围与验证见下表；其余字段、接口和验收项仍为拟定设计。
 当前能力仍以 [平台差异](../design/platform-differences.md) 为准，不能用本方案作为已支持的证明。
+
+### 实施进度（2026-12-01）
+
+| 工作包 | 当前证据 | 尚需完成 |
+|---|---|---|
+| P0 公共契约 | [library/model.go](../../internal/library/model.go)、URL 和 JSON fixture；[portable.go](../../internal/appcore/portable.go) 白名单接入点投影及离线候选转换 | Kotlin 读取同一 fixture；业务事件 schema；完整双向投影导入验证 |
+| P1 存储与迁移 | [library/store.go](../../internal/library/store.go) 原子事务、版本冲突、严格格式校验；[migrate.go](../../internal/library/migrate.go) Android/PC 迁移器；[appcore/library.go](../../internal/appcore/library.go) 配置协调；[androidcore/library.go](../../internal/androidcore/library.go) 可选命令 | PC 宿主接线；Android Activity/Service 切换到 Go 写入、只读预览、多点置顶与旧写入方退役；迁移错误展示 |
+| P2–P4 | 尚未实现界面与业务事件采集 | 按后文工作包继续 |
+| P5 验收 | 首批共享库、应用服务和 Android 命令层单测及 race 通过；Go build/vet、内核测试、workeripc/vpn race、protogen 通过；Android 脚本 20 项测试通过 | 全量 Go 测试仍在原有 `TestLANSharePanelRecommendsTheReachableAdapter` 失败（选择宿主虚拟网桥）；Android 全门禁仍因工具链 `go1.27.4-X:nodwarf5` 被拒；Kotlin/设备/三端真实窗口尚未验证 |
+
+当前实施补充：最近项增加 `actionId` 以保证打开动作重试幂等；迁移记录保存源摘要、源 ID 与跳过原因；
+`library.retry` 显式重试资料库读取和配置协调。实际迁移命令使用 `library.import_legacy`（遵循现有小写 operation 校验）；
+下文原规划的 `library.importLegacy` 不作为线上命令。旧 schema/未知持久字段拒绝写回，不覆盖原文件。
+以上仅是基础层提交，尚不能视为用户要求的四项功能已经交付。
 
 ## 1. 目标与实现顺序
 

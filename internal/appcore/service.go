@@ -35,6 +35,7 @@ type Options struct {
 type Service struct {
 	options          Options
 	config           *ConfigService
+	library          *LibraryService
 	commands         sync.Mutex
 	mu               sync.Mutex
 	manager          *vpn.Manager
@@ -51,6 +52,7 @@ func New(options Options) (*Service, error) {
 		return nil, errors.New("application core requires configuration, connector and credential host")
 	}
 	s := &Service{options: options, state: "idle", recovery: make(map[string]*pointRecovery)}
+	s.library = NewLibraryService(options.Store, false)
 	s.config = NewConfigService(options.Store, func(cfg model.Config) error {
 		s.mu.Lock()
 		manager := s.manager
@@ -61,8 +63,11 @@ func New(options Options) (*Service, error) {
 		manager.Apply(cfg)
 		return nil
 	})
+	s.config.AttachLibrary(s.library)
 	return s, nil
 }
+
+func (s *Service) Library() *LibraryService { return s.library }
 
 func (s *Service) changed() {
 	if s.options.Notify != nil {

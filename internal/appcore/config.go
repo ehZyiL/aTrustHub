@@ -24,6 +24,7 @@ type ConfigService struct {
 	commands sync.Mutex
 	mu       sync.Mutex
 	status   ConfigStatus
+	library  *LibraryService
 }
 
 func NewConfigService(st *store.Store, apply func(model.Config) error) *ConfigService {
@@ -80,6 +81,9 @@ func (s *ConfigService) publish(cfg model.Config, revision uint64) ConfigStatus 
 	var err error
 	if s.apply != nil {
 		err = s.apply(cfg.Clone())
+	}
+	if s.library != nil {
+		_ = s.library.Reconcile()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -15,6 +15,7 @@ import (
 
 	"github.com/ehzyil/connect-hub/internal/appcore"
 	"github.com/ehzyil/connect-hub/internal/coreipc"
+	"github.com/ehzyil/connect-hub/internal/library"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/relay/discovery"
 	"github.com/ehzyil/connect-hub/internal/store"
@@ -106,7 +107,7 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	}
 	connection.Start(ctx)
 	defer func() { connection.Close(nil); connection.Wait() }()
-	hello, _ := json.Marshal(coreipc.Hello{Capabilities: []string{"application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll", "resources_page", "vpn_ip_resources", "vpn_mapped_dns", "lan_share", "lan_relay"}, WorkerVersion: workeripc.Version, WorkerSHA256: options.WorkerSHA256, MaxMessage: coreipc.MaxMessage})
+	hello, _ := json.Marshal(coreipc.Hello{Capabilities: []string{"application_control", "config_revision", "session_host", "auth_host", "object_chunks", "state_poll", "resources_page", "vpn_ip_resources", "vpn_mapped_dns", "lan_share", "lan_relay", "user_library_v1"}, WorkerVersion: workeripc.Version, WorkerSHA256: options.WorkerSHA256, MaxMessage: coreipc.MaxMessage})
 	if err := connection.Send(coreipc.Message{Type: "hello", Operation: "hello", Payload: hello}); err != nil {
 		return err
 	}
@@ -282,6 +283,8 @@ func controlFault(err error) *coreipc.Fault {
 	}
 	code := "operation_failed"
 	switch {
+	case errors.Is(err, library.ErrConflict), errors.Is(err, library.ErrInvalid), errors.Is(err, library.ErrVersion), errors.Is(err, library.ErrLimit), errors.Is(err, library.ErrNotFound), errors.Is(err, library.ErrDeleted):
+		code = appcore.LibraryErrorCode(err)
 	case errors.Is(err, coreipc.ErrBusy):
 		code = "busy"
 	case errors.Is(err, store.ErrConfigConflict):
@@ -335,6 +338,15 @@ func controlCommand(ctx context.Context, request coreipc.Message, deps controlDe
 		return nil, err, false
 	}
 	switch request.Operation {
+	case "library.page", "library.mutate", "library.import_legacy", "library.retry":
+		value, err := libraryCommand(request, service.Library(), objects)
+		if err != nil {
+			if errors.Is(err, coreipc.ErrProtocol) {
+				return value, controlFault(err), false
+			}
+			return value, &coreipc.Fault{Code: appcore.LibraryErrorCode(err), Retryable: errors.Is(err, library.ErrConflict)}, false
+		}
+		return value, nil, false
 	case "gateway.inspect":
 		if len(options) != 1 {
 			return nil, coreipc.ErrProtocol, false

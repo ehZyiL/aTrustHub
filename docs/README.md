@@ -25,16 +25,16 @@
 
 任何给出不同协议号的文档（v3/v4/v5/v8/v9 等）都已过期，不要据此排障。
 
-**最近一次桌面端实机验证**（含分享链路、闭共享、口令时序）：
+**桌面端专项实机记录**（含分享链路、闭共享、口令时序）：
 [design/lan-relay-discovery-2026-11-24.md §19.1](design/lan-relay-discovery-2026-11-24.md)。
 该节同时列出了**仍未验证**的项（跨机发现、Windows 入站 5353、macOS 分支、规模），
-引用之前先看那张表。
+引用之前先看那张表；后续桌面与 Android 的跨设备链路见下方 Android 记录。
 
 **最近一次 Android 真机验证**：局域网分享的主机与接收端见
 [review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md)（§六–§八）：
 主机分享 + v1 口令跨设备业务链路、mDNS 发现、Linux 桌面 v2 配对、Windows 主机 → Android 接收端业务、
-覆盖升级数据一致性、锁屏/Doze 均已实测。Always-on 与 release 签名**仍未实现**；
-T09/L5 的 Android 10/16、4/16 KiB、签名与干净来源矩阵仍未执行。旧的实网目标页记录见
+覆盖升级数据一致性、锁屏/Doze 已有指定设备的实测。Always-on / 锁定模式未完成；外部 release 签名入口
+已实现，但实际签名与干净来源证据仍缺。T09/L5 的 Android 10/16、16 KiB 等完整矩阵尚未完成。旧的实网目标页记录见
 [review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md)（当时 HTTP 403）。
 
 ## 目录结构
@@ -47,6 +47,7 @@ docs/
 ├── WINDOWS-IMPLEMENTATION.md  Windows 技术实现说明
 ├── design/              设计（已核实）—— 回答“具体怎么实现的”
 │   ├── architecture.md  进程模型、构建上下文、模块边界、运行时约定
+│   ├── platform-differences.md  桌面/Android 功能、体验、数据格式与验收边界
 │   ├── networking.md    四种接管方式、路由与 DNS 归属、范围边界
 │   ├── recovery.md      退出顺序、事务日志、生效时机、硬杀矩阵、已知缺口
 │   ├── lan-relay-sharing-plan-2026-11-24.md          局域网分享：需求与 UI/UX（已实现）
@@ -86,12 +87,13 @@ docs/
 | [../android/README.md](../android/README.md) | Android 功能边界、架构、构建、测试与收货 |
 | [WINDOWS-IMPLEMENTATION.md](WINDOWS-IMPLEMENTATION.md) | Windows 平台底层实现 |
 | [design/architecture.md](design/architecture.md) | 进程怎么分、谁提权、内核源码有几个真源、模块边界、平台能力 |
+| [design/platform-differences.md](design/platform-differences.md) | 桌面与 Android 实际功能和体验差异；配置、收藏、凭据是否共用格式，哪些不能直接互拷 |
 | [design/networking.md](design/networking.md) | 四种网络接管方式各自怎么实现、路由与 DNS 归属怎么判、范围边界到哪 |
 | [design/recovery.md](design/recovery.md) | 正常退出与硬杀分别会清理什么、事务日志在哪、还剩哪些洞 |
 | [design/maintenance.md](design/maintenance.md) | 依赖升级与旧路径清理的维护约定 |
 | [design/lan-relay-sharing-plan-2026-11-24.md](design/lan-relay-sharing-plan-2026-11-24.md) | 局域网分享要做什么、UI/UX 怎么组织、哪些能力刻意不做 |
 | [design/lan-relay-sharing-implementation-2026-11-24.md](design/lan-relay-sharing-implementation-2026-11-24.md) | 分享协议 v1、严格出口边界、启停/恢复顺序，以及当时的验证证据与未验证项（端点表关于租约续期与 ETag 的描述已被后续修复超越，见 [review/errata.md](review/errata.md) F 节） |
-| [design/lan-relay-discovery-2026-11-24.md](design/lan-relay-discovery-2026-11-24.md) | 自动发现的后端选型、DNS-SD 协议 v1、缓存上限、发布/浏览生命周期与验收用例；**§19.1 是当前最新的实机验证记录** |
+| [design/lan-relay-discovery-2026-11-24.md](design/lan-relay-discovery-2026-11-24.md) | 自动发现的后端选型、DNS-SD 协议 v1、缓存上限、发布/浏览生命周期与验收用例；§19.1 为桌面专项记录，跨 Android 链路另见后续记录 |
 | [review/errata.md](review/errata.md) | 旧文档哪些说法与代码不符、错在哪 |
 | [review/android-usability-review-2026-11-29.md](review/android-usability-review-2026-11-29.md) | Android 三轮审查（Standards/Spec）、数据与设备边界、收尾验证 |
 | [review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md) | Android 真机回归 31+1 项、覆盖安装数据一致性、实网验收未通过的原因 |
@@ -136,6 +138,7 @@ docs/
 
 判定来源：`platform_{windows,linux,darwin}.go`、`resource_tun.go`、`capture_mode.go` `captureSupported`。
 Android 单独判定（`android/`、`internal/androidcore`），不套用此表。
+完整对照见 [桌面与 Android 的功能、体验与数据格式差异](design/platform-differences.md)。
 
 | 能力 | Windows | Linux | macOS |
 |---|---|---|---|
@@ -145,24 +148,25 @@ Android 单独判定（`android/`、`internal/androidcore`），不套用此表�
 | 启动后自动恢复系统代理 | ✅ | ❌ | ❌（需管理员授权，故意关闭） |
 | 全局 TUN（旧，仅 aTrust 会话） | ✅ `supportsElevatedTUN=true`；需包内带 `zju-connect-multitun` 助手 | ❌ `supportsElevatedTUN=false` | ✅ 需包内带助手（发布包默认不含，见 [MACOS-QUICKSTART.md](MACOS-QUICKSTART.md)） |
 | 应用接管（新，worker 驱动的资源 TUN） | ✅ | ✅ | ❌ `supportsResourceTUN=false` |
-| 启动后自动恢复应用接管（开关） | ❌（启动助手每次要过 UAC，`supportsAutoRestoreAppCapture=false`） | ✅（systemd 常驻助手） | ❌（无应用接管） |
+| 启动后自动恢复应用接管（开关） | ❌（启动助手每次要过 UAC，`supportsAutoRestoreAppCapture=false`） | ✅（systemd socket 按需启动助手） | ❌（无应用接管） |
 | 局域网分享（宿主侧） | ✅ 需 UAC 建防火墙规则；**网络类别为「公用」时规则不生效**，得先把该网络设为「专用」 | ✅ 端口需自行放行（程序不改防火墙） | 未实机验证（打包脚本已声明 `NSLocalNetworkUsageDescription` / `NSBonjourServices`） |
-| 局域网分享自动发现（DNS-SD 发布/浏览） | ✅ 同机回环实测；跨机待验证（入站 UDP 5353 是否被系统防火墙拦未知） | ✅ 同机回环实测（WSL 镜像网络，median 1.76ms）；跨机待验证 | 未测（共享 5353 的权限与 responder 共存未验证） |
+| 局域网分享自动发现（DNS-SD 发布/浏览） | ✅ 有同机回环及后续 Windows 主机 → Android 配对/业务记录；防火墙类别与跨机发现完整矩阵待验 | ✅ 同机回环实测；后续有发现 Android 主机及 v2 配对记录，完整网络矩阵待验 | 未测（共享 5353 的权限与 responder 共存未验证） |
 
 两个容易搞错的点：
 
 1. **Linux 没有"全局 TUN"这一档**，但**有**"应用接管"。旧文档里"Linux 的 TUN"与"Linux 无 TUN"两种说法都只对了一半。
 2. **macOS 有全局 TUN，没有应用接管**。这与"Linux/Windows 才有应用接管"的直觉相反。
 
-Android 侧：只有 VpnService 驱动的接管（无本地代理端口、无系统代理托管、无全局 TUN），
-范围可选"全部应用/仅选择"，IPv4+DNS，公网 UDP 与 IPv6 不支持。
+Android 侧：使用 VpnService 资源接管，不提供用户本地代理入口、系统代理托管或桌面历史“全局 TUN”档位。
+范围可选“全部应用/仅选择/排除选择”；全部应用不等于全部互联网流量。支持 IPv4 TCP 与 DNS TCP/UDP；
+非 DNS 的内网 UDP 取决于 EasyConnect L3 / worker 能力，aTrust UDP、公网 UDP 原出口与 IPv6 尚不支持。
 局域网分享已接线**主机侧**（手机作主机、进程内 relay、v1 口令 + DNS-SD 发布 + v2 邀请码配对与设备撤销）
 与**接收端**（发现浏览、v2 邀请码配对、v1 口令导入 → `lan_relay` 接入点 → 进程内 relay 客户端 →
 资源历史 + 映射 DNS/严格拨号）；`lan_relay` 点不能再被分享（禁止回环）。真机已验证：主机监听与
 v1 口令跨设备业务链路、mDNS 发现、Linux 桌面 v2 配对、**Windows 主机 → Android 接收端**的内网业务、
 接收端历史与凭据作用域、覆盖升级一致性、锁屏与 Doze 行为。仍待验收的是 T09/L5 发布矩阵
-（Android 10/16、4/16 KiB、外部签名与干净来源收据）、Android → Windows 接收端，以及
-没有域名资源的映射 DNS 实机样例。细节见 [../android/README.md](../android/README.md) 与
+（Android 10/16、16 KiB、外部签名与干净来源收据）及域名资源的映射 DNS 实机样例。
+Android → Windows 接收端有用户实机确认，仓库设备未复现，证据等级见记录 §八点四。细节见 [../android/README.md](../android/README.md) 与
 [review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md)。
 
 ## 写作约定

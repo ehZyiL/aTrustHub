@@ -1,8 +1,10 @@
 # Connect Hub · Android
 
 Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Windows/Linux/macOS，这里负责 Android。
-本目录只服务 Android 构建，不参与桌面打包；Go 侧代码与桌面**共用**
-`internal/`（`vpn`、`appcore`、`coreipc`、`androidcore`、`netpolicy`、`routing`、`dnsmapping` 等）。
+本目录只服务 Android 构建，不参与桌面打包；Go 侧与桌面**共用**
+`vpn`、`appcore`、`workeripc`、`netpolicy`、`routing`、`dnsmapping` 等实现，
+另由 `androidcore` 和 `coreipc` 提供移动宿主装配与控制通信。
+功能、体验及数据兼容边界见[桌面与 Android 对照](../docs/design/platform-differences.md)。
 
 - 应用 ID：`io.github.ehzyil.connecthub`
 - `versionCode 1` / `versionName 0.1.0-core-debug`（`android/app/build.gradle.kts`）
@@ -20,13 +22,14 @@ Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Window
 | 三页主界面 | 连接 / 内网服务 / 设置（`ui/HubScreen.kt`），深色与浅色主题可切换并持久化（`ui/AppearanceStore.kt`） |
 | 接入点 | 完整接入地址解析、编辑/删除、保存失败保留草稿、按协议与认证方式出字段、高级 DNS/证书/后缀折叠（`ui/PointEditor.kt`） |
 | 连接 | 启动自动加载已保存接入点；保存并连接；凭据直接重连；系统按需申请 VPN 授权（`vpn/HubVpnService.kt`） |
-| 内网服务 | 分页读取网关发布服务（每页 32 条）、搜索、详情与开关；收藏与最近使用网站、临时地址访问、浏览器范围检查（`ui/ServicesPage.kt`、`ui/SiteStore.kt`、`ui/WebsiteLauncher.kt`） |
-| 接管 | IPv4 + 映射 DNS；范围可为「全部应用」或「仅选择的应用」（共享 UID 一起生效，工作资料单独配置，`ui/CapturePage.kt`、`ui/ApplicationPicker.kt`） |
+| 内网服务 | 分页读取网关发布服务（每页 32 条）、搜索、详情与开关；服务 TCP 检查（最多 4 个明确目标，不验证 HTTP 或应用接管）；收藏与最近使用网站、临时地址访问、浏览器范围检查及确认后调整（`ui/ServicesPage.kt`、`ui/SiteStore.kt`、`ui/WebsiteLauncher.kt`） |
+| 接管 | IPv4 + 映射 DNS；范围可为「全部应用」「仅选择的应用」「排除选择的应用」，对所有已连接网关共同生效；共享 UID 一起生效，工作资料单独配置（`ui/CapturePage.kt`、`ui/ApplicationPicker.kt`） |
+| 路由预览 | 开发工具中查询 TCP/UDP/DNS 的动作、目标、原因和归属；另有资源规则快照；没有桌面的完整策略编辑界面（`ui/Diagnostics.kt`、`ui/ResourceRulesPage.kt`、`internal/androidcore/preview.go`） |
 | 安全存储 | 密码/TOTP/会话默认只在 Service 内存；可分别显式选择设备密钥（Keystore）加密（`security/SecretVault.kt`） |
 | 恢复 | 物理网络/DNS 变化终止旧核心并在稳定窗口后恢复；仅明确网络错误有限重试；跨 Service 恢复需显式勾选保存意图（`recovery/`、`network/UnderlayMonitor.kt`） |
 | 诊断 | 入口在设置里打开**独立弹窗页面**（不内联撑长设置页），最多 200 条：界面按 `HH:mm:ss`（非当天带日期）显示，操作名/结果码本地化为中文（原码以括号保留）；同类记录聚合为 `×N`；失败 `✕` 红、自愈类（`stale`/`busy`/`timeout`/`canceled`/`network_transient`）`⚠` 琥珀（暗色主题 `primary` 与正文同色，故用独立 warning 色）；可“仅失败”筛选，最新失败被挤出窗口时置顶；点一组看详情（原始值、次数与最早时间、一句处理建议、复制该组全部原始记录）；导出写到系统 **下载/ConnectHub/**（MediaStore，无需存储权限）并显示文件名（只有这一个出口）；导出内容只含逐条原始 `time/operation/code`（`ui/Diagnostics.kt`、`ui/DiagnosticText.kt`） |
-| 局域网分享接收端 | 发现浏览（仅私网候选、过滤本机与已添加的分享）+ v2 邀请码配对（核对码 → 对方批准 → 先保存凭据再 Ack）+ v1 口令导入（解析预览、已添加提示、拒绝用口令覆盖配对节点）：进程内 relay 客户端、按分享身份去重、token/设备私钥存设备密钥库、资源历史写 `relay-known/`（写失败拒绝授权、丢失后保持历史门）、启动先灌历史；接收端资源进入 VpnService 捕获，映射 DNS 复用桌面路径（`internal/androidcore/relay_*.go`、`ui/RelayDiscoveryPage.kt`、`ui/RelayImportPage.kt`） |
-| 局域网分享（主机侧，L0–L3 代码） | 手机作主机把已登录网关分享给同网段设备：进程内 `relay.Controller` + TLS/CONNECT 服务、v1 口令、DNS-SD 发布、v2 邀请配对与设备撤销；分享身份落在 `noBackupFilesDir/app-core/lan-share`（`internal/androidcore/share*.go`、`ui/SharePage.kt`、`network/LanMonitor.kt`）。**实机未验收**，见 §5 |
+| 局域网分享接收端 | 发现浏览（仅私网候选、过滤本机与已添加的分享）+ v2 邀请码配对（核对码 → 对方批准 → 先保存凭据再 Ack）+ v1 口令导入（解析预览、已添加提示、拒绝用口令覆盖配对节点）：进程内 relay 客户端、按分享身份去重、token/设备私钥经 Keystore 密钥加密后存私有文件、资源历史写 `relay-known/`（写失败拒绝授权、丢失后保持历史门）、启动先灌历史；接收端资源进入 VpnService 捕获，映射 DNS 复用桌面路径（`internal/androidcore/relay_*.go`、`ui/RelayDiscoveryPage.kt`、`ui/RelayImportPage.kt`） |
+| 局域网分享（主机侧） | 手机作主机把已登录网关分享给同网段设备：进程内 `relay.Controller` + TLS/CONNECT 服务、v1 口令、DNS-SD 发布、v2 邀请配对与设备撤销；分享证书私钥与 v1 token 使用 `noBackupFilesDir/app-core/lan-share` 的私有文件后端，不走接收端 vault（`internal/androidcore/share_identity.go`、`ui/SharePage.kt`、`network/LanMonitor.kt`）。已有 Android 14 实机链路记录，完整发布验收未完成，见 §5 |
 | 打包与校验 | debug / unsigned release 候选、外部测试签名入口、两层原生完整性校验、来源收据（见 §3） |
 
 未实现或未验收（不要按"已支持"引用）：
@@ -34,17 +37,20 @@ Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Window
 - **局域网分享的发布验收（剩余部分）**：真机上已通过主机监听与 v1 口令跨设备业务、mDNS 发现、
   v2 配对、Windows 主机 → Android 接收端业务、接收端 TUN（2161 条资源路由）、覆盖升级一致性、
   锁屏与 Doze（深睡下监听与业务保持，组播通告不可靠）、启动诊断归零。仍缺：Android 10/16、
-  4/16 KiB、外部签名与干净来源收据（T09/L5）、Android → Windows 接收端、配对限流/断流、
-  域名资源的映射 DNS 样例。L0/L2/L5 不能因为部分设备用例通过而记通过。
+  16 KiB、外部签名与干净来源收据（T09/L5）、配对限流/断流、域名资源的映射 DNS 样例。
+  Android → Windows 接收端有用户确认，仓库设备未复现；Android 14 / 4 KiB 的局部通过不等于完整矩阵通过。
   记录见[实施与验证边界](../docs/review/android-lan-sharing-2026-11-29.md) §四、§六–§八。
 - **Android 接收端的跨设备验收与 T11**：发现浏览、v2 邀请码配对、v1 口令导入的代码都已落地并有单测；
-  仍缺真机“发现→配对→在线”与 Windows→Android / Android→Android 的业务验收，以及 T11 的映射 DNS/
-  重叠网段/旧 alias 矩阵。`lan_relay` 接入点依旧不能再被分享（禁止回环）。
+  Windows 主机 → Android 接收端的 v2 配对及内网页面已有记录。Android→Android 业务、完整发现/配对故障场景，
+  以及 T11 的映射 DNS/重叠网段/旧 alias 矩阵仍待验。`lan_relay` 接入点依旧不能再被分享（禁止回环）。
 - **Always-on / 系统锁定模式、完整设备与实网矩阵**：G0–G6 未整体通过，见 [W13 记录](../docs/plans/android-w13-delivery-2026-11-28.md)。
-- **实网目标页验收**：真实网关登录与两种接管范围已在真机生效，但被访问页面返回 HTTP 403，原因未定，见[真机记录](../docs/review/android-device-validation-2026-11-29.md)。
+- **实网目标页验收**：早期记录中的 HTTP 403 不代表后续全部链路失败；同日后续记录已有 Android 主机业务目标 `/login` 返回 200，以及 Windows 分享的内网页面在手机正常渲染。应按具体链路引用[后续记录 §八点二](../docs/review/android-lan-sharing-2026-11-29.md)，完整目标与多网关矩阵仍待验。
 - **实际外部签名发布**：签名入口已实现，尚未用真实签名材料执行。
 - **覆盖率**：没有采集，不报告覆盖率数字。
 - **IPv6、公网 UDP、Private DNS、IPv6-only 网络**：明确不支持或被拒绝；浏览器 SSO 仍是"外部浏览器 + 手工回填"实验路径。
+
+DNS TCP/UDP 已实现；非 DNS 的内网 UDP 有严格拨号路径，取决于 EasyConnect L3 会话及 worker 能力，
+不等于所有 UDP 均不支持。aTrust UDP 尚未支持。全部应用只表示应用范围，不表示全部互联网流量进 VPN。
 
 ---
 
@@ -60,8 +66,8 @@ Kotlin + Compose 壳（android/app/src/main/java/io/github/ehzyil/connecthub/）
         ▼
 三个纯 Go PIE 可执行文件，作为 .so 放进 jniLibs（不是 JNI 库）
   libandroid_probe.so        平台探针      cmd/android-probe
-  libconnect_hub_worker.so   协议引擎      `third_party/zju-connect/cmd/connect-hub-worker`
-  libapp_core.so             核心宿主      cmd/app-core
+  libconnect_hub_worker.so   EasyConnect 引擎  `third_party/zju-connect/cmd/connect-hub-worker`
+  libapp_core.so             核心宿主（含进程内 aTrust）  cmd/app-core
 ```
 
 - **无 NDK、无 cgo**：`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`，用 `GOOS=android GOARCH=arm64` 编译成 PIE 后改名 `.so`；只有 arm64。
@@ -212,6 +218,7 @@ CI 在 [`.github/workflows/android-core.yml`](../.github/workflows/android-core.
 
 | 文档 | 内容 |
 |---|---|
+| [桌面与 Android 对照](../docs/design/platform-differences.md) | 实际功能、体验、数据格式与验收边界；收藏、配置和凭据不能直接按目录互拷 |
 | [android-support-2026-11-26.md](../docs/plans/android-support-2026-11-26.md) | 战略方案与 A0–A5 |
 | [android-core-implementation-2026-11-27.md](../docs/plans/android-core-implementation-2026-11-27.md) | 最小核心重构与 W00–W14 工作包、门禁 |
 | [android-w07-host](../docs/plans/android-w07-host-2026-11-27.md) … [w12-ui](../docs/plans/android-w12-ui-2026-11-27.md) | 各工作包的实现与验证边界 |

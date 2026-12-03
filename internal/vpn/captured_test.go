@@ -49,6 +49,50 @@ func TestCapturedUsesStrictOwnershipAndTrustedOriginalEgress(t *testing.T) {
 	}
 }
 
+func TestCapturedPrefersOnlineOwnershipOverOfflineHistory(t *testing.T) {
+	active, other, historical := routeTestSession("active"), routeTestSession("other"), routeTestSession("historical")
+	active.info.Resources = &workeripc.ResourceSnapshot{IPRules: []workeripc.IPRule{{
+		Min: "192.0.2.38", Max: "192.0.2.38", PortMin: 8080, PortMax: 8080, Protocol: "tcp",
+	}}}
+	historical.info.Resources = &workeripc.ResourceSnapshot{IPRules: []workeripc.IPRule{{
+		Min: "192.0.2.31", Max: "192.0.2.40", PortMin: 1, PortMax: 65535, Protocol: "tcp",
+	}}}
+	m := routeTestManager(t, model.DefaultSettings(), active, other, historical)
+	var original atomic.Int32
+	ctx := WithOriginalDial(context.Background(), func(context.Context, string, string) (net.Conn, error) {
+		original.Add(1)
+		return nil, errors.New("original fixture")
+	})
+
+	const target = "192.0.2.38:8080"
+	if conn, err := m.DialCaptured(ctx, "tcp4", target); err == nil {
+		conn.Close()
+		t.Fatal("conflicting online gateways accepted without a binding")
+	}
+	m.Disconnect("historical")
+	conn, err := m.DialCaptured(ctx, "tcp4", target)
+	if err != nil {
+		t.Fatalf("online gateway blocked by offline history: %v", err)
+	}
+	data, err := io.ReadAll(conn)
+	conn.Close()
+	if err != nil || string(data) != "active" {
+		t.Fatalf("response = %q, error = %v, want active gateway", data, err)
+	}
+	if conn, err := m.DialCaptured(ctx, "tcp4", "192.0.2.38:8081"); err == nil {
+		conn.Close()
+		t.Fatal("offline authorization allowed a port the online gateway did not authorize")
+	}
+	m.Disconnect("active")
+	if conn, err := m.DialCaptured(ctx, "tcp4", target); err == nil {
+		conn.Close()
+		t.Fatal("target with only offline history was accepted")
+	}
+	if active.strictCalls.Load() != 1 || other.strictCalls.Load() != 0 || historical.strictCalls.Load() != 0 || original.Load() != 0 {
+		t.Fatal("a blocked request reached an unauthorized exit")
+	}
+}
+
 func TestCapturedMappingsKeepGatewayGenerationAndOriginalDomain(t *testing.T) {
 	a, b := routeTestSession("A"), routeTestSession("B")
 	a.info.Resources = &workeripc.ResourceSnapshot{DomainRules: []workeripc.DomainRule{{Domain: "a.test", PortMin: 443, PortMax: 443, Protocol: "tcp"}}}

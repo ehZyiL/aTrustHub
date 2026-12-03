@@ -199,6 +199,39 @@ func claim(s *workeripc.ResourceSnapshot, host string, port int, network string)
 	return
 }
 
+// resourceOwners prefers current declarations of equal specificity from
+// available gateways. More specific history still protects retired resources
+// from falling through to another gateway's broader claim or the original network.
+func resourceOwners(gateways []Gateway, boundID, host string, port int, network string) []Gateway {
+	var owners []Gateway
+	best := 0
+	bestCurrent := false
+	for _, g := range gateways {
+		if boundID != "" && boundID != g.ID {
+			continue
+		}
+		current, _, _ := claim(g.Current, host, port, network)
+		known, _, _ := claim(g.Known, host, port, network)
+		score := max(current, known)
+		if score == 0 {
+			continue
+		}
+		available := current == score && g.availableFor(boundID)
+		if score > best || (score == best && available && !bestCurrent) {
+			best, bestCurrent = score, available
+			owners = owners[:0]
+		}
+		if score == best && available == bestCurrent {
+			owners = append(owners, g)
+		}
+	}
+	return owners
+}
+
+func (g Gateway) availableFor(boundID string) bool {
+	return g.Online && (!g.Excluded || boundID == g.ID)
+}
+
 func Decide(r Request, gateways []Gateway, groups []Group, policies ...Policy) Decision {
 	d := Decision{Action: "blocked", ReasonCode: "invalid_target"}
 	host, port, network, err := ParseRequest(r)
@@ -251,28 +284,7 @@ func Decide(r Request, gateways []Gateway, groups []Group, policies ...Policy) D
 		d.Reason = "合成地址缺少有效的会话映射身份，请重新解析"
 		return d
 	}
-	var owners []Gateway
-	best := 0
-	for _, g := range gateways {
-		if r.GatewayID != "" && r.GatewayID != g.ID {
-			continue
-		}
-		score, _, _ := claim(g.Current, host, port, network)
-		known, _, _ := claim(g.Known, host, port, network)
-		if known > score {
-			score = known
-		}
-		if score == 0 {
-			continue
-		}
-		if score > best {
-			best = score
-			owners = nil
-		}
-		if score == best {
-			owners = append(owners, g)
-		}
-	}
+	owners := resourceOwners(gateways, r.GatewayID, host, port, network)
 	if len(owners) == 0 {
 		if r.GatewayID != "" {
 			if r.AllowUnmanaged {
@@ -309,7 +321,7 @@ func Decide(r Request, gateways []Gateway, groups []Group, policies ...Policy) D
 	}
 	for _, g := range owners {
 		_, allow, dnsOnly := claim(g.Current, host, port, network)
-		if !g.Online || (g.Excluded && r.GatewayID != g.ID) {
+		if !g.availableFor(r.GatewayID) {
 			d.ReasonCode = "gateway_offline"
 			d.Reason = "所属网关不可用"
 			continue

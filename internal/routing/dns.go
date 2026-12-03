@@ -48,28 +48,7 @@ func DecideDNS(name, boundID string, gateways []Gateway, bindings []DNSBinding, 
 		}
 	}
 	d.GatewayID = boundID
-	best := 0
-	var owners []Gateway
-	for _, g := range gateways {
-		if boundID != "" && g.ID != boundID {
-			continue
-		}
-		score, _, _ := claim(g.Current, host, 0, "dns")
-		known, _, _ := claim(g.Known, host, 0, "dns")
-		if known > score {
-			score = known
-		}
-		if score == 0 {
-			continue
-		}
-		if score > best {
-			owners = nil
-			best = score
-		}
-		if score == best {
-			owners = append(owners, g)
-		}
-	}
+	owners := resourceOwners(gateways, boundID, host, 0, "dns")
 	for _, g := range owners {
 		d.Owners = append(d.Owners, g.ID)
 		d.Matches = append(d.Matches, matches(g, host, 0, "dns")...)
@@ -91,7 +70,7 @@ func DecideDNS(name, boundID string, gateways []Gateway, bindings []DNSBinding, 
 		found := false
 		for _, id := range group.Gateways {
 			for _, g := range owners {
-				if score, _, _ := claim(g.Current, host, 0, "dns"); g.ID == id && g.Online && score > 0 {
+				if score, _, _ := claim(g.Current, host, 0, "dns"); g.ID == id && g.availableFor(boundID) && score > 0 {
 					selected, found = g, true
 					break
 				}
@@ -107,8 +86,8 @@ func DecideDNS(name, boundID string, gateways []Gateway, bindings []DNSBinding, 
 		d.RuleID = group.ID
 	}
 	g := selected
-	if score, _, _ := claim(g.Current, host, 0, "dns"); !g.Online || score == 0 {
-		d.Reason = "DNS 所属网关离线或已撤销该名称"
+	if score, _, _ := claim(g.Current, host, 0, "dns"); !g.availableFor(boundID) || score == 0 {
+		d.Reason = "DNS 所属网关不可用或已撤销该名称"
 		return d
 	}
 	d.Action, d.Reason = "vpn", "由名称归属网关解析；DNS 答案不授予连接权限"

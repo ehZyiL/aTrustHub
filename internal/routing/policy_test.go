@@ -6,6 +6,9 @@ func TestUserPolicyCannotWidenAuthorizationOrRebindMapping(t *testing.T) {
 	g := []Gateway{{ID: "A", Online: true, Strict: true, Current: domainSnapshot("corp.test", 443)}, {ID: "B", Online: true, Strict: true, Excluded: true, Current: domainSnapshot("corp.test", 443)}}
 	p := Policy{ID: "rule", Pattern: "corp.test", Protocol: "all", PortMin: 1, PortMax: 65535, Action: "gateway", GatewayID: "B"}
 	r := Request{Network: "tcp", Address: "corp.test:443"}
+	if d := Decide(r, g, nil); d.Action != "vpn" || len(d.Candidates) != 1 || d.Candidates[0].ID != "A" {
+		t.Fatalf("excluded gateway masked the current owner: %+v", d)
+	}
 	d := Decide(r, g, nil, p)
 	if d.Action != "vpn" || d.GatewayID != "B" || len(d.Candidates) != 1 || d.RuleID != "rule" {
 		t.Fatal(d)

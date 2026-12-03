@@ -48,10 +48,20 @@ func TestDNSOwnershipHasNoBusinessPortAndRetainsOfflineClaims(t *testing.T) {
 	g[1].Known = g[1].Current
 	g[1].Current = nil
 	g[1].Online = false
+	if d := DecideDNS("corp.test", "", g, nil); d.Action != "vpn" || len(d.Candidates) != 1 || d.Candidates[0].ID != "A" {
+		t.Fatalf("offline history masked the current DNS owner: %+v", d)
+	}
 	if d := DecideDNS("corp.test", "", g, b); d.Action != "blocked" || len(d.Owners) != 1 {
 		t.Fatal(d)
 	}
 	if d := DecideDNS("public.test", "", g, b); d.Action != "blocked" || len(d.Owners) != 0 {
 		t.Fatal(d)
+	}
+	g[0].Excluded = true
+	if d := DecideDNS("corp.test", "", g, nil); d.Action != "blocked" || len(d.Owners) != 2 {
+		t.Fatalf("excluded DNS owner must still protect its known name: %+v", d)
+	}
+	if d := DecideDNS("corp.test", "A", g, nil); d.Action != "vpn" || d.Candidates[0].ID != "A" {
+		t.Fatalf("explicit DNS binding must still use the selected owner: %+v", d)
 	}
 }

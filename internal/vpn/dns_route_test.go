@@ -117,15 +117,18 @@ func TestEquivalentDNSNewQueryChangesSessionOnlyAfterPrimaryOffline(t *testing.T
 	if err != nil || string(body) != "B" || newA.strictCalls.Load() != 0 {
 		t.Fatal("published backup identity changed on primary recovery", string(body), err)
 	}
-	m.Disconnect("B")
-	if _, err = m.DialCaptured(ctx, "tcp", "198.19.16.1:443"); err == nil || newA.strictCalls.Load() != 0 {
-		t.Fatal("offline backup alias was rebound to the primary")
-	}
 	m.mu.Lock()
 	m.settings.SharedExits[0].DNSFailover = false
 	m.mu.Unlock()
 	if _, _, err = m.SelectMappedDNS(q); err == nil {
 		t.Fatal("disabled DNS sharing continued to resolve ambiguous names")
+	}
+	m.Disconnect("B")
+	if _, _, err = m.SelectMappedDNS(q); err != nil {
+		t.Fatal("offline backup history blocked a new query to the primary", err)
+	}
+	if _, err = m.DialCaptured(ctx, "tcp", "198.19.16.1:443"); err == nil || newA.strictCalls.Load() != 0 {
+		t.Fatal("offline backup alias was rebound to the primary")
 	}
 }
 

@@ -201,12 +201,14 @@ func (m *Manager) recordHealth(id string, gen int, sess Session, dnsResult, tcpR
 // isRemoteTargetError 检查错误是否属于远端单点目标主机不可达、被防火墙拒绝或端口未开启等。
 // 这类错误表明本地到网关代理/隧道的通道是畅通的（SOCKS5 握手成功），仅仅是具体业务目标不通，不能当作底层隧道崩溃。
 func isRemoteTargetError(err error) bool {
-	if err == nil {
+	var op *net.OpError
+	if !errors.As(err, &op) || op.Op != "socks connect" || op.Err == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "host unreachable") ||
-		strings.Contains(msg, "network unreachable") ||
-		strings.Contains(msg, "connection refused") ||
-		strings.Contains(msg, "target unreachable")
+	switch op.Err.Error() {
+	case "unknown error host unreachable", "unknown error network unreachable", "unknown error connection refused":
+		return true
+	default:
+		return false
+	}
 }

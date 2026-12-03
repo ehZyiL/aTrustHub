@@ -1,8 +1,13 @@
 package desktop
 
 import (
+	"context"
+	"errors"
+	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/model"
@@ -87,6 +92,119 @@ func TestPointFailureShowsReasonAndLogin(t *testing.T) {
 	}
 	if _, ok := tt.Find("登录 " + v.Name); !ok {
 		t.Fatal("发生错误后应保留登录按钮")
+	}
+}
+
+func TestOnlinePointShowsUnconfirmedSessionCheck(t *testing.T) {
+	a := testApp(t)
+	view := vpn.View{ID: "gateway", Name: "办公网关", State: vpn.StateOnline, MonitorOn: true, Alive: "无法确认", AliveErr: "会话检测超时"}
+	for _, test := range []struct {
+		name string
+		draw func(*ui.Context, vpn.View)
+	}{
+		{name: "full card", draw: a.pointCard},
+		{name: "simple home", draw: a.simpleHome},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tester := ui.NewTester(func(ctx *ui.Context) { test.draw(ctx, view) }, 960, 720)
+			tester.Frame()
+			if !tester.HasText("暂时无法确认会话 · 会话检测超时") {
+				t.Fatal("online card hides session monitoring failure")
+			}
+			if _, ok := tester.Find("断开 " + view.Name); !ok {
+				t.Fatal("an unconfirmed check should still allow manual disconnect")
+			}
+		})
+	}
+}
+
+type connectionPageSession struct {
+	stubSession
+	ended chan struct{}
+}
+
+func (session *connectionPageSession) Done() <-chan struct{} { return session.ended }
+
+func (*connectionPageSession) Err() error { return errors.New("网络连接中断") }
+
+func TestPointConnectionLifecycle(t *testing.T) {
+	previous := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(previous)
+	for _, test := range []struct {
+		name string
+		draw func(*app, *ui.Context, vpn.View)
+	}{
+		{name: "full card", draw: (*app).pointCard},
+		{name: "simple home", draw: (*app).simpleHome},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := testApp(t)
+				point := model.AccessPoint{ID: "gateway", Name: "办公网关", Server: "vpn.example.test", Port: 443}
+				session := &connectionPageSession{ended: make(chan struct{})}
+				attempts := 0
+				a.mgr = vpn.NewManagerWithOptions(func(ctx context.Context, _ model.AccessPoint, _ vpn.Credentials) (vpn.Session, error) {
+					attempts++
+					if attempts == 1 {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					return session, nil
+				}, func(string) (vpn.Credentials, error) {
+					return vpn.Credentials{Login: "test"}, nil
+				}, a.bus, nil, vpn.ManagerOptions{DeferredStart: true})
+				t.Cleanup(a.mgr.Close)
+				a.mgr.Apply(model.Config{Settings: model.DefaultSettings(), Points: []model.AccessPoint{point}})
+				tester := ui.NewTester(func(ctx *ui.Context) {
+					view, _ := a.mgr.View(point.ID)
+					test.draw(a, ctx, view)
+				}, 960, 720)
+				click := func(label string) {
+					t.Helper()
+					if err := tester.Click(label + " " + point.Name); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+					tester.Frame()
+				}
+				wantText := func(text string) {
+					t.Helper()
+					if !tester.HasText(text) {
+						t.Fatalf("connection page lacks %q", text)
+					}
+				}
+				tester.Frame()
+				wantText("未登录")
+				click("登录")
+				wantText("登录中")
+				click("取消")
+				wantText("未登录")
+				click("登录")
+				wantText("在线")
+				if _, ok := tester.Find("断开 " + point.Name); !ok {
+					t.Fatal("online point has no disconnect action")
+				}
+				click("断开")
+				wantText("未登录")
+				click("登录")
+				wantText("在线")
+				close(session.ended)
+				synctest.Wait()
+				tester.Frame()
+				wantText("网络连接中断")
+				wantText("等待重连")
+				if _, ok := tester.Find("立即重连 " + point.Name); !ok {
+					t.Fatal("disconnected point has no immediate retry action")
+				}
+				click("取消重连")
+				wantText("未登录")
+				time.Sleep(6 * time.Second)
+				synctest.Wait()
+				if attempts != 3 {
+					t.Fatalf("login attempts = %d, want 3 manual attempts", attempts)
+				}
+			})
+		})
 	}
 }
 

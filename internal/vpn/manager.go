@@ -64,9 +64,10 @@ type View struct {
 	AutoConnect     bool
 	DisabledApps    []string
 
-	State       State
-	Error       string
-	FailureCode string
+	State        State
+	Error        string
+	FailureCode  string
+	RetryPending bool
 	// MonitorOn, MonitorInterval, Alive and AliveErr describe the session
 	// validity check of this point.
 	MonitorOn       bool
@@ -173,10 +174,11 @@ type endpoint struct {
 	// mgr is the owning manager, used to publish LAN-share change edges.
 	mgr *Manager
 
-	state       State
-	errMsg      string
-	failureCode string
-	info        SessionInfo
+	state        State
+	errMsg       string
+	failureCode  string
+	retryPending bool
+	info         SessionInfo
 	// rawResources is what the session reported, before the user's "停用应用"
 	// switches are applied. Keeping it means a switch can be honoured without
 	// logging in again, and that the mapping identity stays stable.
@@ -358,11 +360,17 @@ func (m *Manager) Start() {
 	m.ConnectAll(true)
 }
 
+type pendingRestart struct {
+	id         string
+	endpoint   *endpoint
+	generation int
+}
+
 // Apply makes the manager match cfg: it adds new points, updates existing
 // ones, removes those gone, and restarts what has to restart.
 func (m *Manager) Apply(cfg model.Config) {
 	var closes []closeLater
-	var restarts []string
+	var restarts []pendingRestart
 	var forgotten []SessionKey
 
 	m.mu.Lock()
@@ -375,7 +383,7 @@ func (m *Manager) Apply(cfg model.Config) {
 		seen[p.ID] = true
 		ep := m.points[p.ID]
 		if ep == nil {
-			ep = &endpoint{cfg: p, mgr: m}
+			ep = &endpoint{cfg: p, mgr: m, state: StateOffline}
 			m.points[p.ID] = ep
 			m.order = append(m.order, p.ID)
 			continue
@@ -385,6 +393,9 @@ func (m *Manager) Apply(cfg model.Config) {
 			forgotten = append(forgotten, SessionKeyFor(oldCfg))
 		}
 		ep.cfg = p
+		if !m.settings.AutoReconnect {
+			ep.retryPending = false
+		}
 		ep.info.HealthTarget = p.HealthTarget
 		// "停用应用" takes effect for new decisions right away; a running
 		// connection keeps going until it closes on its own.
@@ -392,8 +403,8 @@ func (m *Manager) Apply(cfg model.Config) {
 			ep.publishResourcesLocked()
 		}
 		if ep.state != StateOffline && needsRestart(oldCfg, p) {
-			restarts = append(restarts, p.ID)
 			m.stopEndpointLocked(p.ID, &closes)
+			restarts = append(restarts, pendingRestart{id: p.ID, endpoint: ep, generation: ep.gen})
 		}
 	}
 	for id := range m.points {
@@ -441,8 +452,8 @@ func (m *Manager) Apply(cfg model.Config) {
 	if aggregateChanged {
 		m.restartAggregate()
 	}
-	for _, id := range restarts {
-		m.goTask(func() { m.Reconnect(id) })
+	for _, restart := range restarts {
+		m.goTask(func() { _ = m.connectAt(restart.id, restart.generation, restart.endpoint, false) })
 	}
 	m.changed()
 }
@@ -526,12 +537,16 @@ func (m *Manager) stopEndpointLocked(id string, closes *[]closeLater) {
 	ep.state = StateOffline
 	ep.errMsg = ""
 	ep.failureCode = ""
+	ep.retryPending = false
+	ep.tunServed = false
 	ep.info = SessionInfo{}
 	ep.rawResources = nil
 	ep.tunnelState = ""
 	ep.tunnelErr = ""
 	ep.tunnelFails = 0
 	ep.dnsHealth, ep.tcpHealth = ProbeResult{}, ProbeResult{}
+	ep.aliveAt, ep.aliveRetryAt = time.Time{}, time.Time{}
+	ep.aliveState, ep.aliveErr, ep.aliveFails = "", "", 0
 	if ep.cancel != nil {
 		ep.cancel()
 		ep.cancel = nil
@@ -649,11 +664,12 @@ func (m *Manager) Views() []View {
 			Alive:           ep.aliveState,
 			AliveErr:        ep.aliveErr,
 
-			TunnelState: ep.tunnelState,
-			TunnelErr:   ep.tunnelErr,
-			TunnelFails: ep.tunnelFails,
-			DNSProbe:    ep.dnsHealth,
-			TCPProbe:    ep.tcpHealth,
+			TunnelState:  ep.tunnelState,
+			TunnelErr:    ep.tunnelErr,
+			TunnelFails:  ep.tunnelFails,
+			DNSProbe:     ep.dnsHealth,
+			TCPProbe:     ep.tcpHealth,
+			RetryPending: ep.retryPending,
 		}
 		if !ep.aliveAt.IsZero() {
 			v.AliveAt = ep.aliveAt.Unix()
@@ -698,9 +714,17 @@ func (m *Manager) Connect(id string) {
 // ConnectAt rejects an old UI's command under the same lock that advances the
 // session generation. A negative generation is the legacy in-process wrapper.
 func (m *Manager) ConnectAt(id string, expectedGeneration int) error {
+	return m.connectAt(id, expectedGeneration, nil, false)
+}
+
+func (m *Manager) connectAt(id string, expectedGeneration int, expectedEndpoint *endpoint, automaticRetry bool) error {
 	m.mu.Lock()
 	ep := m.points[id]
-	if ep == nil || m.closed || ep.forgetting || (expectedGeneration >= 0 && ep.gen != expectedGeneration) {
+	if ep == nil || m.closed || ep.forgetting || (expectedEndpoint != nil && ep != expectedEndpoint) || (expectedGeneration >= 0 && ep.gen != expectedGeneration) {
+		m.mu.Unlock()
+		return session.ErrSessionStale
+	}
+	if automaticRetry && (!m.settings.AutoReconnect || !ep.retryPending || ep.state != StateError) {
 		m.mu.Unlock()
 		return session.ErrSessionStale
 	}
@@ -713,6 +737,8 @@ func (m *Manager) ConnectAt(id string, expectedGeneration int) error {
 	ep.state = StateConnecting
 	ep.errMsg = ""
 	ep.failureCode = ""
+	ep.retryPending = false
+	ep.tunnelState, ep.tunnelErr, ep.tunnelFails = "", "", 0
 	ctx, cancel := context.WithTimeout(m.lifetime, 5*time.Minute)
 	ep.cancel = cancel
 	m.connectWG.Add(1)
@@ -930,6 +956,7 @@ func (m *Manager) applyUpdate(id string, gen int, sess Session, update SessionUp
 // sessionEnded notices a tunnel that ends by itself, as when the server signs
 // the session out, and logs the point back in when the settings allow it.
 func (m *Manager) sessionEnded(id string, gen int, sess Session) {
+	var closes []closeLater
 	m.mu.Lock()
 	cur := m.points[id]
 	if cur == nil || cur.gen != gen || cur.state != StateOnline || cur.sess != sess {
@@ -938,7 +965,7 @@ func (m *Manager) sessionEnded(id string, gen int, sess Session) {
 	}
 	auto := m.settings.AutoReconnect
 	name := cur.cfg.Name
-	msg := "连接已被服务器断开"
+	msg := "连接已断开"
 	var endErr error
 	if w, ok := sess.(SessionWatcher); ok {
 		endErr = w.Err()
@@ -952,45 +979,36 @@ func (m *Manager) sessionEnded(id string, gen int, sess Session) {
 			auto = false
 		}
 	}
+	m.stopEndpointLocked(id, &closes)
 	cur.state = StateError
 	cur.errMsg = msg
 	cur.failureCode = RecoveryFailureCode(endErr)
-	p := cur.proxy
-	cur.proxy = nil
-	cur.sess = nil
-	if cur.sessStop != nil {
-		cur.sessStop()
-		cur.sessStop = nil
+	cur.retryPending = auto
+	retryGeneration := cur.gen
+	delay := m.reconnectDelay
+	if delay <= 0 {
+		delay = 5 * time.Second
 	}
-	cur.updateSeq = 0
-	cur.shareEpoch++
-	m.closeShareSourcesLocked(id)
-	m.mappings.Retire(fmt.Sprintf("%p/%d", cur, cur.gen))
-	cur.gen++
-	if cur.info.Resources != nil {
-		cur.knownResources = rememberResources(cur.knownResources, cur.info.Resources)
-	}
-	cur.info = SessionInfo{}
 	m.mu.Unlock()
 
-	if p != nil {
-		_ = p.Close()
-	}
-	_ = sess.Close()
 	m.logf("[%s] %s", name, msg)
 	m.changed()
-	if auto {
-		delay := 5 * time.Second
-		if d := m.reconnectDelay; d > 0 {
-			delay = d
+	for _, item := range closes {
+		if item.proxy != nil {
+			_ = item.proxy.Close()
 		}
-		m.reconnectAfter(id, delay)
+		if item.sess != nil {
+			_ = item.sess.Close()
+		}
+	}
+	if auto {
+		m.reconnectAfter(id, cur, retryGeneration, delay)
 	}
 }
 
 // reconnectAfter logs a point back in after a pause, unless the user
 // changed its state meanwhile.
-func (m *Manager) reconnectAfter(id string, delay time.Duration) {
+func (m *Manager) reconnectAfter(id string, endpoint *endpoint, generation int, delay time.Duration) {
 	m.goTask(func() {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
@@ -999,13 +1017,7 @@ func (m *Manager) reconnectAfter(id string, delay time.Duration) {
 			return
 		case <-timer.C:
 		}
-		m.mu.RLock()
-		ep := m.points[id]
-		ok := ep != nil && ep.state == StateError && !m.closed
-		m.mu.RUnlock()
-		if ok {
-			m.Connect(id)
-		}
+		_ = m.connectAt(id, generation, endpoint, true)
 	})
 }
 
@@ -1056,6 +1068,7 @@ func (m *Manager) DisconnectAt(id string, expectedGeneration int) error {
 	}
 	m.stopEndpointLocked(id, &closes)
 	m.mu.Unlock()
+	m.changed()
 	for _, c := range closes {
 		if c.proxy != nil {
 			_ = c.proxy.Close()
@@ -1064,7 +1077,6 @@ func (m *Manager) DisconnectAt(id string, expectedGeneration int) error {
 			_ = c.sess.Close()
 		}
 	}
-	m.changed()
 	return nil
 }
 
@@ -1541,10 +1553,12 @@ func (m *Manager) checkSession(id, name string, sess Session) {
 	// 单点登录的会话一旦被服务器的在线检查认作另一个客户端，隧道就废了。
 	// 这里统一拦住，手动「立即检测」也不会绕过。
 	m.mu.RLock()
-	if ep := m.points[id]; ep != nil && model.AuthMode(ep.cfg.AuthMode) == model.AuthModeSSO {
+	point := m.points[id]
+	if point == nil || point.state != StateOnline || point.sess != sess || (sess == nil && !point.tunServed) || model.AuthMode(point.cfg.AuthMode) == model.AuthModeSSO {
 		m.mu.RUnlock()
 		return
 	}
+	generation := point.gen
 	m.mu.RUnlock()
 
 	var status AliveStatus
@@ -1567,7 +1581,7 @@ func (m *Manager) checkSession(id, name string, sess Session) {
 
 	m.mu.Lock()
 	ep := m.points[id]
-	if ep == nil || ep.state != StateOnline || (sess != nil && ep.sess != sess) {
+	if ep != point || ep.gen != generation || ep.state != StateOnline || ep.sess != sess || (sess == nil && !ep.tunServed) {
 		m.mu.Unlock()
 		return
 	}
@@ -1576,6 +1590,7 @@ func (m *Manager) checkSession(id, name string, sess Session) {
 	case err != nil:
 		ep.aliveState = "无法确认"
 		ep.aliveErr = err.Error()
+		ep.aliveFails = 0
 		ep.aliveRetryAt = time.Time{}
 		m.mu.Unlock()
 		m.logf("[%s] 会话检测暂时无法完成：%v", name, err)
@@ -1606,10 +1621,11 @@ func (m *Manager) checkSession(id, name string, sess Session) {
 			return
 		}
 		ep.aliveFails++
+		fails := ep.aliveFails
 		ep.aliveState = "已失效"
 		reason := fmt.Sprintf("服务器判定会话已不可用（code=%d %s）", status.Code, status.Message)
 		ep.aliveErr = reason
-		final := ep.aliveFails >= 2
+		final := fails >= 2
 		if !final {
 			// Recheck soon instead of waiting a whole interval: the server may
 			// have answered mid-handover, and a false alarm must not linger.
@@ -1621,13 +1637,10 @@ func (m *Manager) checkSession(id, name string, sess Session) {
 		auto := m.settings.AutoReconnect && !m.closed &&
 			model.AuthMode(ep.cfg.AuthMode) != model.AuthModeSSO
 		m.mu.Unlock()
-		m.logf("[%s] %s（第 %d 次）", name, reason, ep.aliveFails)
+		m.logf("[%s] %s（第 %d 次）", name, reason, fails)
 		if final {
-			msg := "会话已被其它客户端顶掉：" + reason
-			if auto {
-				msg += "（稍后自动重试登录）"
-			}
-			m.markInvalid(id, msg, auto)
+			msg := "会话已失效：" + reason
+			m.markInvalid(id, ep, generation, sess, msg, auto)
 		} else {
 			m.changed()
 		}
@@ -1740,14 +1753,13 @@ func (m *Manager) SetTunServed(ids []string) {
 		}
 	}
 	type handover struct {
-		id     string
-		name   string
-		proxy  *proxy.Server
-		sess   Session
-		direct bool
+		name  string
+		proxy *proxy.Server
+		sess  Session
 	}
 	var work []handover
-	var reconnect []string
+	var closes []closeLater
+	var reconnect []pendingRestart
 
 	m.mu.Lock()
 	for _, id := range m.order {
@@ -1758,10 +1770,7 @@ func (m *Manager) SetTunServed(ids []string) {
 		want := served[id] && ep.state == StateOnline && ep.cfg.Protocol != model.ProtocolEasyConnect
 		switch {
 		case want && !ep.tunServed && ep.sess != nil:
-			work = append(work, handover{
-				id: id, name: ep.cfg.Name, proxy: ep.proxy,
-				sess: ep.sess, direct: true,
-			})
+			work = append(work, handover{name: ep.cfg.Name, proxy: ep.proxy, sess: ep.sess})
 			if ep.sessStop != nil {
 				ep.sessStop()
 				ep.sessStop = nil
@@ -1778,19 +1787,18 @@ func (m *Manager) SetTunServed(ids []string) {
 		case !want && ep.tunServed:
 			// TUN no longer carries it: log in again so the point gets its
 			// own tunnel back (a fresh proxy is created with that session).
-			ep.tunServed = false
-			ep.aliveState = ""
-			ep.tunnelState = ""
-			ep.tunnelErr = ""
-			ep.tunnelFails = 0
-			ep.dnsHealth, ep.tcpHealth = ProbeResult{}, ProbeResult{}
-			if ep.state == StateOnline {
-				reconnect = append(reconnect, id)
+			wasOnline := ep.state == StateOnline
+			m.stopEndpointLocked(id, &closes)
+			if wasOnline {
+				reconnect = append(reconnect, pendingRestart{id: id, endpoint: ep, generation: ep.gen})
 			}
 		}
 	}
 	m.mu.Unlock()
 
+	if len(work) > 0 || len(reconnect) > 0 {
+		m.changed()
+	}
 	for _, h := range work {
 		if h.proxy != nil {
 			h.proxy.SetDial(directDial)
@@ -1800,11 +1808,16 @@ func (m *Manager) SetTunServed(ids []string) {
 		}
 		m.logf("[%s] 已把隧道交给全局 TUN，应用侧改为系统路由", h.name)
 	}
-	for _, id := range reconnect {
-		m.Connect(id)
+	for _, item := range closes {
+		if item.proxy != nil {
+			_ = item.proxy.Close()
+		}
+		if item.sess != nil {
+			_ = item.sess.Close()
+		}
 	}
-	if len(work) > 0 || len(reconnect) > 0 {
-		m.changed()
+	for _, restart := range reconnect {
+		_ = m.connectAt(restart.id, restart.generation, restart.endpoint, false)
 	}
 }
 
@@ -1860,11 +1873,11 @@ func (m *Manager) CheckNow(id string) bool {
 
 // markInvalid tears a session down and keeps the reason visible, instead of
 // letting the point look merely offline.
-func (m *Manager) markInvalid(id, msg string, autoReconnect bool) {
+func (m *Manager) markInvalid(id string, point *endpoint, generation int, sess Session, msg string, autoReconnect bool) {
 	var closes []closeLater
 	m.mu.Lock()
 	ep := m.points[id]
-	if ep == nil {
+	if ep != point || ep.gen != generation || ep.state != StateOnline || ep.sess != sess || ep.aliveFails < 2 {
 		m.mu.Unlock()
 		return
 	}
@@ -1874,8 +1887,12 @@ func (m *Manager) markInvalid(id, msg string, autoReconnect bool) {
 	ep.errMsg = msg
 	ep.failureCode = "action_required"
 	ep.aliveState = "已失效"
+	delay := m.prepareLoginRetryLocked(ep, autoReconnect, false)
+	retryGeneration := ep.gen
 	m.mu.Unlock()
 
+	m.logf("[%s] %s", name, msg)
+	m.changed()
 	for _, c := range closes {
 		if c.proxy != nil {
 			_ = c.proxy.Close()
@@ -1884,10 +1901,8 @@ func (m *Manager) markInvalid(id, msg string, autoReconnect bool) {
 			_ = c.sess.Close()
 		}
 	}
-	m.logf("[%s] %s", name, msg)
-	m.changed()
-	if autoReconnect {
-		m.retryLogin(id, "会话失效")
+	if delay > 0 {
+		m.reconnectAfter(id, ep, retryGeneration, delay)
 	}
 }
 
@@ -1898,32 +1913,17 @@ var loginRetryDelays = []time.Duration{
 	2 * time.Minute, 5 * time.Minute,
 }
 
-// retryLogin logs in again after a takeover, backing off so a failing server
-// is not hammered.
-func (m *Manager) retryLogin(id, why string) {
-	m.mu.Lock()
-	ep := m.points[id]
-	if ep == nil || m.closed {
-		m.mu.Unlock()
-		return
+func (m *Manager) prepareLoginRetryLocked(ep *endpoint, autoReconnect, tunnelDead bool) time.Duration {
+	if !autoReconnect || !m.settings.AutoReconnect || m.closed || ep.retryStep >= len(loginRetryDelays) {
+		return 0
 	}
 	step := ep.retryStep
 	ep.retryStep++
-	name := ep.cfg.Name
-	m.mu.Unlock()
-	if step >= len(loginRetryDelays) {
-		m.logf("[%s] 已连续重试 %d 次仍未恢复，停止自动重连", name, len(loginRetryDelays))
-		return
+	ep.retryPending = true
+	if tunnelDead && step == 0 {
+		return 5 * time.Second
 	}
-	delay := loginRetryDelays[step]
-	// A dead tunnel is worth rebuilding quickly; a taken-over session waits a
-	// little longer so two clients do not keep kicking each other.
-	if why == "隧道失效" && step == 0 {
-		delay = 5 * time.Second
-	}
-	m.logf("[%s] %s，%s 后自动重新登录（第 %d/%d 次）",
-		name, why, delay.Round(time.Second), step+1, len(loginRetryDelays))
-	m.reconnectAfter(id, delay)
+	return loginRetryDelays[step]
 }
 
 func (m *Manager) healthLoop() {
@@ -2047,17 +2047,19 @@ func (m *Manager) recordProbe(id, name string, gen int, sess Session, err error,
 		}
 		return
 	}
-	ep.tunnelFails++
-	fails := ep.tunnelFails
 	ep.tunnelState = "degraded"
 	ep.tunnelErr = err.Error()
 
 	// 远端单点目标不可达（如 host unreachable、connection refused）表明 SOCKS5 握手成功、
 	// 本地与 VPN 链路正常，仅目标主机未开机/拒绝，绝不能视为整个底层隧道死亡。
 	isFatal := !isRemoteTargetError(err)
-	if !isFatal {
+	if isFatal {
+		ep.tunnelFails++
+	} else {
+		ep.tunnelFails = 0
 		ep.lastTarget = ""
 	}
+	fails := ep.tunnelFails
 
 	// 真实流量保护：如果近期（90s 内）有真实连接，证明隧道客观可用，绝不自杀掐断隧道。
 	trafficGuard := !ep.lastTraffic.IsZero() && time.Since(ep.lastTraffic) < 90*time.Second
@@ -2083,7 +2085,7 @@ func (m *Manager) markTunnelDead(id string, gen int, sess Session, reason string
 	var closes []closeLater
 	m.mu.Lock()
 	ep := m.points[id]
-	if ep == nil || ep.gen != gen || ep.sess != sess || ep.state != StateOnline {
+	if ep == nil || ep.gen != gen || ep.sess != sess || ep.state != StateOnline || ep.tunnelFails < 3 || !m.settings.AutoReconnect {
 		m.mu.Unlock()
 		return
 	}
@@ -2093,15 +2095,21 @@ func (m *Manager) markTunnelDead(id string, gen int, sess Session, reason string
 	ep.tunnelRebuilds++
 	rebuilds := ep.tunnelRebuilds
 	ep.state = StateError
-	ep.errMsg = "隧道已失效（登录仍有效），正在重新建立隧道…"
+	ep.errMsg = "隧道已失效，请检查网络或重新登录"
 	ep.tunnelState = "dead"
 	ep.tunnelErr = reason
 	ep.tunnelFails = 0
+	var delay time.Duration
 	if rebuilds > 3 {
-		ep.errMsg = "隧道已失效（登录仍有效），但已连续重建 3 次仍未恢复；请检查网络或手动重新登录"
+		ep.errMsg = "隧道已连续重建 3 次仍未恢复，请检查网络或手动重新登录"
+	} else {
+		delay = m.prepareLoginRetryLocked(ep, true, true)
 	}
+	retryGeneration := ep.gen
 	m.mu.Unlock()
 
+	m.logf("[%s] %s", name, reason)
+	m.changed()
 	for _, c := range closes {
 		if c.proxy != nil {
 			_ = c.proxy.Close()
@@ -2110,13 +2118,10 @@ func (m *Manager) markTunnelDead(id string, gen int, sess Session, reason string
 			_ = c.sess.Close()
 		}
 	}
-	m.logf("[%s] %s；重建隧道（第 %d 次）", name, reason, rebuilds)
-	m.changed()
-	if rebuilds > 3 {
-		m.logf("[%s] 已连续自动重建 %d 次仍失败，停止自动重试", name, rebuilds)
-		return
+	if delay > 0 {
+		m.logf("[%s] 将自动重建隧道（第 %d 次）", name, rebuilds)
+		m.reconnectAfter(id, ep, retryGeneration, delay)
 	}
-	m.retryLogin(id, "隧道失效")
 }
 
 // SetTunnelState lets a caller that owns the tunnel (the global TUN helper)

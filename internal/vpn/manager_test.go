@@ -8,6 +8,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ehzyil/connect-hub/internal/model"
@@ -189,6 +190,268 @@ func TestLoginFailureIsReported(t *testing.T) {
 	waitFor(t, "error state", func() bool {
 		v, _ := m.View("a")
 		return v.State == StateError && v.Error != ""
+	})
+}
+
+type drainingTestSession struct {
+	*fakeSession
+	draining chan struct{}
+	release  chan struct{}
+}
+
+func (session *drainingTestSession) Close() error {
+	close(session.draining)
+	<-session.release
+	return session.fakeSession.Close()
+}
+
+func TestApplyKeepsNewOfflinePointDisconnectedAfterEdit(t *testing.T) {
+	const pointID = "point"
+	config := testConfig(model.AccessPoint{ID: pointID, Server: "vpn.example.test", Port: 443, Username: "before", InPool: true})
+	connector := &fakeConnector{}
+	manager := newTestManager(t, connector.Connect, config)
+	config.Points[0].Username = "after"
+	manager.Apply(config)
+	manager.taskWG.Wait()
+	view, _ := manager.View(pointID)
+	if view.State != StateOffline {
+		t.Fatalf("state after editing an offline point = %s, want %s", view.State, StateOffline)
+	}
+}
+
+func TestApplyReconnectHonorsDisconnectDuringSessionClose(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		disconnect bool
+		want       State
+	}{
+		{name: "settings change reconnects", want: StateOnline},
+		{name: "manual disconnect cancels reconnect", disconnect: true, want: StateOffline},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			const pointID = "point"
+			oldSession := &drainingTestSession{
+				fakeSession: newFakeSession(pointID),
+				draining:    make(chan struct{}),
+				release:     make(chan struct{}),
+			}
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(oldSession.release) }) }
+			config := testConfig(model.AccessPoint{ID: pointID, Server: "vpn.example.test", Port: 443, Username: "before", InPool: true})
+			manager := newTestManager(t, func(_ context.Context, point model.AccessPoint, _ Credentials) (Session, error) {
+				if point.Username == "before" {
+					return oldSession, nil
+				}
+				return newFakeSession(point.ID), nil
+			}, config)
+			t.Cleanup(release)
+			manager.Connect(pointID)
+			waitFor(t, "original session online", func() bool {
+				view, _ := manager.View(pointID)
+				return view.State == StateOnline
+			})
+			config.Points[0].Username = "after"
+			applied := make(chan struct{})
+			go func() {
+				defer close(applied)
+				manager.Apply(config)
+			}()
+			select {
+			case <-oldSession.draining:
+			case <-time.After(2 * time.Second):
+				t.Fatal("settings change did not stop the old session")
+			}
+			if test.disconnect {
+				manager.Disconnect(pointID)
+			}
+			release()
+			<-applied
+			manager.taskWG.Wait()
+			if test.disconnect {
+				view, _ := manager.View(pointID)
+				if view.State != test.want {
+					t.Fatalf("state after manual disconnect = %s, want %s", view.State, test.want)
+				}
+				return
+			}
+			waitFor(t, "new session online", func() bool {
+				view, _ := manager.View(pointID)
+				return view.State == test.want
+			})
+		})
+	}
+}
+
+type networkEndedSession struct {
+	*drainingTestSession
+	ended chan struct{}
+}
+
+func (s *networkEndedSession) Done() <-chan struct{} { return s.ended }
+
+func (s *networkEndedSession) Err() error { return errors.New("network connection lost") }
+
+func TestNetworkReconnectDoesNotRetryNewerLogin(t *testing.T) {
+	const id = "network"
+	previous := &networkEndedSession{
+		drainingTestSession: &drainingTestSession{fakeSession: newFakeSession(id), draining: make(chan struct{}), release: make(chan struct{})},
+		ended:               make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(previous.release) }) }
+	attempts := make(chan struct{}, 4)
+	manualErr := errors.New("manual login rejected")
+	manager := newTestManager(t, func(context.Context, model.AccessPoint, Credentials) (Session, error) {
+		attempts <- struct{}{}
+		select {
+		case <-previous.ended:
+			return nil, manualErr
+		default:
+			return previous, nil
+		}
+	}, testConfig(model.AccessPoint{ID: id, Server: "vpn.example.test", Port: 443, Username: "user"}))
+	t.Cleanup(release)
+	manager.reconnectDelay = time.Millisecond
+	manager.Connect(id)
+	waitFor(t, "original login", func() bool { view, _ := manager.View(id); return view.State == StateOnline })
+	<-attempts
+	close(previous.ended)
+	select {
+	case <-previous.draining:
+	case <-time.After(2 * time.Second):
+		t.Fatal("old session did not begin cleanup")
+	}
+	manager.Connect(id)
+	waitFor(t, "manual login failure", func() bool { view, _ := manager.View(id); return view.Error == manualErr.Error() })
+	<-attempts
+	release()
+	manager.connectWG.Wait()
+	manager.taskWG.Wait()
+	manager.connectWG.Wait()
+	select {
+	case <-attempts:
+		t.Fatal("the previous session retried the newer failed login")
+	default:
+	}
+}
+
+func TestNetworkReconnectFollowsCurrentSettings(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		disable    bool
+		retryError error
+		want       State
+	}{
+		{name: "network restored", want: StateOnline},
+		{name: "network still unavailable", retryError: errors.New("network still unavailable"), want: StateError},
+		{name: "auto reconnect disabled while waiting", disable: true, want: StateError},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const pointID = "gateway"
+				previous := &networkEndedSession{
+					drainingTestSession: &drainingTestSession{fakeSession: newFakeSession(pointID), draining: make(chan struct{}), release: make(chan struct{})},
+					ended:               make(chan struct{}),
+				}
+				close(previous.release)
+				config := testConfig(model.AccessPoint{ID: pointID, Server: "vpn.example.test", Port: 443, Username: "user"})
+				attempts := 0
+				manager := newTestManager(t, func(context.Context, model.AccessPoint, Credentials) (Session, error) {
+					attempts++
+					if attempts == 1 {
+						return previous, nil
+					}
+					if test.retryError != nil {
+						return nil, test.retryError
+					}
+					return newFakeSession(pointID), nil
+				}, config)
+				manager.Connect(pointID)
+				synctest.Wait()
+				close(previous.ended)
+				synctest.Wait()
+				view, _ := manager.View(pointID)
+				if view.State != StateError || !view.RetryPending || view.Error != previous.Err().Error() {
+					t.Fatalf("unexpected view while waiting to retry: %+v", view)
+				}
+				wantAttempts := 2
+				if test.disable {
+					config.Settings.AutoReconnect = false
+					manager.Apply(config)
+					view, _ = manager.View(pointID)
+					if view.RetryPending || view.Error != previous.Err().Error() {
+						t.Fatalf("disabling auto reconnect should keep only the failure reason: %+v", view)
+					}
+					config.Settings.AutoReconnect = true
+					manager.Apply(config)
+					wantAttempts = 1
+				}
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				view, _ = manager.View(pointID)
+				if view.State != test.want || view.RetryPending || attempts != wantAttempts {
+					t.Fatalf("state=%v, retry pending=%v, attempts=%d; want %v, false, %d", view.State, view.RetryPending, attempts, test.want, wantAttempts)
+				}
+				if test.retryError != nil && view.Error != test.retryError.Error() {
+					t.Fatalf("error = %q, want %q", view.Error, test.retryError)
+				}
+			})
+		})
+	}
+}
+
+type aliveTestSession struct {
+	*fakeSession
+	err error
+}
+
+func (session *aliveTestSession) CheckAlive(context.Context) (AliveStatus, error) {
+	return AliveStatus{Code: 401, Message: "session expired"}, session.err
+}
+
+func TestSessionProbeRequiresConsecutiveInvalidReplies(t *testing.T) {
+	const pointID = "gateway"
+	session := &aliveTestSession{fakeSession: newFakeSession(pointID)}
+	config := testConfig(model.AccessPoint{ID: pointID, Server: "vpn.example.test", Port: 443, Username: "user"})
+	config.Settings.AutoReconnect = false
+	manager := newTestManager(t, func(context.Context, model.AccessPoint, Credentials) (Session, error) {
+		return session, nil
+	}, config)
+	manager.Connect(pointID)
+	waitFor(t, "point online", func() bool { view, _ := manager.View(pointID); return view.State == StateOnline })
+	manager.checkSession(pointID, pointID, session)
+	session.err = context.DeadlineExceeded
+	manager.checkSession(pointID, pointID, session)
+	view, _ := manager.View(pointID)
+	if view.State != StateOnline || view.Alive != "无法确认" || view.AliveErr != session.err.Error() {
+		t.Fatalf("unexpected view after probe timeout: %+v", view)
+	}
+	session.err = nil
+	manager.checkSession(pointID, pointID, session)
+	if view, _ := manager.View(pointID); view.State != StateOnline {
+		t.Fatalf("first invalid reply after a timeout disconnected the point: %+v", view)
+	}
+	manager.checkSession(pointID, pointID, session)
+	if view, _ := manager.View(pointID); view.State != StateError || view.RetryPending || view.Alive != "已失效" {
+		t.Fatalf("unexpected view after two consecutive invalid replies: %+v", view)
+	}
+}
+
+func TestLegacyTunReleaseRestoresPointSession(t *testing.T) {
+	const pointID = "gateway"
+	connector := &fakeConnector{}
+	manager := newTestManager(t, connector.Connect, testConfig(model.AccessPoint{ID: pointID, Server: "vpn.example.test", Port: 443, Username: "user"}))
+	manager.Connect(pointID)
+	waitFor(t, "point online before handover", func() bool { view, _ := manager.View(pointID); return view.State == StateOnline })
+	previous := connector.session(pointID)
+	manager.SetTunServed([]string{pointID})
+	manager.SetTunServed(nil)
+	if view, _ := manager.View(pointID); view.State == StateOnline && connector.session(pointID) == previous {
+		t.Fatalf("point stayed online without a replacement session: %+v", view)
+	}
+	waitFor(t, "new point session online after TUN release", func() bool {
+		view, _ := manager.View(pointID)
+		return view.State == StateOnline && connector.session(pointID) != previous
 	})
 }
 

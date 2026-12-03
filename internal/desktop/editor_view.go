@@ -250,6 +250,12 @@ func (a *app) pointTools(c *ui.Context, v vpn.View) {
 	if v.State == vpn.StateError && v.Error != "" {
 		ui.Text(c, v.Error).FontSize(12).TextColor(t.Danger).Wrap()
 	}
+	if v.RetryPending {
+		ui.Text(c, "等待自动重连").FontSize(12).TextColor(t.Warning)
+	}
+	if v.TunnelState == "dead" && v.TunnelErr != "" {
+		ui.Text(c, v.TunnelErr).FontSize(12).TextColor(t.Danger).Wrap()
+	}
 	if v.Protocol == model.ProtocolEasyConnect && vpn.IsGatewayCertificateError(v.Error) {
 		if ui.Button(c, "查看网关证书").Label("查看网关证书 " + v.Name).FontSize(12).Clicked() {
 			a.openEditorCertificate()

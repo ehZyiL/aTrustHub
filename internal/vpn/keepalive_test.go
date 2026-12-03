@@ -3,6 +3,7 @@ package vpn
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -209,7 +210,7 @@ func TestHostUnreachableDoesNotKillTunnel(t *testing.T) {
 	})
 	sess := conn.session("a")
 	// Simulate SOCKS5 0x04 Host unreachable error from remote server
-	sess.dialErr = errors.New("socks connect tcp 127.0.0.1:59918->10.240.32.225:443: unknown error host unreachable")
+	sess.dialErr = &net.OpError{Op: "socks connect", Net: "tcp", Err: errors.New("unknown error host unreachable")}
 
 	m.mu.Lock()
 	m.points["a"].info.Apps = tunnelApps()
@@ -228,6 +229,23 @@ func TestHostUnreachableDoesNotKillTunnel(t *testing.T) {
 	}
 	if v.TunnelState == "dead" {
 		t.Fatalf("tunnel state = dead, want degraded but alive")
+	}
+	sess.mu.Lock()
+	sess.dialErr = &net.OpError{
+		Op: "socks connect", Net: "tcp",
+		Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("network unreachable")},
+	}
+	sess.mu.Unlock()
+	probeNow(m, "a")
+	v, _ = m.View("a")
+	if v.State != StateOnline || v.TunnelFails != 1 {
+		t.Fatalf("first local network failure: state=%v, failures=%d; want online/1", v.State, v.TunnelFails)
+	}
+	probeNow(m, "a")
+	probeNow(m, "a")
+	v, _ = m.View("a")
+	if v.State != StateError || !v.RetryPending || !strings.Contains(v.TunnelErr, "network unreachable") {
+		t.Fatalf("consecutive local network failures should schedule a reconnect: %+v", v)
 	}
 }
 

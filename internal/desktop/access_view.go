@@ -153,7 +153,11 @@ func (a *app) pointHeading(c *ui.Context, v vpn.View) {
 			ui.Text(c, addr).Font("monospace").FontSize(12).
 				TextColor(t.TextMuted).Ellipsis("…").Tooltip(addr)
 		})
-		stateBadge(c, v.State.Label(), stateColor(t, v.State))
+		if v.RetryPending {
+			stateBadge(c, "等待重连", t.Warning)
+		} else {
+			stateBadge(c, v.State.Label(), stateColor(t, v.State))
+		}
 		if a.libraryCommands() != nil {
 			pinned := a.librarySnapshot().IsPinned(v.ID)
 			label := "置顶"
@@ -168,13 +172,22 @@ func (a *app) pointHeading(c *ui.Context, v vpn.View) {
 	})
 	if v.State == vpn.StateError && v.Error != "" {
 		ui.Text(c, v.Error).FontSize(12).TextColor(t.Danger).Ellipsis("…").Tooltip(v.Error)
-	} else if v.State == vpn.StateOnline && pointNeedsAttention(v) {
-		ui.Text(c, "连接异常 · 点击卡片查看详情").FontSize(12).TextColor(t.Warning)
+	} else if v.State == vpn.StateOnline {
+		switch {
+		case v.MonitorOn && v.Alive == "无法确认":
+			message := "暂时无法确认会话"
+			if v.AliveErr != "" {
+				message += " · " + v.AliveErr
+			}
+			ui.Text(c, message).FontSize(12).TextColor(t.Warning).Ellipsis("…").Tooltip(message)
+		case pointNeedsAttention(v):
+			ui.Text(c, "连接异常 · 点击卡片查看详情").FontSize(12).TextColor(t.Warning)
+		}
 	}
 }
 
 func pointNeedsAttention(v vpn.View) bool {
-	return v.TunnelState != "" || (v.MonitorOn && v.Alive == "已失效") ||
+	return v.TunnelState != "" || (v.MonitorOn && (v.Alive == "已失效" || v.Alive == "无法确认")) ||
 		v.DNSProbe.State == "failed" || v.TCPProbe.State == "failed"
 }
 
@@ -188,7 +201,7 @@ func pointAlerts(c *ui.Context, v vpn.View) {
 		}
 		if v.TunnelState == "dead" {
 			colour = t.Danger
-			label = "隧道已失效（登录仍有效），正在重建"
+			label = "隧道已失效"
 		}
 		text := label
 		if v.TunnelErr != "" {
@@ -282,15 +295,22 @@ func (a *app) pointAction(c *ui.Context, v vpn.View) {
 		}
 	case vpn.StateConnecting:
 		if ui.Button(c, "取消").Label("取消 " + v.Name).FontSize(12).Clicked() {
-			go a.mgr.Disconnect(v.ID)
+			go func() { _ = a.mgr.DisconnectAt(v.ID, v.Generation) }()
 		}
 	default:
+		label := "登录"
+		if v.RetryPending {
+			label = "立即重连"
+			if ui.Button(c, "取消重连").Label("取消重连 " + v.Name).FontSize(12).Clicked() {
+				go func() { _ = a.mgr.DisconnectAt(v.ID, v.Generation) }()
+			}
+		}
 		// One button, and the configured auth mode decides what it does:
 		// password logs in by itself, WeCom opens the QR popup, single
 		// sign-on needs the browser.
-		if ui.PrimaryButton(c, "登录").Label("登录 " + v.Name).FontSize(12).Clicked() {
+		if ui.PrimaryButton(c, label).Label(label + " " + v.Name).FontSize(12).Clicked() {
 			a.appLogf("登录点击：%s（%s）", v.Name, v.ID)
-			a.mgr.Connect(v.ID)
+			_ = a.mgr.ConnectAt(v.ID, v.Generation)
 		}
 	}
 }

@@ -95,6 +95,7 @@ docs/
 | [design/lan-relay-sharing-implementation-2026-11-24.md](design/lan-relay-sharing-implementation-2026-11-24.md) | 分享协议 v1、严格出口边界、启停/恢复顺序，以及当时的验证证据与未验证项（端点表关于租约续期与 ETag 的描述已被后续修复超越，见 [review/errata.md](review/errata.md) F 节） |
 | [design/lan-relay-discovery-2026-11-24.md](design/lan-relay-discovery-2026-11-24.md) | 自动发现的后端选型、DNS-SD 协议 v1、缓存上限、发布/浏览生命周期与验收用例；§19.1 为桌面专项记录，跨 Android 链路另见后续记录 |
 | [review/errata.md](review/errata.md) | 旧文档哪些说法与代码不符、错在哪 |
+| [review/desktop-quickstart-review-2026-12-02.md](review/desktop-quickstart-review-2026-12-02.md) | 三份桌面手册逐项审查、Linux 单点登录修复、实测范围与待验条件 |
 | [review/android-usability-review-2026-11-29.md](review/android-usability-review-2026-11-29.md) | Android 三轮审查（Standards/Spec）、数据与设备边界、收尾验证 |
 | [review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md) | Android 真机回归 31+1 项、覆盖安装数据一致性、实网验收未通过的原因 |
 | [review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md) | Android 局域网分享实施落点、门禁结果、设备验收（主机/接收端/Doze）与未验证清单 |

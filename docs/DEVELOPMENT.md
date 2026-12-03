@@ -354,6 +354,7 @@ relay 边车协议为 `relay-process-v2`（新增应用接管的 mapped-DNS 通�
 | `bash scripts/test-capture-host-linux.sh <本机非回环 IPv4>` | 真实宿主网卡抓包与接管 | 必须传本机非回环 IPv4 |
 | `bash scripts/test-resolved-linux.sh` | `internal/resolved` 的 systemd-resolved 链路用例 | Linux + `probe-resolved-namespace.py` |
 | `bash scripts/test-system-tun-linux.sh` | `TestSystem*`：TUN 设备、系统接管与回收（平时因需 root/netns 被跳过） | `/dev/net/tun`；root 或 `unshare` |
+| `bash scripts/test-lan-share-linux.sh [轮数]` | `TestLANShareNamespace` 在两个隔离的 Linux 网络命名空间用真实边车验证 mDNS、邀请码配对、资源访问、停止后重新发现与连接、撤销授权 | Linux，需 `ip`、`nsenter` 和 `unshare`。非 root 需允许创建用户命名空间 |
 | `bash scripts/test-helper-setup-linux.sh` | 在 chroot 里跑 `packaging/linux/` 的安装/卸载脚本（11 项），不动宿主 systemd | 无 root（用 `unshare --user`） |
 | `pwsh scripts/test-share-ui.ps1` | 用 `go test -overlay` 注入 `scripts/diagnostics/share_ui_test.go.txt`，跑局域网分享 UI 探针 | 桌面 UI 运行环境 |
 | `pwsh scripts/measure-idle.ps1`、`scripts/measure-process-tree.ps1` | 空闲内存与进程树采样（P0/P3/P5/P6 的证据工具） | Windows |
@@ -486,6 +487,7 @@ Linux 若出现连续 `GVFS-WARNING` 同步调用超时且没有 panic，可能�
 ```sh
 python3 scripts/test-linux-startup.py build/<实际包目录> --timeout 8 --mode simple
 python3 scripts/test-linux-startup.py build/<实际包目录> --timeout 8 --mode full
+bash scripts/test-linux-desktop-entry.sh build/<实际包目录>
 ```
 
 脚本使用隔离的资料、日志和单实例目录，不连接网关；简单模式会使用临时回环代理端口，完整模式禁用监听。

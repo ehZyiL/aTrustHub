@@ -108,7 +108,7 @@ func (c *Client) deviceSession(ctx context.Context) (SessionResponse, error) {
 	private := ed25519.NewKeyFromSeed(seed)
 	raw, err := c.dial(ctx, "tcp", c.code.Address())
 	if err != nil {
-		return out, err
+		return out, hostConnectionError(err)
 	}
 	defer raw.Close()
 	conn := tls.Client(raw, c.tlsConfig.Clone())

@@ -61,6 +61,7 @@ type event struct {
 	Token        string                   `json:"token,omitempty"`
 	Clients      int                      `json:"clients,omitempty"`
 	Error        string                   `json:"error,omitempty"`
+	ErrorCode    contract.Code            `json:"errorCode,omitempty"`
 	Epoch        uint64                   `json:"epoch,omitempty"`
 	Revision     string                   `json:"revision,omitempty"`
 	Info         *vpncontract.SessionInfo `json:"info,omitempty"`

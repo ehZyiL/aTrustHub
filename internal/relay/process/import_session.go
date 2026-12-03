@@ -22,26 +22,23 @@ import (
 )
 
 type importedSession struct {
-	cmd         *exec.Cmd
-	stdin       io.WriteCloser
-	writeMu     sync.Mutex
-	infoMu      sync.RWMutex
-	info        vpncontract.SessionInfo
-	epoch       uint64
-	revision    string
-	point       model.AccessPoint
-	save        func(string, contract.RelaySnapshotSource, *workeripc.ResourceSnapshot) error
-	data        *remoteSource
-	updates     chan vpncontract.SessionUpdate
-	events      chan event
-	done        chan struct{}
-	readDone    chan struct{}
-	errMu       sync.RWMutex
-	endErr      error
-	once        sync.Once
-	updatesOnce sync.Once
-	closed      atomic.Bool
-	seq         atomic.Uint64
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	writeMu  sync.Mutex
+	infoMu   sync.RWMutex
+	info     vpncontract.SessionInfo
+	epoch    uint64
+	revision string
+	point    model.AccessPoint
+	save     func(string, contract.RelaySnapshotSource, *workeripc.ResourceSnapshot) error
+	data     *remoteSource
+	updates  chan vpncontract.SessionUpdate
+	events   chan event
+	done     chan struct{}
+	errMu    sync.RWMutex
+	endErr   error
+	closed   atomic.Bool
+	seq      atomic.Uint64
 }
 
 var (
@@ -63,6 +60,34 @@ type mappedDNSResponse struct {
 	Aliases []workeripc.DNSAlias `json:"aliases,omitempty"`
 }
 
+type importedRelayError struct {
+	cause *contract.Error
+}
+
+func (err *importedRelayError) Error() string { return err.cause.Message }
+func (err *importedRelayError) Unwrap() error { return err.cause }
+
+func importFailureEvent(kind string, err error, fallback string) event {
+	if err == nil {
+		return event{Kind: kind}
+	}
+	var failure *contract.Error
+	if errors.As(err, &failure) {
+		return event{Kind: kind, Error: err.Error(), ErrorCode: failure.Code}
+	}
+	return event{Kind: kind, Error: fallback}
+}
+
+func importEventError(result event) error {
+	if result.Error == "" {
+		return nil
+	}
+	if result.ErrorCode != "" {
+		return &importedRelayError{cause: &contract.Error{Code: result.ErrorCode, Message: result.Error}}
+	}
+	return errors.New(result.Error)
+}
+
 // NewConnector runs imported LAN relay sessions in connect-hub-relay. A missing
 // or mismatched component is a hard error; the Hub never reconnects directly.
 func NewConnector(executable string, saveSnapshot func(string, contract.RelaySnapshotSource, *workeripc.ResourceSnapshot) error) vpncontract.Connector {
@@ -79,7 +104,11 @@ func NewConnector(executable string, saveSnapshot func(string, contract.RelaySna
 		if executable == "" {
 			return nil, errors.New("缺少局域网分享组件 connect-hub-relay")
 		}
-		return startImported(ctx, executable, point, creds.Login, saveSnapshot)
+		session, err := startImported(ctx, executable, point, creds.Login, saveSnapshot)
+		if err != nil {
+			return nil, err
+		}
+		return session, nil
 	}
 }
 
@@ -88,6 +117,9 @@ func startImported(ctx context.Context, executable string, point model.AccessPoi
 	probe := newCommandContext(probeCtx, executable, "--protocol-version")
 	out, err := probe.Output()
 	cancel()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil || strings.TrimSpace(string(out)) != ProtocolVersion {
 		return nil, errors.New("局域网分享组件版本不兼容，请重新安装完整程序")
 	}
@@ -105,22 +137,27 @@ func startImported(ctx context.Context, executable string, point model.AccessPoi
 		return nil, fmt.Errorf("局域网分享组件无法启动：%w", err)
 	}
 	s := &importedSession{cmd: cmd, stdin: stdin, point: point, save: save,
-		updates: make(chan vpncontract.SessionUpdate, 4), events: make(chan event, 4), done: make(chan struct{}), readDone: make(chan struct{})}
-	go s.readEvents(stdout)
-	go s.wait()
+		updates: make(chan vpncontract.SessionUpdate, 4), events: make(chan event, 4), done: make(chan struct{})}
+	ready := make(chan event, 1)
+	go s.wait(stdout, ready)
 	start := startup{Version: ProtocolVersion, Mode: "import", Point: point, Token: token}
 	if err := json.NewEncoder(stdin).Encode(start); err != nil {
 		_ = s.stop()
 		return nil, fmt.Errorf("局域网分享组件握手失败：%w", err)
 	}
 	select {
-	case e := <-s.events:
+	case e := <-ready:
+		if ctx.Err() != nil {
+			_ = s.stop()
+			return nil, ctx.Err()
+		}
 		if e.Kind != "ready" || e.Info == nil || e.Port <= 0 || e.Port > 65535 || e.Token == "" {
 			_ = s.stop()
-			if e.Error != "" {
-				return nil, errors.New(e.Error)
-			}
 			return nil, errors.New("局域网分享组件返回无效会话")
+		}
+		if err := s.Err(); err != nil {
+			_ = s.stop()
+			return nil, err
 		}
 		s.info = vpncontract.CloneInfo(*e.Info)
 		s.epoch, s.revision = e.Epoch, e.Revision
@@ -138,13 +175,13 @@ func startImported(ctx context.Context, executable string, point model.AccessPoi
 		_ = s.stop()
 		return nil, ctx.Err()
 	case <-s.done:
-		s.errMu.RLock()
-		waitErr := s.endErr
-		s.errMu.RUnlock()
-		if waitErr == nil {
-			waitErr = errors.New("分享组件在会话建立前退出")
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		return nil, waitErr
+		if err := s.Err(); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("分享组件在会话建立前退出")
 	case <-time.After(relay.FirstConnectBudget + time.Second):
 		_ = s.stop()
 		return nil, errors.New("连接分享组件超时")
@@ -152,7 +189,7 @@ func startImported(ctx context.Context, executable string, point model.AccessPoi
 }
 
 func (s *importedSession) consumeEvents() {
-	defer s.updatesOnce.Do(func() { close(s.updates) })
+	defer close(s.updates)
 	for {
 		select {
 		case <-s.done:
@@ -163,68 +200,69 @@ func (s *importedSession) consumeEvents() {
 	}
 }
 
-func (s *importedSession) readEvents(r io.Reader) {
-	defer close(s.readDone)
+func (s *importedSession) readEvents(r io.Reader, ready chan<- event) error {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64<<10), contract.MaxSnapshotBytes+(128<<10))
+	started := false
 	for scanner.Scan() {
 		var e event
 		if json.Unmarshal(scanner.Bytes(), &e) != nil {
 			continue
 		}
-		select {
-		case s.events <- e:
-		default:
-			if e.Kind == "update" {
+		switch e.Kind {
+		case "ready":
+			if !started {
+				ready <- e
+				started = true
+			}
+		case "error", "ended":
+			s.recordError(importEventError(e))
+		case "update":
+			select {
+			case s.events <- e:
+			default:
 				select {
 				case <-s.events:
 				default:
 				}
-				select {
-				case s.events <- e:
-				default:
-				}
+				s.events <- e
 			}
 		}
 	}
+	return scanner.Err()
 }
 
-func (s *importedSession) wait() {
-	err := s.cmd.Wait()
-	<-s.readDone
-	s.finish(err)
+func (s *importedSession) wait(stdout io.Reader, ready chan<- event) {
+	if err := s.readEvents(stdout, ready); err != nil {
+		s.recordError(errors.New("局域网分享组件输出无法读取"))
+		_ = s.cmd.Process.Kill()
+	}
+	if err := s.cmd.Wait(); err != nil {
+		s.recordError(fmt.Errorf("局域网分享组件异常退出：%w", err))
+	}
+	close(s.done)
 }
 
-func (s *importedSession) finish(err error) {
-	s.once.Do(func() {
-		s.errMu.Lock()
-		if s.endErr == nil {
-			s.endErr = err
-		}
-		s.errMu.Unlock()
-		close(s.done)
-	})
+func (s *importedSession) recordError(err error) {
+	if err == nil {
+		return
+	}
+	s.errMu.Lock()
+	if s.endErr == nil {
+		s.endErr = err
+	}
+	s.errMu.Unlock()
 }
 
 func (s *importedSession) applyEvent(e event) {
-	if e.Kind == "ended" {
-		if e.Error != "" {
-			s.errMu.Lock()
-			s.endErr = errors.New(e.Error)
-			s.errMu.Unlock()
-		}
-		return
-	}
-	if e.Kind != "update" || e.Info == nil {
+	if e.Info == nil {
 		return
 	}
 	info := vpncontract.CloneInfo(*e.Info)
 	if s.save != nil && s.point.Relay != nil {
 		identity := contract.RelaySnapshotSource{ShareID: s.point.Relay.ShareID, Fingerprint: s.point.Relay.CertificateSHA256}
 		if err := s.save(s.point.ID, identity, info.Resources); err != nil {
-			s.errMu.Lock()
-			s.endErr = fmt.Errorf("资源归属无法保存：%w", err)
-			s.errMu.Unlock()
+			s.recordError(fmt.Errorf("资源归属无法保存：%w", err))
 			_ = s.send(command{Operation: "stop"})
 			return
 		}

@@ -15,8 +15,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/relay"
-	relayadapter "github.com/ehzyil/connect-hub/internal/relay/adapter"
 	"github.com/ehzyil/connect-hub/internal/relay/discovery"
+	relayprocess "github.com/ehzyil/connect-hub/internal/relay/process"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 )
 
@@ -721,7 +721,10 @@ func TestLiveDiscoveryJoinEndToEnd(t *testing.T) {
 	a.relayExecutable = relayExe
 	echo, closeEcho := echoListenerForTest(t)
 	t.Cleanup(closeEcho)
-	installLANShareWith(t, a, &appTestSink{names: map[string]string{"p1": "公司 VPN"}, echo: echo}, lanAddresses{})
+	controller := installLANShareWith(t, a, &appTestSink{names: map[string]string{"p1": "公司 VPN"}, echo: echo}, lanAddresses{})
+	if err := controller.SetServerFactory(relayprocess.Factory(relayExe)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.store.Update(func(cfg *model.Config) error {
 		cfg.Add(model.AccessPoint{ID: "p1", Name: "公司 VPN", Protocol: model.ProtocolATrust,
 			Server: "vpn.example.com", Port: 443, Username: "u", InPool: true})
@@ -753,11 +756,7 @@ func TestLiveDiscoveryJoinEndToEnd(t *testing.T) {
 	b.relayExecutable = relayExe
 	b.mgr.Close()
 	b.mgr = vpn.NewManager(
-		vpn.NewProtocolConnector(vpn.ZJUOptions{
-			DataDir: t.TempDir(),
-		}, vpn.Registration{Protocol: model.ProtocolLANRelay, Connect: relayadapter.NewConnector(relayadapter.Options{
-			Dial: relay.DirectDialer, SaveSnapshot: b.saveRelaySnapshot,
-		})}),
+		vpn.NewProtocolConnector(vpn.ZJUOptions{DataDir: t.TempDir()}, b.relayConnector()),
 		b.credentials, b.bus, b.invalidateCoalesced,
 	)
 	t.Cleanup(b.mgr.Close)
@@ -805,6 +804,19 @@ func TestLiveDiscoveryJoinEndToEnd(t *testing.T) {
 		v, ok := b.mgr.View(point.ID)
 		return ok && v.State == vpn.StateOnline
 	})
+	b.mgr.Disconnect(point.ID)
+	if err := controller.PauseSharing(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	b.mgr.Connect(point.ID)
+	waitCondition(t, "B 连接暂停中的分享失败", func() bool {
+		view, ok := b.mgr.View(point.ID)
+		return ok && view.State == vpn.StateError
+	})
+	view, _ := b.mgr.View(point.ID)
+	if !strings.Contains(view.Error, "分享主机拒绝了连接") {
+		t.Fatalf("连接暂停中的分享提示不正确：%s", view.Error)
+	}
 }
 
 // Review: the browsing interface list was built only when a share controller

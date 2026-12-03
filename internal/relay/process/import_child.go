@@ -25,7 +25,16 @@ type versionedSession interface {
 	ResourceVersion() (uint64, string)
 }
 
-func runImportedChild(cfg startup, scanner *bufio.Scanner, out io.Writer) error {
+func runImportedChild(cfg startup, scanner *bufio.Scanner, out io.Writer) (runErr error) {
+	write := json.NewEncoder(out).Encode
+	ready := false
+	defer func() {
+		if !ready && runErr != nil {
+			failure := importFailureEvent("error", runErr, "无法建立分享会话，请检查接入点和分享主机状态")
+			_ = write(failure)
+			runErr = importEventError(failure)
+		}
+	}()
 	if cfg.Point.Protocol != "lan_relay" || cfg.Point.Relay == nil || cfg.Token == "" {
 		return errors.New("导入分享配置缺少协议身份或口令")
 	}
@@ -66,16 +75,11 @@ func runImportedChild(cfg startup, scanner *bufio.Scanner, out io.Writer) error 
 	brokerToken := base64.RawURLEncoding.EncodeToString(secret)
 	broker := newImportBroker(listener, brokerToken, strict, session, versioned)
 	defer broker.Close()
-	var outputMu sync.Mutex
-	write := func(e event) error {
-		outputMu.Lock()
-		defer outputMu.Unlock()
-		return json.NewEncoder(out).Encode(e)
-	}
 	if err := write(event{Kind: "ready", Address: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
 		Token: brokerToken, Epoch: epoch, Revision: revision, Info: &info}); err != nil {
 		return err
 	}
+	ready = true
 	stop := make(chan command, 4)
 	go func() {
 		for scanner.Scan() {
@@ -113,12 +117,9 @@ func runImportedChild(cfg startup, scanner *bufio.Scanner, out io.Writer) error 
 				return err
 			}
 		case <-watcher.Done():
-			if endErr := watcher.Err(); endErr != nil {
-				_ = write(event{Kind: "ended", Error: endErr.Error()})
-				return endErr
-			}
-			_ = write(event{Kind: "ended"})
-			return nil
+			failure := importFailureEvent("ended", watcher.Err(), "分享会话异常结束，请重新连接")
+			_ = write(failure)
+			return importEventError(failure)
 		}
 	}
 }

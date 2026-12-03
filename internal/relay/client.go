@@ -198,11 +198,7 @@ func (c *Client) controlWithToken(ctx context.Context, method, path string, body
 	req.Header.Set(HeaderAuthorization, "Bearer "+token)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		var nerr net.Error
-		if errors.As(err, &nerr) && nerr.Timeout() {
-			return nil, NewError(CodeDialTimeout, "连接分享主机超时")
-		}
-		return nil, NewError(CodeTargetUnreachable, "%s", describeHostDialFailure(err))
+		return nil, hostConnectionError(err)
 	}
 	defer resp.Body.Close()
 	data, err := readBounded(resp.Body, MaxSnapshotBytes+MaxErrorBody)
@@ -231,6 +227,14 @@ func (c *Client) Status(ctx context.Context, token string) (*StatusResponse, err
 		return nil, NewError(CodeProtocolUnsupported, "分享协议版本已变化")
 	}
 	return &resp, nil
+}
+
+func hostConnectionError(err error) error {
+	var networkErr net.Error
+	if errors.As(err, &networkErr) && networkErr.Timeout() {
+		return NewError(CodeDialTimeout, "连接分享主机超时")
+	}
+	return NewError(CodeTargetUnreachable, "%s", describeHostDialFailure(err))
 }
 
 // describeHostDialFailure turns a transport-level failure to reach the share host

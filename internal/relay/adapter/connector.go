@@ -143,6 +143,11 @@ func friendlyRelayError(err error) error {
 			return display(err, "分享会话已过期，请重新连接")
 		case relay.CodeBusy:
 			return display(err, "分享主机繁忙，请稍后重试")
+		case relay.CodeVPNUnavailable:
+			return display(err, "分享主机的 VPN 当前不可用，请向主机确认连接状态")
+		}
+		if re.Status != 0 {
+			return display(err, fmt.Sprintf("分享主机返回 HTTP %d，请检查分享状态后重试", re.Status))
 		}
 		return display(err, re.Message)
 	}
@@ -368,7 +373,7 @@ func (s *relaySession) heartbeat() {
 		case <-ticker.C:
 		}
 		if time.Now().After(leaseUntil) {
-			s.fail(errors.New("分享租约已过期"))
+			s.fail(friendlyRelayError(relay.NewError(relay.CodeTargetUnreachable, "分享租约已过期")))
 			return
 		}
 		ctx, cancel := context.WithTimeout(s.ctx, relay.ControlTimeout)
@@ -387,7 +392,7 @@ func (s *relaySession) heartbeat() {
 			// endless retry: after it we report and stop, and the Manager's
 			// reconnect policy decides what happens next.
 			if s.deadlineExceeded() {
-				s.fail(errors.New("分享主机持续不可达，请检查网络或对方是否已关闭共享"))
+				s.fail(friendlyRelayError(relay.NewError(relay.CodeTargetUnreachable, "分享主机持续不可达，请检查网络或对方是否已关闭共享")))
 				return
 			}
 			continue
@@ -409,7 +414,7 @@ func (s *relaySession) heartbeat() {
 			}
 			// A bad snapshot is refused rather than published: the old
 			// attribution stays and the node is shown as unavailable.
-			s.fail(fmt.Errorf("分享资源无法更新：%w", err))
+			s.fail(friendlyRelayError(relay.NewError(relay.CodeInvalidRequest, "分享资源无法更新，请重新连接")))
 			return
 		}
 	}

@@ -2,8 +2,13 @@ package process
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -255,6 +260,119 @@ func TestDiscoveryRuntimeStartsOnDemandAndStopsWhenIdle(t *testing.T) {
 	case <-done:
 	case <-ctx.Done():
 		t.Fatal("idle discovery process was not reaped")
+	}
+}
+
+func TestImportedSessionReportsClosedHost(t *testing.T) {
+	child := buildRelayChild(t)
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := relay.GenerateIdentity("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	point := model.AccessPoint{
+		ID: "import-closed", Protocol: model.ProtocolLANRelay, Server: "127.0.0.1", Port: port,
+		Relay: &model.RelayPointOptions{Version: 1, ShareID: "closed-share", CertificateSHA256: identity.Fingerprint},
+	}
+	connector := NewConnector(child, nil)
+	for _, test := range []struct {
+		name    string
+		version int
+		login   string
+	}{
+		{name: "share code", version: 1, login: "valid-length-test-share-token"},
+		{name: "paired device", version: 2, login: base64.RawURLEncoding.EncodeToString(make([]byte, 32))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			point.Relay.Version = test.version
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			session, err := connector(ctx, point, vpncontract.Credentials{Login: test.login})
+			if session != nil {
+				t.Fatal("failed login returned a session")
+			}
+			var failure *contract.Error
+			if !errors.As(err, &failure) || failure.Code != contract.CodeTargetUnreachable || !strings.Contains(err.Error(), "分享主机拒绝了连接") {
+				t.Fatalf("connection error = %v, want closed host guidance", err)
+			}
+		})
+	}
+}
+
+func TestImportedSessionHidesRemoteFailureText(t *testing.T) {
+	child := buildRelayChild(t)
+	identity, err := relay.GenerateIdentity("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := tls.X509KeyPair(identity.CertPEM, identity.KeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const privateText = "raw remote diagnostic text"
+	host := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"code":"vpn_unavailable","message":"`+privateText+`"}`)
+	}))
+	host.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{relay.ALPNProtocol}}
+	host.StartTLS()
+	defer host.Close()
+	point := model.AccessPoint{
+		ID: "import-unavailable", Protocol: model.ProtocolLANRelay, Server: "127.0.0.1", Port: host.Listener.Addr().(*net.TCPAddr).Port,
+		Relay: &model.RelayPointOptions{Version: 1, ShareID: "offline-share", CertificateSHA256: identity.Fingerprint},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err = NewConnector(child, nil)(ctx, point, vpncontract.Credentials{Login: "valid-length-test-share-token"})
+	var failure *contract.Error
+	if !errors.As(err, &failure) || failure.Code != contract.CodeVPNUnavailable || !strings.Contains(err.Error(), "VPN 当前不可用") || strings.Contains(err.Error(), privateText) {
+		t.Fatalf("connection error = %v, want a typed failure with safe guidance", err)
+	}
+}
+
+func TestImportedSessionPreservesRevocationReason(t *testing.T) {
+	child := buildRelayChild(t)
+	identity, err := relay.GenerateIdentity("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := newTestSource("")
+	t.Cleanup(func() { _ = source.Close() })
+	const shareToken = "test-share-secret-with-enough-entropy"
+	host, err := relay.StartServer(relay.ServerOptions{Identity: identity, Source: source, Token: shareToken, ShareID: "import-share", ServerInstanceID: "host"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Close(context.Background()) })
+	point := model.AccessPoint{
+		ID: "import-revoked", Protocol: model.ProtocolLANRelay, Server: "127.0.0.1", Port: host.Port(),
+		Relay: &model.RelayPointOptions{Version: 1, ShareID: "import-share", CertificateSHA256: identity.Fingerprint},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*relay.HeartbeatInterval)
+	defer cancel()
+	session, err := NewConnector(child, nil)(ctx, point, vpncontract.Credentials{Login: shareToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	host.RevokeAll()
+	watcher := session.(vpncontract.SessionWatcher)
+	select {
+	case <-watcher.Done():
+		err := watcher.Err()
+		var failure *contract.Error
+		if !errors.As(err, &failure) || !failure.Code.Terminal() || err.Error() != "分享会话已过期，请重新连接" {
+			t.Fatalf("ended error = %v, want an expired session that does not auto-reconnect", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("revoked imported session did not end")
 	}
 }
 

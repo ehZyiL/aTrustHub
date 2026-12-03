@@ -25,6 +25,7 @@ import (
 type Client struct {
 	conn *websocket.Conn
 
+	writeMu sync.Mutex
 	mu      sync.Mutex
 	nextID  int
 	pending map[int]chan response
@@ -161,7 +162,10 @@ func (c *Client) call(ctx context.Context, method string, params any, out any) e
 	if params != nil {
 		msg["params"] = params
 	}
-	if err := c.conn.WriteJSON(msg); err != nil {
+	c.writeMu.Lock()
+	err := c.conn.WriteJSON(msg)
+	c.writeMu.Unlock()
+	if err != nil {
 		c.drop(id)
 		return err
 	}

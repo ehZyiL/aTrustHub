@@ -30,7 +30,7 @@ func zjuLoginMethod(ctx context.Context, point model.AccessPoint, creds Credenti
 		// 浏览器只负责走完单点登录并交回授权码；登录本身仍由客户端完成，
 		// 这样隧道用的是它自己的设备号与签名，服务器不会拒绝。
 		if creds.ExternalLogin == nil {
-			return nil, errors.New("单点登录需要浏览器：请安装 Chrome 或 Edge")
+			return nil, errors.New("单点登录需要支持的 Chromium 浏览器：请安装 Chrome、Edge 或 Chromium")
 		}
 		return externalLoginMethod(ctx, point, creds, under...)
 	default:

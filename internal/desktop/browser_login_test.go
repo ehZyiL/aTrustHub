@@ -22,7 +22,7 @@ func TestLaunchBrowserOpensDevToolsPort(t *testing.T) {
 	}
 	exe := browserExecutable()
 	if exe == "" {
-		t.Skip("没有安装 Chrome/Edge")
+		t.Skip("没有安装受支持的 Chromium 浏览器")
 	}
 	profile := t.TempDir()
 	port, err := cdp.FreePort()
@@ -33,15 +33,18 @@ func TestLaunchBrowserOpensDevToolsPort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
-	defer proc.Stop()
-
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	client, err := attachWhenReady(ctx, port, "")
+	defer func() {
+		stopBrowser(client, proc)
+		if client != nil {
+			_ = client.Close()
+		}
+	}()
 	if err != nil {
 		t.Fatalf("调试端口没有打开：%v", err)
 	}
-	defer client.Close()
 	if err := client.Enable(ctx); err != nil {
 		t.Fatalf("Enable: %v", err)
 	}

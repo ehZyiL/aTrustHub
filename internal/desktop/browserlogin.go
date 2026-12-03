@@ -38,7 +38,7 @@ func (a *app) cdpLoginCallback(ctx context.Context, point *model.AccessPoint, lo
 
 	exe := browserExecutable()
 	if exe == "" {
-		return "", errors.New("没有找到 Chrome 或 Edge，请先安装其中一个")
+		return "", errors.New("没有找到支持单点登录的浏览器，请安装 Chrome、Edge 或 Chromium")
 	}
 	host := point.Server
 	if point.Port != 0 && point.Port != 443 {
@@ -58,10 +58,18 @@ func (a *app) cdpLoginCallback(ctx context.Context, point *model.AccessPoint, lo
 	var client *cdp.Client
 	var proc *browserProc
 	var tempProfile string
-	var reused bool
-	// 临时配置目录只是为了绕过被占用的配置文件，用完就删，别越堆越多。
-	// 它注册得比 stopBrowser 早，所以会在浏览器关掉之后才执行。
 	defer func() {
+		if proc != nil {
+			stopBrowser(client, proc)
+		} else if client != nil {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = client.CloseBrowser(closeCtx)
+			cancel()
+		}
+		if client != nil {
+			_ = client.Close()
+		}
+		clearBrowserState(a.dir, point.ID)
 		if tempProfile != "" {
 			_ = os.RemoveAll(tempProfile)
 		}
@@ -78,13 +86,16 @@ func (a *app) cdpLoginCallback(ctx context.Context, point *model.AccessPoint, lo
 		// 「每次都开一个新的、上次的登录状态没了」。
 		killBrowsersUsingProfile(profile, logf)
 		logf("浏览器登录：启动 %s，调试端口 %d", filepath.Base(exe), port)
-		proc, err = launchBrowser(exe, profile, port, loginURL)
+		proc, err = launchBrowser(exe, profile, port, "about:blank")
 		if err != nil {
 			return "", fmt.Errorf("启动浏览器失败：%w", err)
 		}
 		writeBrowserState(a.dir, point.ID, browserState{PID: proc.cmd.Process.Pid, Port: port})
 		client, err = attachWhenReady(ctx, port, host)
 		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 			// 同一配置目录已有实例时，新启动会被接管并立即退出，端口不会打开。
 			// 用户把窗口关掉时不要再启动一个：那看起来像是「关了又弹」。
 			if proc.Exited() {
@@ -98,48 +109,73 @@ func (a *app) cdpLoginCallback(ctx context.Context, point *model.AccessPoint, lo
 			if err != nil {
 				return "", fmt.Errorf("无法分配调试端口：%w", err)
 			}
-			proc, err = launchBrowser(exe, unique, port, loginURL)
+			proc, err = launchBrowser(exe, unique, port, "about:blank")
 			if err != nil {
 				return "", fmt.Errorf("启动浏览器失败：%w", err)
 			}
 			writeBrowserState(a.dir, point.ID, browserState{PID: proc.cmd.Process.Pid, Port: port})
 			client, err = attachWhenReady(ctx, port, host)
 			if err != nil {
+				if ctx.Err() != nil {
+					return "", ctx.Err()
+				}
 				return "", fmt.Errorf("连接浏览器失败：%w", err)
 			}
 		}
-		defer stopBrowser(client, proc)
-		reused = true
-	}
-	defer client.Close()
-	if reused {
-		// 复用的浏览器不是这次启动的：先请它自己正常退出（这样 cookie
-		// 能落盘、下次不会弹「未正确关闭」），再按记录的进程号兜底。
-		defer func() {
-			idCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = client.CloseBrowser(idCtx)
-			cancel()
-			time.Sleep(500 * time.Millisecond)
-			closeLoginBrowser(a.dir, point.ID)
-		}()
 	}
 	if err := client.Enable(ctx); err != nil {
 		logf("开启调试域失败：%v", err)
 	}
-	defer clearBrowserState(a.dir, point.ID)
-
 	// 直接打开服务器的认证地址：它会 302 到身份提供方，登录后在同一
 	// 标签页里带着票跳回来。这样不会冒出第二个标签页，也就不会出现
 	// 「界面停在空白新标签页上」。
 	logf("请在打开的浏览器里完成登录，登录成功后会自动继续")
+	got := make(chan loginCallbackResult, 1)
+	if err := watchLoginCallback(ctx, client, host, got); err != nil {
+		return "", fmt.Errorf("无法拦截回跳地址：%w", err)
+	}
+	if err := client.Navigate(ctx, loginURL); err != nil {
+		return "", fmt.Errorf("打开认证地址失败：%w", err)
+	}
+
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case result := <-got:
+			if result.err != nil {
+				return "", fmt.Errorf("拦截回跳请求失败：%w", result.err)
+			}
+			logf("已取得回调地址，交由客户端登录")
+			return result.url, nil
+		case <-ticker.C:
+			if !pageAlive(ctx, client) {
+				next, err := cdp.AttachFor(ctx, port, host)
+				if err != nil {
+					return "", errors.New("浏览器已关闭")
+				}
+				_ = client.Close()
+				client = next
+				if err := watchLoginCallback(ctx, client, host, got); err != nil {
+					return "", fmt.Errorf("无法在新标签页拦截回跳地址：%w", err)
+				}
+				logf("登录页已切换到新的标签页")
+			}
+		}
+	}
+}
+
+type loginCallbackResult struct {
+	url string
+	err error
+}
+
+func watchLoginCallback(ctx context.Context, client *cdp.Client, host string, got chan<- loginCallbackResult) error {
 	// 只拦 passport 的回调。门户的 shortcut.html 里那个 data.ticket 是票
 	// 换过一次之后的产物，拿它再去换票会被服务器拒绝（data not found）。
 	pattern := fmt.Sprintf("*://%s/passport/v1/auth/*", host)
-	if err := client.PauseRequests(ctx, pattern); err != nil {
-		return "", fmt.Errorf("无法拦截回跳地址：%w", err)
-	}
-
-	got := make(chan string, 1)
 	client.OnEvent(func(method string, params json.RawMessage) {
 		if method != "Fetch.requestPaused" {
 			return
@@ -153,53 +189,23 @@ func (a *app) cdpLoginCallback(ctx context.Context, point *model.AccessPoint, lo
 		if json.Unmarshal(params, &ev) != nil || ev.Request.URL == "" {
 			return
 		}
-		// 只认接入点自己域名下的回调；身份提供方那边同名的路径要放行，
-		// 否则会把登录自己的跳转卡死。
-		u, err := url.Parse(ev.Request.URL)
-		if err != nil || !strings.EqualFold(u.Host, host) ||
-			!strings.Contains(u.Path, "/passport/v1/auth/") {
-			if err == nil {
-				go client.ContinueRequest(context.Background(), ev.RequestID)
+		go func() {
+			requestCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			callback, err := url.Parse(ev.Request.URL)
+			if err != nil || !strings.EqualFold(callback.Host, host) ||
+				!strings.HasPrefix(callback.Path, "/passport/v1/auth/") {
+				_ = client.ContinueRequest(requestCtx, ev.RequestID)
+				return
 			}
-			return
-		}
-		// 让它失败，而不是放过去：票只能用一次，交给我们用。
-		dropCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = client.DropRequest(dropCtx, ev.RequestID)
-		cancel()
-		select {
-		case got <- ev.Request.URL:
-		default:
-		}
+			err = client.DropRequest(requestCtx, ev.RequestID)
+			select {
+			case got <- loginCallbackResult{url: ev.Request.URL, err: err}:
+			default:
+			}
+		}()
 	})
-
-	if err := client.Navigate(ctx, loginURL); err != nil {
-		return "", fmt.Errorf("打开认证地址失败：%w", err)
-	}
-
-	// 登录可能在新标签页里完成：发现新页面就跟上去，同样拦它的请求。
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case url := <-got:
-			logf("已取得回调地址，交由客户端登录")
-			return url, nil
-		case <-ticker.C:
-			if !pageAlive(ctx, client) {
-				next, err := cdp.AttachFor(ctx, port, host)
-				if err != nil {
-					return "", errors.New("浏览器已关闭")
-				}
-				_ = client.Close()
-				client = next
-				_ = client.PauseRequests(ctx, fmt.Sprintf("*://%s/passport/v1/auth/*", host))
-				logf("登录页已切换到新的标签页")
-			}
-		}
-	}
+	return client.PauseRequests(ctx, pattern)
 }
 
 // pageAlive reports whether the attached page still answers.
@@ -371,6 +377,8 @@ func clearBrowserState(dir, id string) {
 // browserExecutable finds a Chromium browser that accepts the DevTools port.
 func browserExecutable() string {
 	switch runtime.GOOS {
+	case "linux":
+		return findChromium()
 	case "darwin":
 		for _, p := range []string{
 			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

@@ -10,6 +10,7 @@ set -euo pipefail
 bundle_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 data_dir=${XDG_DATA_HOME:-$HOME/.local/share}
 app_id=easyconnect-hub
+bundle_icon=connect-hub
 entry="$data_dir/applications/$app_id.desktop"
 icons_root="$data_dir/icons/hicolor"
 icon_sizes=(16 24 32 48 64 128 256)
@@ -45,7 +46,7 @@ exec_value="\"$exec_value\""
 mkdir -p "$data_dir/applications"
 missing=0
 for size in "${icon_sizes[@]}"; do
-  src="$bundle_dir/share/icons/hicolor/${size}x${size}/apps/$app_id.png"
+  src="$bundle_dir/share/icons/hicolor/${size}x${size}/apps/$bundle_icon.png"
   if [[ ! -f "$src" ]]; then
     missing=1
     continue
@@ -59,12 +60,12 @@ fi
 cat > "$entry" <<EOF
 [Desktop Entry]
 Type=Application
-Name=EasyConnect Hub
+Name=Connect Hub
 Comment=EasyConnect multi-gateway desktop client
 Exec=$exec_value
 Icon=$app_id
 Terminal=false
-Categories=Network;Utility;
+Categories=Network;
 Keywords=EasyConnect;VPN;ZJU;
 StartupWMClass=$app_id
 EOF

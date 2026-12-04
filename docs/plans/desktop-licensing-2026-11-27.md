@@ -54,7 +54,7 @@
 | 授权期限 | 可配置永久或到期日；免费与是否可撤销无关 |
 | 设备 | 每账号最多 2 台已绑定设备（无策略记录时 `max_devices` 取 2，管理端可按用户覆盖）。`DESKTOP_AUTO_APPROVE=1` 时名额未满即自动批准并占名额（用户自助解绑后重新登记也走这条路），名额已满返回 `desktop_device_limit`；未设置时保持管理员审批，第 3 台设备仍需人工处理。解绑总是释放名额。额度调整立即生效：调高不要求先撤销已有设备（管理端高危确认 + 近期认证，审计记录原值），调低不得低于当前已占用名额 |
 | 同时运行 | 每台设备最多 1 个 Hub 运行实例；同一 Hub 的多个网关 Worker 共用许可，不额外占设备名额 |
-| 首次及重启 | 必须在线取得本次运行许可；磁盘缓存不提供离线启动能力 |
+| 首次及重启 | 重启优先在线取新许可。服务端不可达时，可用系统凭据库中缓存的许可继续，直到它自己的 `exp`（最长 70 分钟）；缓存许可必须验签通过、未过期、设备与运行密钥匹配。任何明确拒绝都会清掉缓存并锁定 |
 | 运行许可 | 签名许可最长 70 分钟，受本次各功能的授权截止点约束 |
 | 在线续期 | 运行时每 60 分钟静默续期，成功后重置计时。每次在线尝试总预算 5 秒，失败可在原许可剩余时间内退避重试。功能授权提前到期时，按实际 `exp` 收回过期权限 |
 | 续期网络失败 | 暂停新增业务，已有业务可以运行至原许可 `exp`。正常 60 分钟续期点剩余约 10 分钟，失败和重试均不延长截止点 |
@@ -156,6 +156,7 @@ sequenceDiagram
 | `POST /api/session/desktop/devices/:id/unbind` | 浏览器会话与近期重新认证。解绑本人设备、撤销运行会话并释放名额 |
 | `POST /api/session/desktop/devices/:id/bind` | 浏览器会话与近期重新认证。用户确认新机器上显示的设备申请识别码，占用本人释放的一个名额 |
 | `POST /api/session/desktop/devices/:id/resume` | 浏览器会话与近期重新认证。显式恢复被踢出的已绑定设备 |
+| `DELETE /api/session/desktop/devices/:id` | 浏览器会话与近期重新认证。删除本人 `pending`/`unbound` 记录；`revoked` 必须保留（否则同一把密钥可重新登记，等于绕过撤销） |
 | `GET /api/admin/desktop` | 桌面设备清单，包含 `runId`、`leasedUntil`、`leaseSequence` 和 `sessionRevokedAt` |
 | `POST /api/admin/desktop/:id/approve`、`POST /api/admin/desktop/:id/revoke`、`POST /api/admin/desktop/:id/unrevoke`、`PUT /api/admin/desktop/:id/policy` | 批准、撤销、解除撤销及调整设备额度或策略。`unrevoke` 把设备放回 `unbound`，由客户端重新提交申请，不附赠名额 |
 | `POST /api/admin/desktop/:id/kick` | 暂停该设备并撤销其当前运行会话 |
@@ -172,7 +173,7 @@ sequenceDiagram
 | `desktop_pending_limit` | 待审批设备超过 `DESKTOP_MAX_PENDING_DEVICES`（默认 8） |
 | `desktop_device_limit` | `DESKTOP_AUTO_APPROVE=1` 且名额已满。设备仍记为 `pending`，管理员提高额度后可批准 |
 | `desktop_challenge_invalid` / `desktop_challenge_replayed` / `desktop_invalid_proof` / `desktop_invalid_action` | 挑战过期或已被消费、动作不符、持有证明验签失败 |
-| `desktop_binding_invalid` / `desktop_binding_stale` / `desktop_run_occupied` / `desktop_run_stale` / `desktop_run_expired` | 绑定代次无效或已变；该设备已有活动运行会话；run 身份不符或会话已过期 |
+| `desktop_binding_invalid` / `desktop_binding_stale` / `desktop_run_stale` / `desktop_run_expired` | 绑定代次无效或已变；run 身份不符或会话已过期（新 run_id 会直接接管旧会话，不再返回 `desktop_run_occupied`） |
 | `desktop_operation_stale` / `desktop_operation_corrupt` | 同一 `operation_id` 的请求摘要或权限已变；保存的许可无法解析 |
 | `desktop_build_unsupported` | 客户端构建低于 `DESKTOP_MIN_BUILD` |
 | `desktop_signer_unavailable` / `desktop_signer_mismatch` | 服务端签名密钥缺失、不可用或 `kid` 与私钥不匹配（部署错误，非用户错误） |
@@ -274,6 +275,8 @@ sequenceDiagram
 
 解绑或撤销提交后，服务端立即拒绝旧设备或会话的后续签发。客户端在线且定时任务正常时，通常在下次后台续期发现撤销，预算约为 60 分钟加 5 秒。断网时，已签发许可最多有效到签发后 70 分钟或更早的授权期限。收到明确拒绝或达到截止点后，业务连接关闭目标为 5 秒内。系统设置恢复失败时保留恢复日志并重试。
 
+离线宽限的边界：缓存内容为「上次成功签发的许可 + 本次运行密钥 + run_id」，只存系统凭据库；采用条件是验签通过、`exp` 至少还剩 2 分钟、设备指纹与运行密钥都匹配，且这次失败是「够不着服务端」而不是服务端的明确拒绝。续期成功后缓存被覆盖；锁定（撤销、权限收回、绑定变化）会立即清空缓存，所以离线不会绕过服务端的拒绝。
+
 设备被撤销（`revoked`）或设备密钥已属于另一个账号时，服务端会永久拒绝这把密钥：前者不再被重新登记，后者命中 `desktop_device_owned`。这两种情况不会随时间恢复，所以客户端提供「重置此设备身份」——删除本机设备密钥（`internal/license` 的 `ForgetDevice`）后用新密钥重新登记，服务端按新设备处理，名额仍受当前额度约束。管理端的「解除撤销」把记录放回 `unbound`，由客户端重新提交申请。
 
 自助解绑后可让新机器换绑。旧机器和远端 Relay 手中的已签发许可仍受原截止时间约束。正常退出尽力释放运行会话。若异常退出且释放未送达，桌面端提示用户在「我的设备」查看当前会话截止时间。确认旧进程已退出后，管理员可踢出该设备，设备所有者重新认证并显式恢复后即可申请新的运行许可。无人处理时等待原许可到期，最长为签发后 70 分钟。自动重启保留运行互斥。
@@ -341,7 +344,7 @@ Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由�
 | 持续使用超过一小时，账号或功能授权临近到期 | 正常运行静默每 60 分钟续期，TTL 不超过 70 分钟，`exp` 不越过授权期限或因失败而延长 |
 | 不同来源的 scopes 有不同到期日 | 每个已签发 feature 的截止点都不越界，永久用户组的其他 scope 不延长短期 `desktop.use` |
 | 撤销直接绑定但仍有用户组授权 | 管理端显示有效权限来源，不能误报“完全撤销”；设备/账号禁用立即阻止续期 |
-| 服务离线/网络超时/TLS 错误/异常响应 | 不建立新权限；旧许可不延长；启动仍强制联网 |
+| 服务离线/网络超时/TLS 错误/异常响应 | 不建立新权限；旧许可不延长。重启时可用缓存许可顶到它自己的 `exp`，但不会延长截止点；明确的 4xx 拒绝会清缓存并锁定 |
 | 本产品代理/TUN/分域 DNS 正在运行或已经停止 | 授权请求不循环依赖自己的业务会话，正常 HTTPS 验证不因网关兼容设置被放宽 |
 | refresh 轮换、多并发请求、响应丢失 | 单路刷新，不重复消费旧 refresh token；结果不确定回登录 |
 | 旧 token、错误 iss/aud/service、HS256/none、未知 kid | 拒绝；不访问凭据中的任意 jku/x5u 来信任新公钥 |

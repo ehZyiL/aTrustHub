@@ -155,6 +155,9 @@ func (run *DesktopRun) lock() {
 	run.phase = DesktopRunLocked
 	run.deadline = time.Time{}
 	run.token = ""
+	// 锁定通常意味着服务端明确拒绝（撤销、权限收回、绑定变化）：缓存必须作废，
+	// 否则下次离线启动会绕过这次拒绝。
+	run.identity.clearLease()
 }
 
 func (run *DesktopRun) Update(ctx context.Context) error {
@@ -251,6 +254,13 @@ func (run *DesktopRun) applyLease(clockEpoch uint64, token string, claims Deskto
 			if run.deadline.Before(run.nextAttempt) {
 				run.nextAttempt = run.deadline
 			}
+			run.cacheCurrentLease()
+			return nil
+		}
+	}
+	if run.claims.Sequence == 0 && restoreableTransportError(err) {
+		// 启动时够不着服务端：用上次的许可顶到它自己的 exp，续期会继续重试。
+		if adoptErr := run.adoptCachedLease(now); adoptErr == nil {
 			return nil
 		}
 	}

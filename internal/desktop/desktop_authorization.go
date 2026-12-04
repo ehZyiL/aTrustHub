@@ -423,8 +423,6 @@ func desktopAuthError(err error) string {
 		switch response.Code {
 		case "desktop_device_paused":
 			return "此设备已暂停。请前往网页个人中心重新认证，再恢复此设备。"
-		case "desktop_run_occupied":
-			return "此设备已有运行会话。请退出旧实例，或到网页「我的设备」查看到期时间。若旧实例已异常退出，可联系管理员结束会话，再到网页恢复设备。"
 		case "desktop_pending_limit":
 			return "待审批的设备申请过多。请先在网页「我的设备」处理已有申请，或联系管理员。"
 		case "desktop_device_limit":

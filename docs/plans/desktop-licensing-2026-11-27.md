@@ -173,7 +173,7 @@ sequenceDiagram
 | `desktop_pending_limit` | 待审批设备超过 `DESKTOP_MAX_PENDING_DEVICES`（默认 8） |
 | `desktop_device_limit` | `DESKTOP_AUTO_APPROVE=1` 且名额已满。设备仍记为 `pending`，管理员提高额度后可批准 |
 | `desktop_challenge_invalid` / `desktop_challenge_replayed` / `desktop_invalid_proof` / `desktop_invalid_action` | 挑战过期或已被消费、动作不符、持有证明验签失败 |
-| `desktop_binding_invalid` / `desktop_binding_stale` / `desktop_run_stale` / `desktop_run_expired` | 绑定代次无效或已变；run 身份不符或会话已过期（新 run_id 会直接接管旧会话，不再返回 `desktop_run_occupied`） |
+| `desktop_binding_invalid` / `desktop_binding_stale` / `desktop_run_occupied` / `desktop_run_stale` / `desktop_run_expired` | 绑定代次无效或已变；同设备上已有运行会话（需用户确认接管）；run 身份不符或会话已过期 |
 | `desktop_operation_stale` / `desktop_operation_corrupt` | 同一 `operation_id` 的请求摘要或权限已变；保存的许可无法解析 |
 | `desktop_build_unsupported` | 客户端构建低于 `DESKTOP_MIN_BUILD` |
 | `desktop_signer_unavailable` / `desktop_signer_mismatch` | 服务端签名密钥缺失、不可用或 `kid` 与私钥不匹配（部署错误，非用户错误） |
@@ -276,6 +276,8 @@ sequenceDiagram
 解绑或撤销提交后，服务端立即拒绝旧设备或会话的后续签发。客户端在线且定时任务正常时，通常在下次后台续期发现撤销，预算约为 60 分钟加 5 秒。断网时，已签发许可最多有效到签发后 70 分钟或更早的授权期限。收到明确拒绝或达到截止点后，业务连接关闭目标为 5 秒内。系统设置恢复失败时保留恢复日志并重试。
 
 离线宽限的边界：缓存内容为「上次成功签发的许可 + 本次运行密钥 + run_id」，只存系统凭据库；采用条件是验签通过、`exp` 至少还剩 2 分钟、设备指纹与运行密钥都匹配，且这次失败是「够不着服务端」而不是服务端的明确拒绝。续期成功后缓存被覆盖；锁定（撤销、权限收回、绑定变化）会立即清空缓存，所以离线不会绕过服务端的拒绝。
+
+同一设备上已有运行会话时，新的 `run_id` 默认被拒绝（`desktop_run_occupied`）：两台机器共享同一把设备密钥时不会互相悄悄顶掉。Hub 在该错误下给出「在这台机器上继续」，用户确认后带 `takeover` 重试，旧会话被覆盖并记审计 `desktop.session.takeover`（含被顶掉的 `run_id`），旧实例下次续期收到 `desktop_run_stale` 并锁定。崩溃/强杀因此是一次点击即可恢复，不必等 70 分钟。
 
 设备被撤销（`revoked`）或设备密钥已属于另一个账号时，服务端会永久拒绝这把密钥：前者不再被重新登记，后者命中 `desktop_device_owned`。这两种情况不会随时间恢复，所以客户端提供「重置此设备身份」——删除本机设备密钥（`internal/license` 的 `ForgetDevice`）后用新密钥重新登记，服务端按新设备处理，名额仍受当前额度约束。管理端的「解除撤销」把记录放回 `unbound`，由客户端重新提交申请。
 

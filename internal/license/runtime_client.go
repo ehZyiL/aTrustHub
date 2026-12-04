@@ -32,6 +32,9 @@ type DesktopLeaseRequest struct {
 	Build             int64
 	DeviceKey         *ecdsa.PrivateKey
 	RunKey            *ecdsa.PrivateKey
+	// Takeover 表示用户已确认「在这台机器上继续」，允许覆盖同设备上的旧会话。
+	// 服务端默认拒绝新 run_id（desktop_run_occupied）。
+	Takeover bool
 }
 
 func validBindingGeneration(generation int64) bool { return generation > 0 && generation <= (1<<53)-1 }
@@ -43,6 +46,7 @@ type desktopLeaseInput struct {
 	ProtocolVersion int             `json:"protocolVersion"`
 	Build           int64           `json:"build"`
 	RunPublicJWK    devicePublicJWK `json:"runPublicJwk"`
+	Takeover        bool            `json:"takeover,omitempty"`
 }
 
 func (client *OAuthClient) IssueDesktopLease(ctx context.Context, credentials OAuthCredentials, lease DesktopLeaseRequest) (string, error) {
@@ -86,7 +90,8 @@ func (client *OAuthClient) desktopLeaseOperation(ctx context.Context, credential
 		return ErrDesktopRuntime
 	}
 	input := desktopLeaseInput{DeviceID: lease.DeviceID, RunID: lease.RunID, OperationID: lease.OperationID,
-		ProtocolVersion: desktopLicenseProtocol, Build: lease.Build, RunPublicJWK: runPublicJWK}
+		ProtocolVersion: desktopLicenseProtocol, Build: lease.Build, RunPublicJWK: runPublicJWK,
+		Takeover: lease.Takeover}
 	ctx, cancel := context.WithTimeout(ctx, oauthHTTPBudget)
 	defer cancel()
 	var challenge desktopChallenge

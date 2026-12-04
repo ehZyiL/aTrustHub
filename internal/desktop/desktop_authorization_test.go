@@ -285,3 +285,24 @@ func TestDesktopDeviceLimitDetail(t *testing.T) {
 		t.Fatalf("message lost the device list: %q", message)
 	}
 }
+
+// 同设备已有运行会话时默认不接管：只在服务端明确报告 desktop_run_occupied 时
+// 才给出「在这台机器上继续」的入口。
+func TestTakeoverOfferedOnlyForOccupiedSession(t *testing.T) {
+	if !takeoverOffered(&license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied"}) {
+		t.Fatal("occupied session did not offer takeover")
+	}
+	for _, err := range []error{
+		nil,
+		&license.DesktopAPIError{Status: 409, Code: "desktop_run_stale"},
+		&license.DesktopAPIError{Status: 403, Code: "desktop_device_paused"},
+		license.ErrDesktopDevice,
+	} {
+		if takeoverOffered(err) {
+			t.Fatalf("%v offered takeover", err)
+		}
+	}
+	if !strings.Contains(desktopAuthError(&license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied"}), "在这台机器上继续") {
+		t.Fatal("occupied message does not mention the takeover action")
+	}
+}

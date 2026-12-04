@@ -66,6 +66,9 @@ func (a *app) desktopAuthActions(c *ui.Context, view desktopAuthView) {
 				a.toast = "无法打开授权网站。"
 			}
 		}
+		if view.canTakeover && ui.Button(c, "在这台机器上继续").Clicked() {
+			a.desktopAuth.submit(desktopAuthTakeover)
+		}
 		if view.canResetDevice && ui.Button(c, "重置此设备身份").Clicked() {
 			a.desktopResetAsk = true
 		}

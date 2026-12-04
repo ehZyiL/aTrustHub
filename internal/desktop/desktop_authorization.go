@@ -36,6 +36,9 @@ const (
 	// desktopAuthResetDevice 删除本机设备密钥并重新登记，用于服务端永久拒绝
 	// 旧密钥（revoked、或密钥已属于另一个账号）的恢复路径。
 	desktopAuthResetDevice
+	// desktopAuthTakeover 让用户确认「在这台机器上继续」，覆盖同设备上残留的
+	// 运行会话（崩溃/强杀留下的）。默认不覆盖，避免两台机器共享密钥时互顶。
+	desktopAuthTakeover
 )
 
 type desktopAuthView struct {
@@ -59,6 +62,8 @@ type desktopAuthView struct {
 	canResetDevice bool
 	// deadline 只用于比较：续期成功后截止时间变了，顶栏芯片要跟着重画。
 	deadline time.Time
+	// canTakeover 表示服务端报告「此设备已有运行会话」，等用户确认是否接管。
+	canTakeover bool
 }
 
 type desktopAuthorization struct {
@@ -274,6 +279,14 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				if pending == nil && view.canRetry && run == nil && !time.Now().Before(retryAfter) {
 					start(false, false)
 				}
+			case desktopAuthTakeover:
+				if pending != nil || run == nil {
+					continue
+				}
+				run.AllowTakeover()
+				view.canTakeover, view.message = false, "正在接管这台设备的运行会话…"
+				publish()
+				start(false, true)
 			case desktopAuthResetDevice:
 				if pending != nil || identity == nil || run != nil {
 					continue
@@ -325,6 +338,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				if view.state == license.DesktopRunLocked && result.err != nil {
 					view.message = desktopAuthError(result.err)
 					view.diagnostic = true
+					view.canTakeover = takeoverOffered(result.err)
 				}
 				needsLogin := errors.Is(result.err, license.ErrOAuthRefresh) || errors.Is(result.err, license.ErrOAuthIdentity) ||
 					(view.state == license.DesktopRunLocked && errors.Is(result.err, license.ErrOAuthRefreshUncertain))
@@ -396,6 +410,13 @@ func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView 
 	return view
 }
 
+// takeoverOffered 判断是否该给用户「在这台机器上继续」的入口：只有服务端明确
+// 报告同设备上已有运行会话时才有意义。
+func takeoverOffered(err error) bool {
+	var response *license.DesktopAPIError
+	return errors.As(err, &response) && response.Code == "desktop_run_occupied"
+}
+
 // retryableDesktopError 判断后台是否值得自动重试。名额已满、策略停用、设备暂停、
 // 权限被收回、构建过旧都需要用户或管理员先动手，轮询不会自愈。
 func retryableDesktopError(err error) bool {
@@ -428,6 +449,8 @@ func desktopAuthError(err error) string {
 			return "此设备已暂停。请前往网页个人中心重新认证，再恢复此设备。"
 		case "desktop_pending_limit":
 			return "待审批的设备申请过多。请先在网页「我的设备」处理已有申请，或联系管理员。"
+		case "desktop_run_occupied":
+			return "此设备已在另一台机器上运行。若那是上次异常退出的实例，可以点『在这台机器上继续』接管。"
 		case "desktop_device_limit":
 			return "此账号的桌面设备名额已满" + desktopDeviceLimitDetail(response) +
 				"。请到网页个人中心解绑一台旧设备，或联系管理员提高额度。"

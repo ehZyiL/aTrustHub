@@ -160,6 +160,17 @@ func (run *DesktopRun) lock() {
 	run.identity.clearLease()
 }
 
+// AllowTakeover 让下一次请求带上 takeover 标志：用户在界面上确认「在这台机器上
+// 继续」后，用它覆盖同设备上残留的运行会话。锁顺序与 Update 一致（先 network）。
+func (run *DesktopRun) AllowTakeover() {
+	run.network.Lock()
+	defer run.network.Unlock()
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	run.request.Takeover = true
+	run.nextAttempt = run.now()
+}
+
 func (run *DesktopRun) Update(ctx context.Context) error {
 	run.network.Lock()
 	defer run.network.Unlock()

@@ -59,7 +59,8 @@ func TestDesktopRuntimeProof(t *testing.T) {
 					RunProof string `json:"runProof"`
 				}
 				if request.Header.Get("Authorization") != "Bearer desktop-access" || json.NewDecoder(request.Body).Decode(&data) != nil ||
-					data.desktopLeaseInput != (desktopLeaseInput{lease.DeviceID, lease.RunID, lease.OperationID, 1, lease.Build, runJWK}) {
+					data.desktopLeaseInput != (desktopLeaseInput{DeviceID: lease.DeviceID, RunID: lease.RunID, OperationID: lease.OperationID,
+						ProtocolVersion: 1, Build: lease.Build, RunPublicJWK: runJWK, Takeover: lease.Takeover}) {
 					t.Error("invalid desktop runtime request")
 					writer.WriteHeader(http.StatusBadRequest)
 					return
@@ -118,4 +119,23 @@ func verifyRuntimeTestProof(proof string, payload []byte, key *ecdsa.PublicKey) 
 	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	return ecdsa.Verify(key, digest[:], new(big.Int).SetBytes(signature[:32]), new(big.Int).SetBytes(signature[32:]))
+}
+
+// 用户在界面上确认接管后，下一次请求必须带上 takeover 并立刻到期重试。
+func TestAllowTakeoverSchedulesImmediateRetry(t *testing.T) {
+	run, now := desktopRunFixture(t)
+	run.mu.Lock()
+	run.nextAttempt = now.Add(time.Hour)
+	run.mu.Unlock()
+	run.AllowTakeover()
+	run.mu.Lock()
+	takeover := run.request.Takeover
+	next := run.nextAttempt
+	run.mu.Unlock()
+	if !takeover {
+		t.Fatal("takeover flag was not set")
+	}
+	if next.After(*now) {
+		t.Fatalf("takeover did not schedule an immediate attempt: %v", next)
+	}
 }

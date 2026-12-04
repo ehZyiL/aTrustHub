@@ -222,7 +222,7 @@ bash scripts/build.sh -development
 ```
 
 入口统一生成图标、Hub、Worker 与对应平台组件，输出模块清单及构建清单。
-正式打包不加 `-development`，要求产品和内核都干净，并通过 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 指定公开的桌面授权构建配置（issuer、client ID、构建号和许可验签公钥）；缺少配置时构建器拒绝生成正式桌面二进制。开发模式仅允许产品未提交修改，可省略配置用于不具备许可的本地调试包。这份公开配置的规范副本在 cf-auth 仓库的 `desktop-license/hub-license.json`（只有公钥，私钥只进 Worker Secret）；打包前用 cf-auth 的 `npm run license:key` 校验配置与签发方是否一致，用 `npm run license:key -- --from-binary <已构建的 connect-hub>` 校验二进制里实际嵌了什么——两边不一致时客户端会在登录成功后停在「无法完成授权检查」。
+正式打包不加 `-development`，要求产品和内核都干净，并通过 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 指定公开的桌面授权构建配置（issuer、client ID、构建号和许可验签公钥）；缺少配置时构建器拒绝生成正式桌面二进制。开发模式仅允许产品未提交修改，可省略配置用于不具备许可的本地调试包。这份公开配置随仓库管理：`packaging/desktop-license/hub-license.json`（只有公钥，私钥只进 cf-auth 的 Worker Secret），`scripts/buildtool` 未显式指定时会默认使用它。改完用 cf-auth 的 `npm run license:key -- <该文件>` 校验是否与签发方一致，或用 `npm run license:key -- --from-binary <已构建的 connect-hub>` 校验二进制里实际嵌了什么——两边不一致时客户端会在登录成功后停在「无法完成授权检查」。
 外部 `-worker` / `ZJU_CONNECT_ROOT` 路径会被拒绝，避免只更换 Worker。
 授权失败时先看 `app.log` 里的 `[desktop-auth]` 行，它按阶段写明结果，并带上服务端审计
 能对上的 `run=` / `op=` 短 ID：

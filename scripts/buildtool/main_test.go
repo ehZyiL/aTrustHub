@@ -1,12 +1,20 @@
 package main
 
 import (
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ehzyil/connect-hub/internal/license"
 )
 
 // The same input must resolve identically regardless of the caller's directory.
@@ -207,4 +215,97 @@ func TestCaptureAliasContractDetectsDrift(t *testing.T) {
 	if err := verifyCaptureAliasContract(root); err != nil {
 		t.Fatalf("matching contract was rejected: %v", err)
 	}
+}
+
+// 正式打包默认使用仓库里的公开配置：不必每次传路径，也不会拿错一份。
+func TestDesktopLicenseDefaultsToRepositoryConfig(t *testing.T) {
+	data, err := desktopLicenseBuildData(options{action: "build", profile: "desktop"}, repoRoot(t))
+	if err != nil {
+		t.Fatalf("release desktop build without an explicit config: %v", err)
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(data)
+	if err != nil {
+		t.Fatalf("embedded config is not base64url: %v", err)
+	}
+	config, err := license.ParseDesktopBuildConfig(decoded)
+	if err != nil {
+		t.Fatalf("repository config does not parse: %v", err)
+	}
+	// 这三项必须与 cf-auth 的生产配置一致，否则客户端会拒收许可。
+	if config.Issuer != "https://cf-auth.ehzyil.cc.cd" || config.ClientID != "connect-hub-desktop" {
+		t.Fatalf("repository config drifted: issuer=%q clientId=%q", config.Issuer, config.ClientID)
+	}
+	if kid := embeddedKid(t, decoded); kid != "XfJD8aehcXadIJNE-3SvFkW_WntHV2hWuH-CMYIgj2Q" {
+		t.Fatalf("repository config key drifted: kid=%q", kid)
+	}
+}
+
+// 显式传入的路径（例如预览包用另一份配置）必须优先于仓库默认值。
+func TestDesktopLicenseExplicitPathWins(t *testing.T) {
+	root := repoRoot(t)
+	data, err := desktopLicenseBuildData(options{
+		action: "build", profile: "desktop",
+		desktopLicensePath: "packaging/desktop-license/hub-license.json",
+	}, root)
+	if err != nil {
+		t.Fatalf("explicit path: %v", err)
+	}
+	if data == "" {
+		t.Fatal("explicit config produced no data")
+	}
+}
+
+// 没有仓库配置、也没有显式路径时，正式打包必须拒绝，而不是打出一个没授权的包。
+func TestDesktopLicenseMissingConfigFailsReleaseBuild(t *testing.T) {
+	empty := t.TempDir()
+	if _, err := desktopLicenseBuildData(options{action: "build", profile: "desktop"}, empty); err == nil {
+		t.Fatal("release desktop build accepted a missing license configuration")
+	}
+	// 开发构建允许没有配置。
+	if data, err := desktopLicenseBuildData(options{action: "build", profile: "desktop", development: true}, empty); err != nil || data != "" {
+		t.Fatalf("development build: data=%q err=%v", data, err)
+	}
+}
+
+// repoRoot 返回本仓库根目录（main_test.go 位于 scripts/buildtool）。
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// embeddedKid 从打包配置里算出验签公钥的 RFC 7638 缩略图。
+func embeddedKid(t *testing.T, config []byte) string {
+	t.Helper()
+	var parsed struct {
+		PublicKeys []string `json:"publicKeys"`
+	}
+	if err := json.Unmarshal(config, &parsed); err != nil || len(parsed.PublicKeys) != 1 {
+		t.Fatalf("unexpected publicKeys: %v", err)
+	}
+	block, rest := pem.Decode([]byte(parsed.PublicKeys[0]))
+	if block == nil || len(rest) != 0 {
+		t.Fatal("public key is not a single PEM block")
+	}
+	parsedKey, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, ok := parsedKey.(*rsa.PublicKey)
+	if !ok {
+		t.Fatal("public key is not RSA")
+	}
+	canonical, err := json.Marshal(map[string]string{
+		"kty": "RSA",
+		"n":   base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+		"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(canonical)
+	return base64.RawURLEncoding.EncodeToString(digest[:])
 }

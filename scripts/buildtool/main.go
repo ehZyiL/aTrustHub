@@ -216,17 +216,28 @@ func run(o options) error {
 	return nil
 }
 
+// defaultDesktopLicensePath 是随仓库管理的公开打包配置（issuer / client ID /
+// 构建号 / 验签公钥）。默认用它，正式打包就不必每次记得传路径，也不会拿错一份：
+// 配置与签发方不一致时，客户端会拒收每一份许可，只显示「无法完成授权检查」。
+const defaultDesktopLicensePath = "packaging/desktop-license/hub-license.json"
+
 func desktopLicenseBuildData(o options, root string) (string, error) {
-	if o.action == "build" && o.profile == "desktop" && !o.development && o.desktopLicensePath == "" {
+	path := o.desktopLicensePath
+	if path == "" {
+		if _, err := os.Stat(fromRoot(root, defaultDesktopLicensePath)); err == nil {
+			path = defaultDesktopLicensePath
+		}
+	}
+	if o.action == "build" && o.profile == "desktop" && !o.development && path == "" {
 		return "", errors.New("release desktop builds require -desktop-license-config or EASYCONNECT_DESKTOP_LICENSE_CONFIG")
 	}
-	if o.desktopLicensePath == "" {
+	if path == "" {
 		return "", nil
 	}
 	if o.profile != "desktop" || o.targetOS == "android" {
 		return "", errors.New("desktop license configuration requires the desktop profile")
 	}
-	publicConfig, err := os.ReadFile(fromRoot(root, o.desktopLicensePath))
+	publicConfig, err := os.ReadFile(fromRoot(root, path))
 	if err != nil {
 		return "", err
 	}

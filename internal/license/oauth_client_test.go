@@ -271,3 +271,28 @@ func TestFlowBudgetExceedsSingleRequestBudget(t *testing.T) {
 		t.Fatalf("single-request budget %s is too tight for cross-region links", oauthHTTPBudget)
 	}
 }
+
+// 复用连接是延迟的主要来源：跨区每次 TLS 握手 0.5-1 秒，流程内要两次往返。
+// 但也不能永久保活——隧道切换网络后旧连接会僵死，所以必须有短空闲超时。
+func TestOAuthTransportReusesConnectionsBriefly(t *testing.T) {
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	client, err := NewOAuthClient("https://auth.example.test", "desktop-client", dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, ok := client.http.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("unexpected transport %T", client.http.Transport)
+	}
+	if transport.DisableKeepAlives {
+		t.Fatal("keep-alives disabled: every request pays a fresh TLS handshake")
+	}
+	if transport.IdleConnTimeout <= 0 || transport.IdleConnTimeout > 30*time.Second {
+		t.Fatalf("idle timeout %s must be short enough to drop stale tunnel connections", transport.IdleConnTimeout)
+	}
+	if transport.MaxIdleConnsPerHost < 1 {
+		t.Fatal("no idle connection per host: the challenge → lease pair cannot reuse a connection")
+	}
+}

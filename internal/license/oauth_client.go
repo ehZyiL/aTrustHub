@@ -82,7 +82,13 @@ func NewOAuthClient(issuer, clientID string, dial func(context.Context, string, 
 			Transport: &http.Transport{
 				DialContext:            dial,
 				MaxResponseHeaderBytes: 16 << 10,
-				DisableKeepAlives:      true,
+				// 以前完全关掉复用：跨区一次 TLS 握手 0.5-1 秒，而设备登记与许可
+				// 签发各要两次往返，一半时间花在握手上。改成「短空闲超时」：
+				// 同一流程内（挑战→签发、查询→登记）复用连接，空闲 20 秒就丢弃，
+				// 避免隧道切换网络后拿到已经断掉的连接再等一次超时。
+				IdleConnTimeout:     20 * time.Second,
+				MaxIdleConnsPerHost: 2,
+				MaxIdleConns:        4,
 			},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},

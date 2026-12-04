@@ -32,12 +32,13 @@ func (identity *DesktopIdentity) EnsureDevice(ctx context.Context, name string) 
 			if device.DeviceJKT != thumbprint {
 				continue
 			}
-			// pending：还没批准；unbound：所有者解绑过，需要重新提交申请（服务端会
-			// 把 unbound 转回 pending，或按策略直接自动批准）。revoked 不能自动复活，
-			// 必须由管理员处理。
-			if device.State == "pending" || device.State == "unbound" {
+			// unbound：所有者解绑过，需要重新提交申请（服务端会把它转回 pending，
+			// 或按策略直接自动批准）。
+			if device.State == "unbound" {
 				break
 			}
+			// pending 直接返回：申请码不会变，状态由这次 GET 轮询；每轮都重新登记
+			// 只会白写一次挑战和设备行。revoked 也不能自动复活，交给界面处理。
 			return device, retry, nil
 		}
 		return identity.client.RegisterDevice(ctx, credentials, name, key)

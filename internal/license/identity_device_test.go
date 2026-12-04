@@ -39,6 +39,8 @@ func TestEnsureDeviceReRegistersReleasedDevice(t *testing.T) {
 				_ = json.NewEncoder(writer).Encode(map[string]any{"devices": []map[string]any{{
 					"id": "device-1", "name": "test", "state": current,
 					"deviceJkt": thumbprint.Load().(string), "bindingGeneration": 2,
+					// pending 状态的设备必须带 8 位申请码，否则客户端会判为无效响应。
+					"requestCode": "ABCDEF12",
 				}}})
 				return
 			}
@@ -105,6 +107,7 @@ func TestEnsureDeviceReRegistersReleasedDevice(t *testing.T) {
 		wantRegister int32
 	}{
 		{"unbound device is resubmitted", "unbound", "pending", 2},
+		{"pending device is polled, not resubmitted", "pending", "pending", 2},
 		{"revoked device is not resubmitted", "revoked", "revoked", 2},
 		{"approved device is not resubmitted", "approved", "approved", 2},
 	} {

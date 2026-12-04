@@ -9,7 +9,7 @@ import (
 )
 
 func (identity *DesktopIdentity) EnsureDevice(ctx context.Context, name string) (DesktopDevice, *ecdsa.PrivateKey, time.Duration, error) {
-	ctx, cancel := context.WithTimeout(ctx, oauthHTTPBudget)
+	ctx, cancel := context.WithTimeout(ctx, oauthFlowBudget)
 	defer cancel()
 	credentials := identity.Current()
 	if credentials.Subject == "" {

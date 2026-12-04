@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -320,8 +321,12 @@ func TestLocalLicenseFailureIsNotReportedAsNetworkProblem(t *testing.T) {
 			t.Fatalf("%v should point at the log: %q", err, message)
 		}
 	}
-	// 真正的传输层失败仍然要保留「检查网络」。这里用一个非 API 错误模拟。
-	if message := desktopAuthError(context.DeadlineExceeded); !strings.Contains(message, "检查网络连接") {
+	// 超时单独说清楚，并且明确会自动重试。
+	if message := desktopAuthError(context.DeadlineExceeded); !strings.Contains(message, "超时") || !strings.Contains(message, "自动重试") {
+		t.Fatalf("timeout message is not actionable: %q", message)
+	}
+	// 真正的传输层失败（连不上）仍然要保留「检查网络」。
+	if message := desktopAuthError(errors.New("dial tcp 1.2.3.4:443: connect: connection timed out")); !strings.Contains(message, "检查网络连接") {
 		t.Fatalf("transport failure lost the network hint: %q", message)
 	}
 }

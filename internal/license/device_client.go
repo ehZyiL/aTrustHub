@@ -109,7 +109,7 @@ func desktopDeviceKey(key *ecdsa.PrivateKey) (devicePublicJWK, string, error) {
 }
 
 func (client *OAuthClient) RegisterDevice(ctx context.Context, credentials OAuthCredentials, name string, key *ecdsa.PrivateKey) (DesktopDevice, time.Duration, error) {
-	ctx, cancel := context.WithTimeout(ctx, oauthHTTPBudget)
+	ctx, cancel := context.WithTimeout(ctx, oauthFlowBudget)
 	defer cancel()
 	name = strings.Trim(name, " ")
 	if credentials.Subject == "" || !utf8.ValidString(name) || name == "" ||
@@ -220,8 +220,8 @@ func (client *OAuthClient) desktopJSON(ctx context.Context, token, method, path 
 	}
 	response, err := client.http.Do(request)
 	if err != nil {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
+		if timeout := requestTimeoutError(ctx, method, path); timeout != nil {
+			return 0, timeout
 		}
 		return 0, ErrDesktopDevice
 	}

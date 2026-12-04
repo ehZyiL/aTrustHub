@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -13,9 +14,28 @@ import (
 )
 
 const (
-	oauthHTTPBudget = 5 * time.Second
+	// 单次 HTTPS 请求的预算。客户端与 cf-auth 常常跨区（Worker 在 WNAM/DFW，
+	// 客户端在国内），一次 TLS 握手 + D1 查询超过 5 秒并不罕见；5 秒会把正常的
+	// 慢请求变成 context deadline exceeded，表现为「授权服务器不可达」。
+	oauthHTTPBudget = 10 * time.Second
+	// 一个流程里要连续多次往返时用这个预算：设备登记是「查设备 + 挑战 + 登记」，
+	// 许可签发是「挑战 + 签发」，共用一个 5 秒预算时第二次请求很容易撞超时。
+	oauthFlowBudget = 25 * time.Second
 	oauthBodyLimit  = 64 << 10
 )
+
+// requestTimeoutError 把「超时」说清楚：只有 context deadline exceeded 时，日志里
+// 看不出是哪个请求、崩在哪一步。
+func requestTimeoutError(ctx context.Context, method, path string) error {
+	err := ctx.Err()
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("请求 %s %s 超时（本机到授权服务器的链路较慢）: %w", method, path, err)
+	}
+	return err
+}
 
 var (
 	ErrOAuthExchange         = errors.New("desktop authorization exchange failed")
@@ -154,8 +174,8 @@ func (client *OAuthClient) readJSON(ctx context.Context, method, path string, fo
 	}
 	response, err := client.http.Do(request)
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if timeout := requestTimeoutError(ctx, method, path); timeout != nil {
+			return timeout
 		}
 		return errOAuthUnavailable
 	}

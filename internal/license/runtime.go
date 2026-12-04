@@ -216,7 +216,7 @@ func (run *DesktopRun) Update(ctx context.Context) error {
 	}
 	request := run.request
 	request.OperationID = run.operation
-	ctx, cancel := context.WithTimeout(ctx, oauthHTTPBudget)
+	ctx, cancel := context.WithTimeout(ctx, oauthFlowBudget)
 	stop := context.AfterFunc(run.ctx, cancel)
 	defer func() { stop(); cancel() }()
 	credentials := run.identity.Current()

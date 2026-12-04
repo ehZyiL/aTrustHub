@@ -273,6 +273,10 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			transition(view.state)
 			auth.logf("许可状态：%s → %s（%s）", previous.state, view.state, view.message)
 		}
+		// 入口按钮自己出现又自己消失，是最容易让人困惑的一类变化；记下它和当时的说明。
+		if previous.canLogin != view.canLogin || previous.canTakeover != view.canTakeover {
+			auth.logf("授权入口：登录=%v 接管=%v（%s）", view.canLogin, view.canTakeover, view.message)
+		}
 		redraw()
 	}
 	start := func(login, update bool) {
@@ -567,6 +571,9 @@ func desktopAuthError(err error) string {
 		return "浏览器中的授权未完成。可重新登录。"
 	case errors.Is(err, license.ErrDesktopIdentityStore), errors.Is(err, store.ErrSecretNotPersisted):
 		return "无法保存授权凭据。请确认系统凭据库已解锁。"
+	case errors.Is(err, context.DeadlineExceeded):
+		// 跨区链路慢很常见：说清楚是超时并会自动重试，别让人以为要一直手点。
+		return "与授权服务器的通信超时（网络较慢或服务端响应慢），稍后会自动重试。"
 	case errors.Is(err, license.ErrDesktopLicense):
 		// 验签、issuer 或 claims 与本机配置对不上。这不是网络问题，把「请检查
 		// 网络连接」换成能指向根本原因的文案，否则只会让人反复重试。

@@ -237,3 +237,37 @@ func TestOAuthLoginUsesBrowserTransaction(t *testing.T) {
 		t.Fatalf("desktop login failed: %v", err)
 	}
 }
+
+// 超时必须是可定位的：只说 context deadline exceeded，日志里看不出是哪个请求。
+func TestRequestTimeoutErrorNamesTheRequest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	<-ctx.Done()
+	err := requestTimeoutError(ctx, http.MethodPost, "/api/desktop/devices")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lost the deadline sentinel: %v", err)
+	}
+	for _, want := range []string{"POST", "/api/desktop/devices", "超时"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("timeout message %q missing %q", err, want)
+		}
+	}
+	if requestTimeoutError(context.Background(), "GET", "/x") != nil {
+		t.Fatal("live context must not produce a timeout error")
+	}
+	cancelled, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if err := requestTimeoutError(cancelled, "GET", "/x"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation should stay cancellation: %v", err)
+	}
+}
+
+// 跨区链路下两次往返共用 5 秒会误判成不可达：预算必须留出余量。
+func TestFlowBudgetExceedsSingleRequestBudget(t *testing.T) {
+	if oauthFlowBudget <= oauthHTTPBudget {
+		t.Fatalf("flow budget %s must exceed request budget %s", oauthFlowBudget, oauthHTTPBudget)
+	}
+	if oauthHTTPBudget < 10*time.Second {
+		t.Fatalf("single-request budget %s is too tight for cross-region links", oauthHTTPBudget)
+	}
+}

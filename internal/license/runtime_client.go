@@ -92,7 +92,8 @@ func (client *OAuthClient) desktopLeaseOperation(ctx context.Context, credential
 	input := desktopLeaseInput{DeviceID: lease.DeviceID, RunID: lease.RunID, OperationID: lease.OperationID,
 		ProtocolVersion: desktopLicenseProtocol, Build: lease.Build, RunPublicJWK: runPublicJWK,
 		Takeover: lease.Takeover}
-	ctx, cancel := context.WithTimeout(ctx, oauthHTTPBudget)
+	// 挑战 + 签发是两次往返，共用一个预算，别用单次请求的 10 秒。
+	ctx, cancel := context.WithTimeout(ctx, oauthFlowBudget)
 	defer cancel()
 	var challenge desktopChallenge
 	_, err = client.desktopJSON(ctx, credentials.AccessToken, http.MethodPost, "/api/desktop/challenges", struct {

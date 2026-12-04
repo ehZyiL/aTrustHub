@@ -1,6 +1,6 @@
 # aTrustHub 使用授权方案与实施计划
 
-初稿 2026-11-27，修订于 2026-12-03。P0–P4 的代码位于两仓待评审工作树；尚未闭环的是 P3 的 Android 锁定工具链矩阵（`./scripts/android.sh test --variant all`）、P4 的 Android 导入/分享回归和 P5 三平台与双机验收。验证记录与同事评审步骤见 [review/desktop-licensing-2026-12-03.md](../review/desktop-licensing-2026-12-03.md)。
+初稿 2026-11-27，修订于 2026-12-04。P0–P4 的代码已提交（aTrustHub `26c00d8`、cf-auth `67d5f48`）；尚未闭环的是内核分支推送（见验证记录 §5 待办）、P3 的 Android 锁定工具链矩阵（`./scripts/android.sh test --variant all`）、P4 的 Android 导入/分享回归和 P5 三平台与双机验收。验证记录与同事评审步骤见 [review/desktop-licensing-2026-12-03.md](../review/desktop-licensing-2026-12-03.md)。
 
 产品范围为 `easy-connect/aTrustHub` 桌面版。Windows、Linux、macOS 纳入首发验收。认证与授权复用 `cf-auth`，仓库版本与验证命令见同一份验证记录。
 
@@ -12,10 +12,10 @@
 
 核查基线：
 
-- aTrustHub 核查基线为 `780fa70513c77743c646443cbbc095ccecbec281`。
+- aTrustHub 审阅基线为 `780fa70513c77743c646443cbbc095ccecbec281`；P0–P4 的实现提交为 `26c00d8`（分支 `feat/desktop-licensing`，工作树干净）。
 - 当前 gitlink、内核检出与构建锁均为 `de9d8333e0777d99c4f87b20dea915342deadbb4`（`65aa31b` 加两次许可校验修复，见验证记录 §5）。Go 1.27.4 下 `bash scripts/build.sh -development -action check` 通过。[构建锁](../../packaging/build-inputs.json#L4)
-- `cf-auth` OAuth/D1 审阅基线为 `84e0c52e707d97728cf7e8f6d4de945b7b679568`。跨仓库代码位置以下用 `cf-auth/` 标注。
-- 下文行号以本节基线提交为准（aTrustHub `780fa70`、cf-auth `84e0c52`）。候选工作树改过同一文件后行号会漂移，核对时按符号名检索。
+- `cf-auth` OAuth/D1 审阅基线为 `84e0c52e707d97728cf7e8f6d4de945b7b679568`；桌面授权提交为 `67d5f48`（`main`，父提交 `84c6682` 升级 wrangler 与 Workers 测试池）。跨仓库代码位置以下用 `cf-auth/` 标注。
+- 下文行号以 aTrustHub `26c00d8`、cf-auth `67d5f48` 为准；这些文件仍会随改动移动行号，核对时优先按符号名检索。
 
 | 原始行为与当前兼容边界 | 代码依据 | 授权版要求 |
 |---|---|---|
@@ -24,7 +24,7 @@
 | `Manager.Start()` 启动聚合代理并自动登录，`Apply()` 可重连和重启代理 | [manager.go:361](../../internal/vpn/manager.go#L361) | 覆盖初次启动和后续重连 |
 | 状态 ticker 为 1 秒，另有 3 秒维护循环 | [state_ticker.go:17](../../internal/desktop/state_ticker.go#L17)、[window_lifecycle.go:126](../../internal/desktop/window_lifecycle.go#L126) | 所有自动恢复路径共享授权状态 |
 | aTrust 在 Hub 进程内，EasyConnect 由独立 Worker 执行 | [zju.go](../../internal/vpn/zju.go)、[easyconnect.go](../../internal/vpn/easyconnect.go) | 同时覆盖两条连接路径 |
-| 路由决策存在原出口直连分支，与网关分流共用 `dialRoute` 入口 | [routing.go:77](../../internal/vpn/routing.go#L77) | 授权检查在路由选择前；失效不能退成直连代理 |
+| 路由决策存在原出口直连分支，与网关分流共用 `dialRoute` 入口 | [routing.go:78](../../internal/vpn/routing.go#L78) | 授权检查在路由选择前；失效不能退成直连代理 |
 | Worker IPC 仍为 v7。授权版先发 `license_begin`，Worker 返回 `license_challenge`，Hub 发 `license_grant` 并收到 `license_ready` 后才发 `start` | [worker_license.go](../../internal/vpn/worker_license.go)、`third_party/zju-connect/internal/desktop/run_license.go` | 授权 Worker 拒绝直接发 `start` 的旧 Hub。授权 Hub 收不到旧 Worker 的有效许可应答时终止启动 |
 | 桌面包内含 Worker、Capture、Relay，Windows 还含 Cleanup | [buildtool/main.go 的 buildBinaries](../../scripts/buildtool/main.go) | 分发包内所有业务执行组件纳入校验 |
 | Relay 子进程有 share/import/pair/discovery 模式 | [process.go](../../internal/relay/process/process.go) | 各模式都要限制 |
@@ -32,11 +32,11 @@
 | 普通代理可配置非回环监听，现有用户名密码只认证代理使用者 | [model.go](../../internal/model/model.go) | 授权版限定回环监听，LAN 分享走可核验产品许可的 Relay |
 | 系统凭据库已有“保存失败仅内存使用”的模式 | [secrets_mygo.go](../../internal/desktop/secrets_mygo.go)、[session_secrets.go](../../internal/store/session_secrets.go) | 复用模式保存授权凭据，不写入普通配置 |
 | cf-auth 已有 public client、S256 PKCE、refresh rotation、RS256/JWKS | `cf-auth/src/oauth-client-policy.mjs`、`src/oauth.mjs`、`src/jwks.mjs` | 复用现有身份系统，不向安装包放 client secret 或服务端签名密钥 |
-| 用户必须绑定 OAuth 应用对应 service 才能拿授权码；刷新时重新查绑定 | `cf-auth/src/oauth.mjs:536`、`src/oauth.mjs:855` | 以 service binding 作为使用白名单 |
-| `listUserServices()` 合并直接与用户组授权，并过滤到期项 | `cf-auth/src/services.mjs:488` | 签发许可时查有效权限，回收需考虑用户组继承 |
-| `/oauth2/introspect` 仅允许 confidential client | `cf-auth/src/routes/oauth2.mjs:178` | 保留此限制，新增供桌面 bearer token 使用的许可接口 |
-| 回调地址当前按完整字符串匹配 | `cf-auth/src/routes/oauth2.mjs:69`、`src/oauth.mjs:542`；网页登录入口另见 `src/routes/session.mjs:670` | 为指定 public client 单独适配标准 OAuth2 随机回环回调 |
-| 未发现产品设备登记、设备数量限制、运行许可接口 | cf-auth `src`、`migrations` 检索；现有表结构 | 这些属于本次新增能力，不能把登录支持当作已具备授权防扩散 |
+| 用户必须绑定 OAuth 应用对应 service 才能拿授权码；刷新时重新查绑定 | `cf-auth/src/oauth.mjs` 的 `issueAuthorizationCode` / `refreshAccessToken` | 以 service binding 作为使用白名单 |
+| `listUserServices()` 合并直接与用户组授权，并过滤到期项 | `cf-auth/src/services.mjs` 的 `listUserServices` | 签发许可时查有效权限，回收需考虑用户组继承 |
+| `/oauth2/introspect` 仅允许 confidential client | `cf-auth/src/routes/oauth2.mjs` 的 `authenticatedClient(…, confidentialOnly)` | 保留此限制，新增供桌面 bearer token 使用的许可接口 |
+| 回调地址当前按完整字符串匹配 | `cf-auth/src/routes/oauth2.mjs:72`、`src/oauth.mjs:805`；网页登录入口另见 `src/routes/session.mjs:643` | 为指定 public client 单独适配标准 OAuth2 随机回环回调 |
+| 原有 cf-auth（迁移 `0001`–`0020`）没有设备登记、设备额度与运行许可接口 | cf-auth `migrations/`、`src/` 检索 | 本次以 `0021_desktop_licensing.sql` 与 §4 接口新增；不能把登录支持当作已具备授权防扩散 |
 
 预期效果：转发原版安装包不能直接使用；只有登录成功、处于白名单、设备已批准且运行许可有效，才能使用业务功能。用户掌握本机、二进制及源码时仍可修改程序绕过本地检查，不能承诺绝对防破解。当前已经分发的无授权旧版本也不能被新服务追溯禁用。此方案针对朋友间转发、共享账号、复制普通配置及直接运行包内组件等场景。
 
@@ -52,7 +52,7 @@
 | OAuth scopes | `openid profile email offline_access`；按现有 consent 规则明确授予 |
 | 产品权限 | service scopes：`desktop.use`、`relay.share`、`relay.join`、`cleanup.run`；默认只发 `desktop.use` |
 | 授权期限 | 可配置永久或到期日；免费与是否可撤销无关 |
-| 设备 | 每账号最多 2 台已绑定设备（默认值来自 `cf-auth/src/routes/session-desktop.mjs` 的 `max_devices \|\| 2`，管理端可按用户覆盖）。首次启用某个名额由管理员批准。以后每次在 cf-auth 网页端解绑，都释放该名额用于换绑一台设备 |
+| 设备 | 每账号最多 2 台已绑定设备（`cf-auth/src/routes/session-desktop.mjs` 在没有策略记录时取 `max_devices` = 2，管理端可按用户覆盖）。首次启用某个名额由管理员批准。以后每次在 cf-auth 网页端解绑，都释放该名额用于换绑一台设备 |
 | 同时运行 | 每台设备最多 1 个 Hub 运行实例；同一 Hub 的多个网关 Worker 共用许可，不额外占设备名额 |
 | 首次及重启 | 必须在线取得本次运行许可；磁盘缓存不提供离线启动能力 |
 | 运行许可 | 签名许可最长 70 分钟，受本次各功能的授权截止点约束 |
@@ -111,6 +111,7 @@ sequenceDiagram
 4. cf-auth 给该客户端新增明确的原生回环策略，例如 `native_loopback_redirect=true`，默认 false。只有该 public client 的指定 `http://127.0.0.1/desktop/oauth/callback` 允许改变端口，scheme、IP 字面量、路径和注册查询参数须一致。Hub 当前使用无查询串的注册地址。其他客户端继续精确匹配，禁止通配域名、任意路径、任意 `127.*` 地址或一般 HTTP 地址。
 5. 标准 `/oauth2/authorize` 与其授权码签发路径使用同一受限匹配函数。code 换 token 时仍要求与本次授权码记录的实际 redirect URI 完全一致。旧网页登录入口继续精确匹配，桌面发起的登录与 consent 全程走标准流程。
 6. refresh token 轮换必须串行化。收到新 token 后立即替换系统凭据库中的旧值；网络超时导致轮换结果不确定时不能反复使用旧 token，以免触发现有 family 撤销机制，应重新登录。
+7. 桌面只走标准端点。旧端点 `POST /api/oauth/token` 不转发 `code_verifier`（`cf-auth/src/routes/oauth.mjs` 的 `handleToken`），对强制 PKCE 的客户端必然返回 `invalid code_verifier`；桌面流程使用 `/oauth2/token`，排障时不要拿旧端点做联调（2026-12-04 本地实测）。
 
 授权 HTTP 客户端使用固定 HTTPS issuer、系统正常证书校验和独立超时，不套用 VPN 网关的自签名/旧证书兼容逻辑。认证及续期不能经本应用自己的代理、分流 Dialer 或待授权会话建立循环依赖；需在现有原出口机制中验证 DNS/连接路径，同时保留宿主已有的其他 VPN 或网络出口策略。
 
@@ -161,6 +162,24 @@ sequenceDiagram
 
 网页设备写操作校验同源和近期认证，服务端按会话识别账号。换绑须提交本账号待审批设备的申请识别码。解绑请求须提交绑定代次，迟到请求拒绝并且不影响后来的绑定。
 
+错误码取自服务端返回的 `code` 字段，客户端据此决定文案与是否重试（`cf-auth/src/desktop-licenses.mjs`、`src/routes/desktop.mjs`、`src/routes/session-desktop.mjs`）：
+
+| code | 触发 |
+|---|---|
+| `desktop_client_unavailable` / `desktop_client_denied` / `desktop_client_mismatch` | 未配置 `DESKTOP_OAUTH_CLIENT_ID`；client 策略（public、`none`、回环）不符；设备属于另一个桌面 client |
+| `desktop_service_denied` / `desktop_policy_disabled` / `desktop_feature_denied` / `desktop_license_expired` | 账号未绑定桌面 service；设备策略关闭；缺少所需 feature；feature 授权已到期 |
+| `desktop_device_unapproved` / `desktop_device_paused` / `desktop_device_owned` / `desktop_device_not_found` | 设备未批准；被踢出后暂停；设备公钥已被其他账号登记；设备不存在 |
+| `desktop_pending_limit` | 待审批设备超过 `DESKTOP_MAX_PENDING_DEVICES`（默认 8） |
+| `desktop_challenge_invalid` / `desktop_challenge_replayed` / `desktop_invalid_proof` / `desktop_invalid_action` | 挑战过期或已被消费、动作不符、持有证明验签失败 |
+| `desktop_binding_invalid` / `desktop_binding_stale` / `desktop_run_occupied` / `desktop_run_stale` / `desktop_run_expired` | 绑定代次无效或已变；该设备已有活动运行会话；run 身份不符或会话已过期 |
+| `desktop_operation_stale` / `desktop_operation_corrupt` | 同一 `operation_id` 的请求摘要或权限已变；保存的许可无法解析 |
+| `desktop_build_unsupported` | 客户端构建低于 `DESKTOP_MIN_BUILD` |
+| `desktop_signer_unavailable` / `desktop_signer_mismatch` | 服务端签名密钥缺失、不可用或 `kid` 与私钥不匹配（部署错误，非用户错误） |
+| `desktop_invalid_key` / `desktop_invalid_device` / `desktop_invalid_lease` | 请求体校验失败（公钥、设备名、许可请求） |
+| `invalid_token` / `reauthentication_required` / `insufficient_admin_permission` | access token 无效；管理端需要近期重认证；管理端能力不足 |
+
+客户端按 `code` 与状态码分类处理（`internal/license/runtime.go`）：`desktop_operation_stale` 丢弃当前 `operation_id` 后重试；`desktop_run_expired` / `desktop_run_stale` 先锁定、换新 run 身份再立即重试；其余 4xx（429 除外）与本地 `ErrDesktopLicense` 直接进入 §5.1 的锁定；429 与 5xx（含 `desktop_signer_*`）进入 degraded，按 `Retry-After`（否则 10 秒）退避重试。任何分支都不得退化成免许可运行。
+
 ### 4.3 数据模型与并发
 
 复用 `users`、`services`、`user_services`、用户组绑定、OAuth 客户端与刷新令牌表，补充：
@@ -186,7 +205,7 @@ sequenceDiagram
 
 ### 4.4 运行许可及可信公钥
 
-运行许可使用独立 RS256 签名密钥，私钥只配置在 cf-auth Worker secret 中；客户端、Helper 和安装包仅含公钥。可复用现有 `jose`/RSA 基础代码，但新封装应固定 token 类型，不能直接沿用默认 `typ=JWT` 后忽略用途区分。
+运行许可使用独立 RS256 签名密钥，私钥只配置在 cf-auth Worker secret 中；客户端、Helper 和安装包仅含公钥。实现复用 cf-auth 现有的 `jose`/RSA 代码，签名时固定 token 类型（`typ=connect-hub-license+jwt`），不沿用默认 `typ=JWT` 后再靠声明区分用途。
 
 ```json
 {
@@ -211,6 +230,8 @@ sequenceDiagram
 示例时间只展示相对关系。真实值使用服务端 Unix 秒，`exp = min(now + 4200, service 及本次各 feature 的授权截止点)`。授权版业务运行同时要求 `desktop.use` 和操作对应的 feature。JWT protected header 固定 `alg=RS256`、已知 `kid`、`typ=connect-hub-license+jwt`。拒绝 ID Token、OAuth access token、未知算法、未知公钥、超长 TTL、字段类型异常及 audience/service 不符的 token。
 
 首版在全部正式组件内置同一份许可公钥集合及固定 issuer/service/audience。不能接受由父进程随许可附带的任意公钥，否则伪造父进程即可自行签发许可。轮换采用“先发布含当前和下一把公钥的版本 → 再切服务端签名 key → 停用旧版本/旧 key”的顺序；子进程不需要联网拉取可信密钥。OAuth ID Token 的 JWKS 校验仍独立走固定 HTTPS issuer。
+
+签名私钥泄漏是另一条路径，不能靠上述顺序轮换：立即在 cf-auth 换 `kid`、从可信集合移除旧 `kid`，并发布含新集合的客户端版本。客户端更新到位前旧 `kid` 仍可能被接受，所以泄漏窗口内的伪造许可最长存活一个许可周期（≤70 分钟）；要缩短窗口只能停止签发并让全部客户端锁定。应急动作全部落在服务端与发布流程，不写入客户端。
 
 共享验签建议增加于固定 fork 的公开纯 Go 包 `hublicense`，供 Worker 和 Hub/Helper/Relay/Cleanup 使用。它只负责有界 token 解析、声明验签、挑战证明及时间规则，不依赖 GUI、不联网、不嵌入服务端私钥；产品信任配置由各正式可执行入口固定传入。这样无需让内核导入产品的 `internal` 包，也不新增第三个仓库或循环依赖。
 
@@ -244,7 +265,7 @@ sequenceDiagram
 
 桌面短暂降级调用 `PauseNewWork()` 暂停新增业务，已有流依当前许可截止点处理。锁定调用 `SetWorkAuthorized(false)`，撤销 Manager 的 `workContext`，通过该 context 上的 `context.AfterFunc` 关闭已建立连接。桌面生命周期同步停用分享和代理并触发系统网络恢复。并发结果提交时复核工作 context 与门禁状态。证据见 `internal/vpn/work_authorization.go`、`internal/vpn/routing.go`、`internal/desktop/window_lifecycle.go`。
 
-不能直接把 `app.shutdown()` 当作锁定流程：它通过 `shutdownOnce` 永久结束窗口和 ticker。`Manager.Close()` 也永久关闭 health/monitor channel；`DisconnectAll()` 则没有关闭聚合 listener。应增加可恢复的暂停/清空业务生命周期，或明确销毁重建整个运行域，避免重新登录后死锁或恢复不全。
+因此锁定和降级**不**复用 `app.shutdown()`（`shutdownOnce` 会永久结束窗口和 ticker）、`Manager.Close()`（永久关闭 health/monitor channel）或 `DisconnectAll()`（不关闭聚合 listener），而是用上文可重入的 `PauseNewWork` / `SetWorkAuthorized` 加组件侧暂停；重新登录后由同一运行域恢复，不销毁窗口。改动这三个入口时必须保留这条边界。
 
 成功续期刷新截止点，失败不能刷新。使用在线校验建立的时间基准与进程内单调截止点；时间回拨、异常时间跳变、睡眠恢复进入暂停和重新校验，而非依赖可编辑的 `lastVerifiedAt`。子组件的截止时间不得晚于服务端签名 exp；旧 seq、旧 run_id、旧 challenge 一律拒绝。
 
@@ -294,7 +315,7 @@ Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由�
 | P4 分享许可和传播边界 | LAN v1 加必需许可通道与两端持有证明，覆盖口令、配对和自动重连 | 旧版本和无许可端拒绝，既有流到期关闭，边车重建保留主进程所见序号。验证 Android 原有导入与分享路径 | 1–2 日 |
 | P5 完整验收与分发 | Windows、Linux、两种 macOS 架构正式包实机验收及双机联调 | §7 用例都有正式包证据。核对 `packaging/build-inputs.json`、桌面 `version`/`appBuild`、Android `versionCode`/`versionName` 与 `docs/README.md`，并通过 Android 锁定工具链矩阵 | 3–5 日 |
 
-建议按 P0 → P1 → P2 → P3 → P4 → P5 实施；P1 的签名字段与 P3 的验签向量同步冻结。P0–P4 的代码已在[候选版本](../review/desktop-licensing-2026-12-03.md) §1 的工作树中，但 P3 的 Android 锁定工具链矩阵与 P4 的 Android 回归尚未执行，按未完成处理；闭环前只在内部测试，不给朋友分发称为“强制授权版”的半成品。
+建议按 P0 → P1 → P2 → P3 → P4 → P5 实施；P1 的签名字段与 P3 的验签向量同步冻结。P0–P4 的代码已提交（aTrustHub `26c00d8`、cf-auth `67d5f48`；内核 `de9d833` 尚需推到 fork），但 P3 的 Android 锁定工具链矩阵与 P4 的 Android 回归尚未执行，按未完成处理；闭环前只在内部测试，不给朋友分发称为“强制授权版”的半成品。
 
 兼容和回退：新增表默认不影响其他 service；原生回环策略默认关闭；现有用户配置继续加载，授权凭据独立存储。授权服务故障可回退服务实现/迁移的增量，已分发客户端继续按有界许可失效，**不添加故障时自动免授权的回退**。客户端回退仅到仍执行授权的兼容版本；旧无授权版本不在可用回退清单。
 
@@ -345,7 +366,7 @@ Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由�
 
 验证记录、三轮自测数字与同事评审步骤迁至 [review/desktop-licensing-2026-12-03.md](../review/desktop-licensing-2026-12-03.md)：候选版本见该文 §1，自测结果见 §2，评审分工与通过标准见 §3，复核补充见 §4。
 
-方案只保留可执行结论：P0–P4 的代码见该文 §1 的工作树；P3 的 Android 锁定工具链矩阵、P4 的 Android 回归与 P5 实机验收仍未闭环。
+方案只保留可执行结论：P0–P4 的代码已提交（aTrustHub `26c00d8`、cf-auth `67d5f48`；该文 §1 记的是评审时的工作树快照，提交后以本节为准）；P3 的 Android 锁定工具链矩阵、P4 的 Android 回归与 P5 实机验收仍未闭环。
 
 ## 9. 管理员与朋友看到的结果
 
@@ -357,10 +378,32 @@ Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由�
 
 - RFC 8252 §6、§7.3、§8.1、§8.5：系统浏览器、原生应用 PKCE、回环随机端口与 public client。已读取 `https://www.rfc-editor.org/rfc/rfc8252.txt`。
 - RFC 7638 §3：服务端计算设备公钥的 JWK thumbprint。`https://www.rfc-editor.org/rfc/rfc7638.html`。
+- RFC 9449（DPoP）：只用于界定「不自称 DPoP」的边界——§3.2 的挑战协议不满足其 §7 的证明格式与 `DPoP` 头要求。本轮**未完整读取**该 RFC，正式引用前按本节口径补读。
 - Cloudflare D1 官方 `D1Database` 文档：`batch()` 事务回滚及 `withSession('first-primary')` 语义；已通过官方文档和 Context7 的 `/cloudflare/cloudflare-docs` 资料核对。地址为 `https://developers.cloudflare.com/d1/worker-api/d1-database/`。
-- 不依据这些资料推断 cf-auth 已实现设备许可；具体复用能力仍以第 1 节的工作树源码为准。本方案未估算 Cloudflare 价格或承诺平台请求额度。
+- 不依据这些资料推断 cf-auth 已实现设备许可；具体复用能力仍以第 1 节的提交为准。本方案未估算 Cloudflare 价格或承诺平台请求额度。
 
-## 11. 补充核查文件清单
+## 11. 未决问题
+
+| 问题 | 现状与待决定事项 |
+|---|---|
+| 崩溃/断电后的残留运行会话 | 当前只能由管理员踢出、设备所有者重新认证并显式恢复（§5.1），用户无法自助。是否允许「同设备私钥 + 新 run」自助接管，会与「不悄悄顶掉仍在运行的实例」冲突，需要产品决定 |
+| 待审批与名额回收 | `DESKTOP_MAX_PENDING_DEVICES` 默认 8，长期离线设备仍占名额；管理端清理节奏与提醒尚未定义 |
+| Worker 授权探针 | 内核提交前没有 `--authorization-required` 同类探针，混装只能靠 §1 的四步握手互相否决；正式发布必须整包同源 |
+| 内核分支推送 | `de9d833` 尚未推到 fork，CI 的 `submodules: recursive` 会失败（验证记录 §5 待办） |
+| 旧 OAuth 端点 | `POST /api/oauth/token` 不转发 `code_verifier`（§3.1 第 7 条），只影响排障，不影响桌面路径 |
+| 可用性与成本 | cf-auth 停机的影响见 §5.3；Cloudflare 配额与费用未估算，停机演练尚未执行 |
+
+## 12. 不在范围
+
+- Android 端的授权 UI 与登录流程：只要求共享核心默认不启用门禁，并按 §7 做回归。
+- cf-auth 管理台整体重做：本次只加「桌面设备授权」页与「我的设备」页。
+- 计费、付费、按量计费与订阅管理。
+- 反破解承诺：用户掌握本机与源码时可绕过本地检查（§1 已声明）。
+- 追溯禁用已分发的无授权旧版本。
+- 同级 `connect-hub` 等其他产品不纳入本次改造。
+- cf-auth 本身不提供的多租户、SAML、跨产品共享 Cookie 等能力。
+
+## 13. 补充核查文件清单
 
 以下路径均为本次读取或定向检索过的相关文件；前文表格已解释核心文件的作用。它们均未修改。
 
@@ -373,6 +416,7 @@ Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由�
 - aTrustHub 分享：`internal/relay/process/process.go`、`internal/relay/server.go`、`internal/relay/device_auth.go`、`internal/relay/pairing_wire.go`、`internal/relay/transport.go`、`internal/relay/contract/protocol.go`。
 - fork：`third_party/zju-connect/cmd/connect-hub-worker/main.go`、`third_party/zju-connect/internal/desktop/run.go`。
 - aTrustHub 验证：`internal/store/session_secrets_test.go`、`internal/store/store_test.go`、`internal/vpn/manager_test.go`、`internal/workeripc/protocol_test.go`、`internal/components/contract_test.go`。
+- aTrustHub 授权实现：`internal/license/`（`runtime.go`、`device_client.go`、`identity_store.go`、`oauth_*.go`、`component_watch.go`）、`internal/desktop/desktop_authorization.go`、`internal/vpn/work_authorization.go`、`internal/vpn/worker_license.go`、`internal/relay/peer_license.go`、`internal/relay/process/license_control.go`、`internal/cleanup/service/recovery_seal_*.go`、`third_party/zju-connect/hublicense/`、`tests/e2e/{worker,relay}_license_test.go`。
 - cf-auth 说明/结构：`package.json`、`docs/oidc-integration.md`、`src/index.mjs`、`src/worker.mjs`、`src/app.mjs`、`src/d1-db.mjs`。
 - cf-auth 业务：`src/oauth.mjs`、`src/oauth-client-policy.mjs`、`src/oauth-request.mjs`、`src/routes/oauth2.mjs`、`src/routes/admin/clients.mjs`、`src/routes/admin/services.mjs`、`src/services.mjs`、`src/access-governance.mjs`、`src/scopes.mjs`、`src/verify.mjs`、`src/jwks.mjs`、`src/jwt.mjs`、`src/crypto-util.mjs`、`src/desktop-licenses.mjs`、`src/routes/desktop.mjs`、`src/routes/session-desktop.mjs`、`src/routes/admin/desktop.mjs`、`src/admin-access.mjs`，以及迁移目录的回调/绑定/令牌/设备能力定向检索。
 - cf-auth 验证：`test/oauth2-standard.test.mjs`、`test/openid-client-interop.test.mjs`、`test/p1-sessions-keys-jwks.test.mjs`、`test/services.test.mjs`。

@@ -194,7 +194,12 @@ func (run *DesktopRun) Update(ctx context.Context) error {
 	if err == nil {
 		verified, err = run.identity.client.VerifyDesktopLease(token, run.trust, run.subject, request, run.now())
 	}
-	return run.applyLease(clockEpoch, token, verified, err)
+	leaseErr := run.applyLease(clockEpoch, token, verified, err)
+	if leaseErr == nil {
+		// 缓存写入放在 applyLease 之外：那里持着 run.mu，凭据库慢会卡住其它读锁。
+		run.persistLeaseCache()
+	}
+	return leaseErr
 }
 
 func (run *DesktopRun) issue(ctx context.Context, credentials OAuthCredentials, request DesktopLeaseRequest) (string, error) {
@@ -254,7 +259,6 @@ func (run *DesktopRun) applyLease(clockEpoch uint64, token string, claims Deskto
 			if run.deadline.Before(run.nextAttempt) {
 				run.nextAttempt = run.deadline
 			}
-			run.cacheCurrentLease()
 			return nil
 		}
 	}

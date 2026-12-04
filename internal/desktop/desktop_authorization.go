@@ -57,6 +57,8 @@ type desktopAuthView struct {
 	// canResetDevice 只在服务端永久拒绝本机设备密钥时出现：撤销（revoked）与
 	// 密钥属于其他账号（desktop_device_owned）。重置会换一把新密钥重新申请。
 	canResetDevice bool
+	// deadline 只用于比较：续期成功后截止时间变了，顶栏芯片要跟着重画。
+	deadline time.Time
 }
 
 type desktopAuthorization struct {
@@ -222,6 +224,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 		observedFeatures = slices.Clone(runView.Features)
 		state := runView.State
 		view.state = state
+		view.deadline = runView.Deadline
 		switch state {
 		case license.DesktopRunActive:
 			if slices.Contains(runView.Features, "desktop.use") {

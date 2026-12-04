@@ -1,6 +1,7 @@
 package license
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/json"
@@ -126,27 +127,58 @@ func claimsAllows(claims DesktopLeaseClaims, feature string) bool {
 	return false
 }
 
-// restoreableTransportError 判断这次失败是否属于“够不着服务端”，而不是服务端的
-// 明确拒绝。只有前者才允许使用缓存许可。
+// restoreableTransportError 判断这次失败是否属于“够不着服务端”，而不是明确的
+// 拒绝或本地错误。只有前者才允许使用缓存许可：
+//   - 服务端明确拒绝（*DesktopAPIError）一律不采用，撤销不能被离线绕过；
+//   - 本地校验失败、凭据库不可用、身份不符同样不采用，否则会把真正的故障藏起来；
+//   - 用户取消（context.Canceled）不采用。
+//
+// 允许的典型情况：拨号失败/超时（ErrDesktopDevice、DeadlineExceeded）、刷新令牌
+// 时的网络失败（ErrOAuthRefresh）。
 func restoreableTransportError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
 	var response *DesktopAPIError
-	return !errors.As(err, &response)
+	if errors.As(err, &response) {
+		return false
+	}
+	switch {
+	case errors.Is(err, ErrDesktopLicense),
+		errors.Is(err, ErrDesktopIdentityStore),
+		errors.Is(err, ErrDesktopRuntime),
+		errors.Is(err, ErrOAuthDenied):
+		return false
+	}
+	return true
 }
 
-// cacheCurrentLease 把当前许可与运行密钥写入缓存，供下次启动在离线时复用。
-func (run *DesktopRun) cacheCurrentLease() {
+// persistLeaseCache 把当前许可与运行密钥写入缓存，供下次启动在离线时复用。
+// 快照在锁内取，凭据库写入放到锁外：Linux 的 Secret Service 被锁住时会弹窗，
+// 不能让这次写入卡住 View/SignComponent。
+func (run *DesktopRun) persistLeaseCache() {
+	run.mu.Lock()
+	snapshot, ok := run.leaseSnapshotLocked()
+	run.mu.Unlock()
+	if ok {
+		run.identity.saveLease(snapshot)
+	}
+}
+
+// leaseSnapshotLocked 组装缓存快照；调用方必须持有 run.mu。
+func (run *DesktopRun) leaseSnapshotLocked() (cachedLease, bool) {
 	if run.token == "" || run.request.RunID == "" || run.request.RunKey == nil || run.claims.Expires <= 0 {
-		return
+		return cachedLease{}, false
 	}
 	encoded, err := x509.MarshalPKCS8PrivateKey(run.request.RunKey)
 	if err != nil {
-		return
+		return cachedLease{}, false
 	}
-	run.identity.saveLease(cachedLease{
+	return cachedLease{
 		License:   run.token,
 		RunID:     run.request.RunID,
 		RunKey:    string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded})),
 		DeviceJKT: run.claims.DeviceJKT,
 		Expires:   run.claims.Expires,
-	})
+	}, true
 }

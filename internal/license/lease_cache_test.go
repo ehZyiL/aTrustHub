@@ -45,7 +45,7 @@ func TestOfflineLeaseCacheAdoptsUnexpiredLease(t *testing.T) {
 	}
 	fixture.run.claims = DesktopLeaseClaims{Sequence: 1, Expires: now.Add(70 * time.Minute).Unix(),
 		DeviceJKT: deviceJKT, Features: []string{"desktop.use"}}
-	fixture.run.cacheCurrentLease()
+	fixture.run.persistLeaseCache()
 	if _, ok := fixture.identity.loadLease(); !ok {
 		t.Fatal("lease was not cached")
 	}
@@ -92,11 +92,26 @@ func TestOfflineLeaseCacheClearedOnLock(t *testing.T) {
 }
 
 func TestTransportErrorsOnly(t *testing.T) {
-	if !restoreableTransportError(ErrDesktopDevice) {
-		t.Fatal("transport failure was not treated as retryable offline")
+	adoptable := []error{ErrDesktopDevice, context.DeadlineExceeded, ErrOAuthRefresh}
+	for _, err := range adoptable {
+		if !restoreableTransportError(err) {
+			t.Fatalf("%v should allow the offline cache", err)
+		}
 	}
-	if restoreableTransportError(&DesktopAPIError{Status: 403, Code: "desktop_device_paused"}) {
-		t.Fatal("explicit rejection was treated as a transport failure")
+	blocked := []error{
+		nil,
+		context.Canceled,
+		&DesktopAPIError{Status: 403, Code: "desktop_device_paused"},
+		&DesktopAPIError{Status: 409, Code: "desktop_run_stale"},
+		ErrDesktopLicense,
+		ErrDesktopIdentityStore,
+		ErrDesktopRuntime,
+		ErrOAuthDenied,
+	}
+	for _, err := range blocked {
+		if restoreableTransportError(err) {
+			t.Fatalf("%v must not be masked by the offline cache", err)
+		}
 	}
 }
 

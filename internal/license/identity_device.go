@@ -29,12 +29,16 @@ func (identity *DesktopIdentity) EnsureDevice(ctx context.Context, name string) 
 			return DesktopDevice{}, retry, err
 		}
 		for _, device := range devices {
-			if device.DeviceJKT == thumbprint {
-				if device.State == "pending" {
-					break
-				}
-				return device, retry, nil
+			if device.DeviceJKT != thumbprint {
+				continue
 			}
+			// pending：还没批准；unbound：所有者解绑过，需要重新提交申请（服务端会
+			// 把 unbound 转回 pending，或按策略直接自动批准）。revoked 不能自动复活，
+			// 必须由管理员处理。
+			if device.State == "pending" || device.State == "unbound" {
+				break
+			}
+			return device, retry, nil
 		}
 		return identity.client.RegisterDevice(ctx, credentials, name, key)
 	}

@@ -348,9 +348,9 @@ func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView 
 		view.diagnostic = true
 		view.canLogin = !signedIn || errors.Is(result.err, license.ErrOAuthRefresh) || errors.Is(result.err, license.ErrOAuthRefreshUncertain)
 	case result.device.State == "pending":
-		view.message = "此设备等待管理员审批。审批通过后会自动继续。"
+		view.message = "此设备等待审批。到网页个人中心用申请码换绑，或等管理员批准后自动继续。"
 	case result.device.State == "unbound":
-		view.message = "此设备已解绑。可在网页个人中心发起换绑或联系管理员。"
+		view.message = "此设备已解绑。点『检查授权』重新提交申请，然后到网页个人中心用申请码确认。"
 	case result.device.State == "revoked":
 		view.message = "此设备的授权已被撤销。请联系管理员。"
 	default:

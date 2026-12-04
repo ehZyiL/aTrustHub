@@ -51,6 +51,9 @@ type DesktopRun struct {
 	network   sync.Mutex
 	request   DesktopLeaseRequest
 	operation string
+	// lastRunID 是本机凭据库里记着的上一次成功运行的 run_id：启动时若服务端
+	// 报告「已有运行会话」且 id 正是它，说明是上次没退干净，可以直接接管。
+	lastRunID string
 
 	mu           sync.Mutex
 	phase        DesktopRunState
@@ -77,6 +80,10 @@ func NewDesktopRun(identity *DesktopIdentity, trust *hublicense.Trust, device De
 		identity: identity, trust: trust, subject: current.Subject, phase: DesktopRunLocked, ctx: ctx, cancel: cancel, now: time.Now,
 		request: DesktopLeaseRequest{DeviceID: device.ID, BindingGeneration: device.BindingGeneration, Build: build, DeviceKey: deviceKey},
 	}
+	// 缓存里的 run_id 只在设备指纹一致时才算「本机上一次」。
+	if cached, ok := identity.loadLease(); ok && cached.DeviceJKT == device.DeviceJKT {
+		run.lastRunID = cached.RunID
+	}
 	if err := run.newRunIdentity(); err != nil {
 		cancel()
 		return nil, err
@@ -98,6 +105,16 @@ func (run *DesktopRun) newRunIdentity() error {
 	run.claims = DesktopLeaseClaims{}
 	run.token = ""
 	return nil
+}
+
+// LastRunID 返回本机上一次成功运行的 run_id（可能为空）。
+func (run *DesktopRun) LastRunID() string {
+	if run == nil {
+		return ""
+	}
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	return run.lastRunID
 }
 
 func (run *DesktopRun) View() DesktopRunView {

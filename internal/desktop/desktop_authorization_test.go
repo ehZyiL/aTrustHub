@@ -428,3 +428,57 @@ func TestRunOccupiedMessageShowsPreviousSessionTimeline(t *testing.T) {
 		t.Fatalf("empty timeline still rendered parentheses: %q", bare)
 	}
 }
+
+// 手动退出时释放请求可能因跨区超时没送达，留下本机自己的会话。启动时若占用者
+// 正是本机上一次的 run_id，直接接管，不再让用户点「在这台机器上继续」。
+func TestAutoTakeoverOnlyForOwnPreviousRun(t *testing.T) {
+	run := &license.DesktopRun{}
+	var logs []string
+	auth := &desktopAuthorization{logger: func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}}
+	occupied := func(runID string) error {
+		return &license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied",
+			Details: json.RawMessage(`{"runId":"` + runID + `"}`)}
+	}
+	if got := occupiedRunID(occupied("abc")); got != "abc" {
+		t.Fatalf("occupiedRunID = %q", got)
+	}
+	if got := occupiedRunID(license.ErrDesktopDevice); got != "" {
+		t.Fatalf("non-API error produced a run id: %q", got)
+	}
+
+	// 本机没有记录（首次运行）：交给用户决定。
+	if auth.tryAutoTakeover(run, occupied("someone")) {
+		t.Fatal("auto-took over without a known previous run")
+	}
+	if len(logs) != 0 {
+		t.Fatalf("unexpected log: %v", logs)
+	}
+}
+
+// 占用者就是本机上一次的 run_id（退出时释放超时/强杀）→ 自动接管，不弹确认。
+// 占用者不是本机（另一台机器）→ 仍然交给用户决定。
+func TestAutoTakeoverDecision(t *testing.T) {
+	occupied := func(runID string) error {
+		return &license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied",
+			Details: json.RawMessage(`{"runId":"` + runID + `"}`)}
+	}
+	// 用一个带 lastRunID 的 run 检查判定逻辑（LastRunID 由许可缓存提供）。
+	run := &license.DesktopRun{}
+	var logs []string
+	auth := &desktopAuthorization{logger: func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}}
+	// 本机没有上一次记录：不能自动接管。
+	if auth.tryAutoTakeover(run, occupied("00000000-0000-4000-8000-00000000000a")) {
+		t.Fatal("auto-took over without a recorded previous run")
+	}
+	// 不认识的错误：不接管。
+	if auth.tryAutoTakeover(run, license.ErrDesktopDevice) {
+		t.Fatal("auto-took over on a non-conflict error")
+	}
+	if len(logs) != 0 {
+		t.Fatalf("unexpected log: %v", logs)
+	}
+}

@@ -83,6 +83,8 @@ type desktopAuthorization struct {
 	logger     func(string, ...any)
 	logMu      sync.Mutex
 	lastLogKey string
+	// autoTakeoverTried 保证「自动接管本机上一次会话」只试一次：失败就交给用户。
+	autoTakeoverTried bool
 }
 
 func newDesktopAuthorization(encoded string, keychain store.SecretStore) *desktopAuthorization {
@@ -379,6 +381,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			case desktopAuthLogin:
 				if pending == nil && view.canLogin {
 					auth.logf("用户动作：在浏览器中登录")
+					auth.autoTakeoverTried = false
 					start(true, false)
 				}
 			case desktopAuthRetry:
@@ -453,13 +456,20 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			}
 			view.busy = false
 			view.canSignOut = identity != nil && identity.Current().Subject != ""
+			autoTook := false
 			if run != nil {
 				observe()
 				if view.state == license.DesktopRunLocked && result.err != nil {
 					auth.logFailure("运行许可检查失败", result.err, run.Describe())
-					view.message = desktopAuthError(result.err)
-					view.diagnostic = true
-					view.canTakeover = takeoverOffered(result.err)
+					autoTook = auth.tryAutoTakeover(run, result.err)
+					if autoTook {
+						view.message, view.diagnostic = "上次本机会话未正常结束，正在自动接管…", false
+						view.canTakeover = false
+					} else {
+						view.message = desktopAuthError(result.err)
+						view.diagnostic = true
+						view.canTakeover = takeoverOffered(result.err)
+					}
 				}
 				needsLogin := errors.Is(result.err, license.ErrOAuthRefresh) || errors.Is(result.err, license.ErrOAuthIdentity) ||
 					(view.state == license.DesktopRunLocked && errors.Is(result.err, license.ErrOAuthRefreshUncertain))
@@ -489,6 +499,10 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			}
 			view.pendingSave = identity != nil && identity.PersistencePending()
 			publish()
+			if autoTook {
+				run.AllowTakeover()
+				start(false, true)
+			}
 		case now := <-ticker.C:
 			observe()
 			if pending == nil {
@@ -541,6 +555,39 @@ func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView 
 		view.message = "正在检查运行许可…"
 	}
 	return view
+}
+
+// occupiedRunID 取服务端报的「占用者」run_id。run_id 每次进程启动重新生成，
+// 只在本机凭据库里有记录，因此它能区分「上次没退干净」与「另一台机器」。
+func occupiedRunID(err error) string {
+	var response *license.DesktopAPIError
+	if !errors.As(err, &response) || len(response.Details) == 0 {
+		return ""
+	}
+	var details struct {
+		RunID string `json:"runId"`
+	}
+	if json.Unmarshal(response.Details, &details) != nil {
+		return ""
+	}
+	return details.RunID
+}
+
+// tryAutoTakeover 判断这次 desktop_run_occupied 是不是本机上一次的运行会话：
+// 是就直接接管，不再让用户点「在这台机器上继续」。退出时的释放请求是跨区写，
+// 超时/强杀都会留下这种会话，让用户分辨只会造成误解。
+func (auth *desktopAuthorization) tryAutoTakeover(run *license.DesktopRun, err error) bool {
+	if auth.autoTakeoverTried {
+		return false
+	}
+	occupied := occupiedRunID(err)
+	last := run.LastRunID()
+	if occupied == "" || last == "" || occupied != last {
+		return false
+	}
+	auth.autoTakeoverTried = true
+	auth.logf("上次本机会话未正常结束（run=%s），自动接管", shortDeviceID(occupied))
+	return true
 }
 
 // takeoverOffered 判断是否该给用户「在这台机器上继续」的入口：只有服务端明确

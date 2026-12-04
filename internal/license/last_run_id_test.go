@@ -1,0 +1,67 @@
+package license
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"testing"
+
+	"github.com/mythologyli/zju-connect/hublicense"
+
+	"github.com/ehzyil/connect-hub/internal/store"
+)
+
+// 「本机上一次的 run_id」从许可缓存里恢复：客户端据此把「上次没退干净」与
+// 「另一台机器在运行」区分开，前者自动接管、后者才让用户确认。
+func TestLastRunIDComesFromLeaseCache(t *testing.T) {
+	newIdentity := func() *DesktopIdentity {
+		return &DesktopIdentity{backend: store.NewMemorySecrets(), prefix: "test/last-run",
+			credentials: OAuthCredentials{Subject: "account"}}
+	}
+	deviceKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, deviceJKT, err := desktopDeviceKey(deviceKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device := DesktopDevice{
+		ID: "00000000-0000-4000-8000-000000000001", State: "approved",
+		DeviceJKT: deviceJKT, BindingGeneration: 1,
+	}
+
+	identity := newIdentity()
+	identity.saveLease(cachedLease{RunID: "00000000-0000-4000-8000-00000000000a", DeviceJKT: deviceJKT})
+	run, err := NewDesktopRun(identity, &hublicense.Trust{}, device, deviceKey, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := run.LastRunID(); got != "00000000-0000-4000-8000-00000000000a" {
+		t.Fatalf("LastRunID = %q", got)
+	}
+
+	// 缓存属于另一台设备：不能当成「本机上一次」，否则会误接管。
+	other := newIdentity()
+	other.saveLease(cachedLease{RunID: "00000000-0000-4000-8000-00000000000b", DeviceJKT: "some-other-thumbprint"})
+	otherRun, err := NewDesktopRun(other, &hublicense.Trust{}, device, deviceKey, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := otherRun.LastRunID(); got != "" {
+		t.Fatalf("foreign cache adopted: %q", got)
+	}
+
+	// 没有缓存（首次运行）：空。
+	fresh, err := NewDesktopRun(newIdentity(), &hublicense.Trust{}, device, deviceKey, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fresh.LastRunID(); got != "" {
+		t.Fatalf("fresh run reports a previous id: %q", got)
+	}
+	var nilRun *DesktopRun
+	if got := nilRun.LastRunID(); got != "" {
+		t.Fatalf("nil run reports a previous id: %q", got)
+	}
+}

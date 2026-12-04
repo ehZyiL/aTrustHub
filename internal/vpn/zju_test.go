@@ -336,3 +336,25 @@ func TestTicketFromShortcut(t *testing.T) {
 		t.Fatalf("method = %#v", method)
 	}
 }
+
+// 接入点的登录域允许为空，model 会预填 ZJU-Connect 的历史默认 "Radius"；但很多
+// aTrust 服务器只公告 local，于是密码登录直接报
+// "auth type/login domain combination not found"。密码模式也按公告的域纠正。
+func TestPasswordDomainFollowsAdvertisedDomains(t *testing.T) {
+	onlyLocal := []auth.AuthInfo{{LoginDomain: "local", AuthType: "auth/psw"}}
+	if got := passwordDomain(onlyLocal, "Radius"); got != "local" {
+		t.Fatalf("configured Radius but server advertises local: got %q", got)
+	}
+	both := []auth.AuthInfo{
+		{LoginDomain: "local", AuthType: "auth/psw"},
+		{LoginDomain: "Radius", AuthType: "auth/psw"},
+	}
+	if got := passwordDomain(both, "Radius"); got != "Radius" {
+		t.Fatalf("explicitly configured domain must win: got %q", got)
+	}
+	// 公告里没有任何密码域（例如只开扫码）：保留配置值，交给服务端报错。
+	externalOnly := []auth.AuthInfo{{LoginDomain: "wechat", AuthType: "auth/qywechat"}}
+	if got := passwordDomain(externalOnly, "Radius"); got != "Radius" {
+		t.Fatalf("no password domain advertised: got %q", got)
+	}
+}

@@ -34,6 +34,17 @@ func zjuLoginMethod(ctx context.Context, point model.AccessPoint, creds Credenti
 		}
 		return externalLoginMethod(ctx, point, creds, under...)
 	default:
+		// 密码模式也问一次服务端公告的登录域：LoginDomain 为空时 model 会预填
+		// "Radius"（沿用 ZJU-Connect 的历史默认），但很多 aTrust 服务器只公告
+		// local，直接拿预填值登录会报
+		//   auth type/login domain combination not found: auth type: auth/psw, login domain: Radius
+		// 而「自动识别」根本不会走到这里。配了域名且服务端确实有这个域时，
+		// pickPasswordAuthInfo 仍然优先它，行为不变。
+		if strings.TrimSpace(creds.Login) != "" {
+			if infos, err := authInfoList(ctx, point, under...); err == nil {
+				return passwordLoginMethod(point, creds, passwordDomain(infos, point.LoginDomain))
+			}
+		}
 		return passwordLoginMethod(point, creds, point.LoginDomain)
 	}
 }
@@ -79,6 +90,15 @@ func passwordLoginMethod(point model.AccessPoint, creds Credentials, domain stri
 		Password: creds.Login,
 		Domain:   domain,
 	})
+}
+
+// passwordDomain 用服务端公告的域纠正配置：配了且公告了就用配置的，否则用
+// 公告列表里第一个密码域；一个都没有时保留配置值（让服务端报出具体错误）。
+func passwordDomain(infos []auth.AuthInfo, configured string) string {
+	if info, ok := pickPasswordAuthInfo(infos, configured); ok {
+		return info.LoginDomain
+	}
+	return configured
 }
 
 func pickPasswordAuthInfo(infos []auth.AuthInfo, preferredDomain string) (auth.AuthInfo, bool) {

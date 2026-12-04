@@ -33,7 +33,7 @@ const callbackPageTemplate = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>%s</title>
+<title>{{title}}</title>
 <style>
 :root { color-scheme: light dark; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center;
@@ -46,11 +46,11 @@ p { margin: 0.25rem 0; }
 </head>
 <body>
 <main>
-<h1>%s</h1>
-<p>%s</p>
-<p id="hint">%s</p>
+<h1>{{title}}</h1>
+<p>{{message}}</p>
+<p id="hint">{{hint}}</p>
 </main>
-%s
+{{script}}
 </body>
 </html>
 `
@@ -68,7 +68,14 @@ func writeCallbackPage(writer http.ResponseWriter, status int, title, message st
 		script = fmt.Sprintf("<script>\nsetTimeout(function () {\n  window.close();\n  setTimeout(function () {\n    document.getElementById(\"hint\").textContent = \"此页面可以手动关闭。\";\n  }, 500);\n}, %d);\n</script>", callbackAutoClose.Milliseconds())
 	}
 	writer.WriteHeader(status)
-	_, _ = fmt.Fprintf(writer, callbackPageTemplate, title, title, message, hint, script)
+	// 用替换而不是 Fprintf：模板里的 CSS/文案以后可能出现 % 号。
+	page := strings.NewReplacer(
+		"{{title}}", title,
+		"{{message}}", message,
+		"{{hint}}", hint,
+		"{{script}}", script,
+	).Replace(callbackPageTemplate)
+	_, _ = writer.Write([]byte(page))
 }
 
 var (

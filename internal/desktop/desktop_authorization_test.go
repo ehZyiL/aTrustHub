@@ -162,3 +162,36 @@ func TestDesktopAuthPageDiagnosticsOnlyOnFailure(t *testing.T) {
 		t.Fatal("失败状态应当保留排查入口")
 	}
 }
+
+// 名额已满、策略停用这类错误不会自己恢复：保留手动「检查授权」，但不要再让
+// 后台每 15 秒重新登记一次设备。
+func TestTerminalDesktopErrorStopsAutoRetry(t *testing.T) {
+	terminal := []string{
+		"desktop_device_limit",
+		"desktop_policy_disabled",
+		"desktop_device_paused",
+		"desktop_feature_denied",
+		"desktop_build_unsupported",
+	}
+	for _, code := range terminal {
+		view := desktopDeviceView(desktopAuthResult{
+			err: &license.DesktopAPIError{Status: 403, Code: code},
+		}, true)
+		if !view.canRetry {
+			t.Fatalf("%s lost the manual retry button", code)
+		}
+		if view.autoRetry {
+			t.Fatalf("%s still auto retries every poll", code)
+		}
+	}
+	transient := desktopDeviceView(desktopAuthResult{
+		err: &license.DesktopAPIError{Status: 503, Code: "desktop_signer_unavailable"},
+	}, true)
+	if !transient.canRetry || !transient.autoRetry {
+		t.Fatal("transient server error stopped retrying")
+	}
+	pending := desktopDeviceView(desktopAuthResult{device: license.DesktopDevice{State: "pending", RequestCode: "ABCDEF12"}}, true)
+	if !pending.autoRetry {
+		t.Fatal("pending device stopped polling for approval")
+	}
+}

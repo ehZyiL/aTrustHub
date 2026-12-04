@@ -44,6 +44,10 @@ type desktopAuthView struct {
 	// diagnostic 表示当前是一个「需要看日志」的失败状态：只有这时授权页才
 	// 提供打开数据目录的入口，正常的登录与待审批流程不摆排查按钮。
 	diagnostic bool
+	// autoRetry 决定后台是否每 15 秒自动重试。名额已满、策略停用、设备暂停这类
+	// 错误不会自己恢复，必须等用户去网页处理，自动重试只会空转（每次都要重新
+	// 登记设备）。手动「检查授权」按钮仍然可用。
+	autoRetry bool
 }
 
 type desktopAuthorization struct {
@@ -310,7 +314,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				view = desktopDeviceView(result, view.canSignOut)
 				next = time.Time{}
 				retryAfter = time.Now().Add(result.retry)
-				if !view.canLogin && view.canRetry {
+				if !view.canLogin && view.canRetry && view.autoRetry {
 					next = time.Now().Add(max(desktopApprovalPoll, result.retry))
 				}
 			}
@@ -338,7 +342,7 @@ func closeDesktopRun(run *license.DesktopRun) {
 }
 
 func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView {
-	view := desktopAuthView{state: license.DesktopRunLocked, requestCode: result.device.RequestCode, canSignOut: signedIn, canRetry: true}
+	view := desktopAuthView{state: license.DesktopRunLocked, requestCode: result.device.RequestCode, canSignOut: signedIn, canRetry: true, autoRetry: true}
 	switch {
 	case !signedIn && errors.Is(result.err, license.ErrOAuthRefresh):
 		view.message = "请登录并申请此设备的使用权限。"
@@ -346,6 +350,7 @@ func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView 
 	case result.err != nil:
 		view.message = desktopAuthError(result.err)
 		view.diagnostic = true
+		view.autoRetry = retryableDesktopError(result.err)
 		view.canLogin = !signedIn || errors.Is(result.err, license.ErrOAuthRefresh) || errors.Is(result.err, license.ErrOAuthRefreshUncertain)
 	case result.device.State == "pending":
 		view.message = "此设备等待审批。到网页个人中心用申请码换绑，或等管理员批准后自动继续。"
@@ -357,6 +362,21 @@ func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView 
 		view.message = "正在检查运行许可…"
 	}
 	return view
+}
+
+// retryableDesktopError 判断后台是否值得自动重试。名额已满、策略停用、设备暂停、
+// 权限被收回、构建过旧都需要用户或管理员先动手，轮询不会自愈。
+func retryableDesktopError(err error) bool {
+	var response *license.DesktopAPIError
+	if !errors.As(err, &response) {
+		return true
+	}
+	switch response.Code {
+	case "desktop_device_limit", "desktop_policy_disabled", "desktop_device_paused",
+		"desktop_feature_denied", "desktop_build_unsupported":
+		return false
+	}
+	return true
 }
 
 func desktopAuthError(err error) string {

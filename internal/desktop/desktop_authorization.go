@@ -390,8 +390,10 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				if pending != nil || run == nil {
 					continue
 				}
-				auth.logf("用户动作：在这台机器上继续（接管残留会话）%s", run.Describe())
+				// 先设标志再记录：Describe() 读的是 request.Takeover，日志里
+				// 出现 takeover=false 会让人以为这次点击没生效。
 				run.AllowTakeover()
+				auth.logf("用户动作：在这台机器上继续（接管残留会话）%s", run.Describe())
 				view.canTakeover, view.message = false, "正在接管这台设备的运行会话…"
 				publish()
 				start(false, true)

@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,7 +20,56 @@ const (
 	desktopCallbackPath = "/desktop/oauth/callback"
 	desktopOAuthScopes  = "openid profile email offline_access"
 	desktopOAuthTimeout = 5 * time.Minute
+	// callbackAutoClose 是成功页尝试自动关闭的等待时间。浏览器只允许关闭
+	// 脚本自己打开的标签页，而这里是由系统浏览器打开的，所以失败是常态，
+	// 页面会退化成“可以手动关闭”。
+	callbackAutoClose = 3 * time.Second
 )
+
+// callbackPageTemplate 渲染回环回调的结果页。页面不携带任何请求数据：
+// 授权码只走重定向 URL，从不回显到浏览器页面或日志。
+const callbackPageTemplate = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%s</title>
+<style>
+:root { color-scheme: light dark; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif; }
+main { max-width: 24rem; padding: 2rem; text-align: center; }
+h1 { font-size: 1.15rem; margin: 0 0 0.5rem; }
+p { margin: 0.25rem 0; }
+#hint { opacity: 0.7; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>%s</h1>
+<p>%s</p>
+<p id="hint">%s</p>
+</main>
+%s
+</body>
+</html>
+`
+
+// writeCallbackPage 输出回调结果页。autoClose 只影响成功页：失败页需要用户
+// 读完原因再回到 Hub，不自动关闭。
+func writeCallbackPage(writer http.ResponseWriter, status int, title, message string, autoClose bool) {
+	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+	writer.Header().Set("Content-Security-Policy",
+		"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+	writer.Header().Set("X-Content-Type-Options", "nosniff")
+	hint := "可以关闭此页面。"
+	script := ""
+	if autoClose {
+		script = fmt.Sprintf("<script>\nsetTimeout(function () {\n  window.close();\n  setTimeout(function () {\n    document.getElementById(\"hint\").textContent = \"此页面可以手动关闭。\";\n  }, 500);\n}, %d);\n</script>", callbackAutoClose.Milliseconds())
+	}
+	writer.WriteHeader(status)
+	_, _ = fmt.Fprintf(writer, callbackPageTemplate, title, title, message, hint, script)
+}
 
 var (
 	ErrOAuthCallback = errors.New("invalid desktop authorization callback")
@@ -109,10 +159,11 @@ func AuthorizeCode(ctx context.Context, issuer, clientID string, openBrowser fun
 			}
 			code, err := validateOAuthCallback(request, callbackHost, state, issuer)
 			if err != nil {
-				http.Error(writer, "Authorization failed. Return to Connect Hub.", http.StatusBadRequest)
+				writeCallbackPage(writer, http.StatusBadRequest, "授权未完成",
+					"授权没有完成，请回到 Connect Hub 重试。", false)
 			} else {
-				writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
-				_, _ = writer.Write([]byte("Authorization complete. Return to Connect Hub."))
+				writeCallbackPage(writer, http.StatusOK, "授权完成",
+					"授权完成，请回到 Connect Hub。", true)
 			}
 			callback <- callbackResult{code: code, err: err}
 		}),

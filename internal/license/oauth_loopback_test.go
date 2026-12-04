@@ -69,6 +69,20 @@ func TestAuthorizeCodeLoopback(t *testing.T) {
 				strings.Contains(string(body), "authorization-code") {
 				t.Fatalf("%s %s got %d", attempt.method, attempt.path, response.StatusCode)
 			}
+			if attempt.status != http.StatusOK {
+				continue
+			}
+			// 成功页是自带样式的 HTML，携带尝试自动关闭的脚本；页面不得回显授权码。
+			if contentType := response.Header.Get("Content-Type"); !strings.HasPrefix(contentType, "text/html") {
+				t.Fatalf("callback page content type = %q", contentType)
+			}
+			if csp := response.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
+				t.Fatalf("callback page csp = %q", csp)
+			}
+			page := string(body)
+			if !strings.Contains(page, "授权完成") || !strings.Contains(page, "window.close()") {
+				t.Fatalf("callback page is missing its result markup")
+			}
 		}
 		return nil
 	})
@@ -118,6 +132,18 @@ func TestAuthorizeCodeRejectsInvalidCallback(t *testing.T) {
 				defer response.Body.Close()
 				if response.StatusCode != http.StatusBadRequest {
 					t.Fatalf("got status %d", response.StatusCode)
+				}
+				body, err := io.ReadAll(response.Body)
+				if err != nil {
+					return err
+				}
+				// 失败页给用户一个可读的原因，不尝试自动关闭（用户可能还需要看原因）。
+				if contentType := response.Header.Get("Content-Type"); !strings.HasPrefix(contentType, "text/html") {
+					t.Fatalf("failure page content type = %q", contentType)
+				}
+				page := string(body)
+				if !strings.Contains(page, "授权没有完成") || strings.Contains(page, "window.close()") {
+					t.Fatalf("failure page markup is wrong")
 				}
 				return nil
 			})

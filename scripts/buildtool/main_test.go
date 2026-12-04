@@ -240,6 +240,17 @@ func TestDesktopLicenseDefaultsToRepositoryConfig(t *testing.T) {
 	}
 }
 
+// 开发构建默认不嵌入配置：本地调试不该被设备授权拦住（文档也是这么写的）。
+func TestDevelopmentBuildStaysUnlicensedByDefault(t *testing.T) {
+	data, err := desktopLicenseBuildData(options{action: "build", profile: "desktop", development: true}, repoRoot(t))
+	if err != nil {
+		t.Fatalf("development build: %v", err)
+	}
+	if data != "" {
+		t.Fatal("development build embedded the release license config")
+	}
+}
+
 // 显式传入的路径（例如预览包用另一份配置）必须优先于仓库默认值。
 func TestDesktopLicenseExplicitPathWins(t *testing.T) {
 	root := repoRoot(t)
@@ -308,4 +319,25 @@ func embeddedKid(t *testing.T, config []byte) string {
 	}
 	digest := sha256.Sum256(canonical)
 	return base64.RawURLEncoding.EncodeToString(digest[:])
+}
+
+// 发行版打包的 Go 带实验后缀（Fedora: go1.27.4-X:nodwarf5），仍然是同一个 1.27.4。
+func TestGoVersionGateAcceptsDistroSuffixes(t *testing.T) {
+	for _, scenario := range []struct {
+		found string
+		want  bool
+	}{
+		{"go1.27.4", true},
+		{"go1.27.4-X:nodwarf5", true},
+		{"go1.27.4-2.fc45", true},
+		{"go1.27.3", false},
+		{"go1.27.40", false},
+		{"go1.28", false},
+		{"devel go1.27-abcdef", false},
+		{"", false},
+	} {
+		if got := goVersionMatches("1.27.4", scenario.found); got != scenario.want {
+			t.Fatalf("goVersionMatches(%q) = %v, want %v", scenario.found, got, scenario.want)
+		}
+	}
 }

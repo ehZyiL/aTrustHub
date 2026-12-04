@@ -7,6 +7,7 @@
 
 `scripts/buildtool` 在未显式传入 `-desktop-license-config` / `EASYCONNECT_DESKTOP_LICENSE_CONFIG`
 时就用这份文件；正式打包缺少它会被拒绝，避免打出一个没有授权的包。
+`-development` 构建默认**不嵌入**（保持"不具备许可"的本地调试形态），要调试授权流程就显式传路径。
 
 ## 必须与 cf-auth 一致
 

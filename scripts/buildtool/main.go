@@ -143,8 +143,14 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(goVersion)) != "go"+lock.Go {
-		return fmt.Errorf("Go must be %s (found %s)", lock.Go, strings.TrimSpace(string(goVersion)))
+	foundGo := strings.TrimSpace(string(goVersion))
+	if !goVersionMatches(lock.Go, foundGo) {
+		return fmt.Errorf("Go must be %s (found %s)", lock.Go, foundGo)
+	}
+	if foundGo != "go"+strings.TrimPrefix(lock.Go, "go") {
+		// 发行版打包的 Go 会带实验后缀（Fedora: go1.27.4-X:nodwarf5）。
+		// 它是同一个 1.27.4，且发布包本来就用 -s -w 剥掉 DWARF，不必拦。
+		fmt.Printf("note: Go %s accepted as %s (distro build)\n", foundGo, lock.Go)
 	}
 	hub, err := inspectSource(o.root, true)
 	if err != nil {
@@ -223,7 +229,9 @@ const defaultDesktopLicensePath = "packaging/desktop-license/hub-license.json"
 
 func desktopLicenseBuildData(o options, root string) (string, error) {
 	path := o.desktopLicensePath
-	if path == "" {
+	if path == "" && !o.development {
+		// 只有正式包默认嵌入：开发构建保持「不具备许可」的本地调试形态，
+		// 想调试授权流程就显式传 -desktop-license-config。
 		if _, err := os.Stat(fromRoot(root, defaultDesktopLicensePath)); err == nil {
 			path = defaultDesktopLicensePath
 		}
@@ -317,6 +325,19 @@ func buildBinaries(o options, goTool string, m *manifest) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(o.out, "resources/icon.png"), icon, 0o644)
+}
+
+// goVersionMatches 只比对核心版本号：发行版打包的 Go 会在后面挂实验标记
+// （如 go1.27.4-X:nodwarf5），那是同一个工具链，不该让本地构建直接失败。
+func goVersionMatches(pinned, found string) bool {
+	core := strings.TrimPrefix(strings.TrimSpace(found), "go")
+	for index, character := range core {
+		if !(character >= '0' && character <= '9') && character != '.' {
+			core = core[:index]
+			break
+		}
+	}
+	return core == strings.TrimPrefix(strings.TrimSpace(pinned), "go")
 }
 
 func fromRoot(root, name string) string {

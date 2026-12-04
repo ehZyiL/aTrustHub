@@ -20,7 +20,8 @@ import (
 var desktopLicenseBuild string
 
 const (
-	desktopApprovalPoll = 15 * time.Second
+	// 待审批设备每 60 秒查一次即可：15 秒会让每次检查都重新登记一次设备。
+	desktopApprovalPoll = 60 * time.Second
 	desktopAuthTick     = 250 * time.Millisecond
 )
 

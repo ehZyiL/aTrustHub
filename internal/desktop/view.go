@@ -154,6 +154,7 @@ func (a *app) toolbar(c *ui.Context) {
 		ui.Text(c, appName).FontSize(15).Bold()
 		ui.Row(c).Grow(1)
 		a.pageNav(c)
+		a.licenseChip(c)
 		a.captureChip(c)
 		iconButton(c, gearIcon, "设置", func() { a.openSettingsAt(a.settings.section) })
 		if ui.PrimaryButton(c, "＋ 接入点").Label("＋ 添加接入点").FontSize(12).Clicked() {

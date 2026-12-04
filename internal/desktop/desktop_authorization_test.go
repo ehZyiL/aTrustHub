@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,5 +220,40 @@ func TestResetDeviceOfferedOnlyWhenKeyIsRejected(t *testing.T) {
 		if view := desktopDeviceView(result, true); view.canResetDevice {
 			t.Fatalf("reset offered for %q / %v", result.device.State, result.err)
 		}
+	}
+}
+
+// 顶栏许可状态：用户必须能一眼看出「还能用多久」以及「为什么连不上了」。
+func TestLicenseStatusFrom(t *testing.T) {
+	deadline := time.Now().Add(42 * time.Minute)
+	cases := []struct {
+		name      string
+		view      *desktopAuthView
+		run       *license.DesktopRunView
+		wantKind  string
+		wantLabel string
+	}{
+		{"active with deadline", &desktopAuthView{state: license.DesktopRunActive},
+			&license.DesktopRunView{State: license.DesktopRunActive, Deadline: deadline}, "ok", "许可至"},
+		{"active without deadline", &desktopAuthView{state: license.DesktopRunActive},
+			&license.DesktopRunView{State: license.DesktopRunActive}, "ok", "许可有效"},
+		{"degraded keeps the cutoff visible", &desktopAuthView{state: license.DesktopRunDegraded},
+			&license.DesktopRunView{State: license.DesktopRunDegraded, Deadline: deadline}, "warn", "续期失败"},
+		{"locked", &desktopAuthView{state: license.DesktopRunLocked},
+			&license.DesktopRunView{State: license.DesktopRunLocked}, "bad", "许可已失效"},
+		{"needs login", &desktopAuthView{state: license.DesktopRunLocked, canLogin: true}, nil, "bad", "需要登录授权"},
+		{"busy", &desktopAuthView{state: license.DesktopRunLocked, busy: true}, nil, "idle", "授权检查中"},
+	}
+	for _, scenario := range cases {
+		label, kind, hint := licenseStatusFrom(scenario.view, scenario.run)
+		if kind != scenario.wantKind || !strings.Contains(label, scenario.wantLabel) {
+			t.Fatalf("%s: got %q/%q, want %q/%q", scenario.name, label, kind, scenario.wantLabel, scenario.wantKind)
+		}
+		if hint == "" {
+			t.Fatalf("%s: missing tooltip", scenario.name)
+		}
+	}
+	if _, kind, _ := licenseStatusFrom(nil, nil); kind != "" {
+		t.Fatal("missing view produced a status chip")
 	}
 }

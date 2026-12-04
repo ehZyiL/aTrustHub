@@ -124,7 +124,9 @@ func TestDesktopRunRenewalMayShortenDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	view = run.View()
-	if view.Deadline.Unix() != short.Expires || len(view.Features) != 1 || view.Features[0] != "desktop.use" || !view.NextAttempt.Equal(view.Deadline) {
+	// 5 秒的许可不可能等到到期再续：续期必须排在到期之前（取剩余时间的一半）。
+	if view.Deadline.Unix() != short.Expires || len(view.Features) != 1 || view.Features[0] != "desktop.use" ||
+		!view.NextAttempt.Before(view.Deadline) || view.NextAttempt.Sub(*now) < time.Second {
 		t.Fatalf("renewal kept old feature or deadline: %+v", view)
 	}
 	if err := run.applyLease(0, "signed-lease", first, nil); !errors.Is(err, ErrDesktopLicense) || run.View().State != DesktopRunLocked {
@@ -240,5 +242,51 @@ func TestDesktopRunDescribeForLogs(t *testing.T) {
 	}
 	if strings.Contains(got, "0123456789abcdef") {
 		t.Fatalf("describe leaked the full run id: %q", got)
+	}
+}
+
+// 续期节奏：常规 70 分钟许可在 1 小时后开始续（距到期还有 10 分钟）；
+// 比 1 小时更短的许可要提前 5 分钟续，不能等到到期那一刻才动。
+func TestRenewalSchedule(t *testing.T) {
+	cases := []struct {
+		name  string
+		ttl   time.Duration
+		check func(t *testing.T, now, next time.Time)
+	}{
+		{"70 分钟许可", 70 * time.Minute, func(t *testing.T, now, next time.Time) {
+			if !next.Equal(now.Add(time.Hour)) {
+				t.Fatalf("next = %s, want %s", next, now.Add(time.Hour))
+			}
+		}},
+		{"30 分钟许可", 30 * time.Minute, func(t *testing.T, now, next time.Time) {
+			want := now.Add(25 * time.Minute)
+			if !next.Equal(want) {
+				t.Fatalf("next = %s, want %s", next, want)
+			}
+			// 必须在到期前，否则 observe() 会先把运行锁住。
+			if !next.Before(now.Add(30 * time.Minute)) {
+				t.Fatalf("renewal scheduled at/after expiry: %s", next)
+			}
+		}},
+		{"2 分钟许可", 2 * time.Minute, func(t *testing.T, now, next time.Time) {
+			// 提前量大于有效期时不能退化成每个 tick 都续。
+			if !next.Equal(now.Add(time.Minute)) {
+				t.Fatalf("next = %s, want %s", next, now.Add(time.Minute))
+			}
+		}},
+	}
+	for _, scenario := range cases {
+		t.Run(scenario.name, func(t *testing.T) {
+			run, now := desktopRunFixture(t)
+			claims := DesktopLeaseClaims{Sequence: 1, Expires: now.Add(scenario.ttl).Unix(),
+				Features: []string{"desktop.use"}, PolicyRevision: 1}
+			if err := run.applyLease(0, "lease", claims, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := run.View(); got.State != DesktopRunActive {
+				t.Fatalf("state = %s", got.State)
+			}
+			scenario.check(t, *now, run.View().NextAttempt)
+		})
 	}
 }

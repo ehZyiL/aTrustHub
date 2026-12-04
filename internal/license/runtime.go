@@ -19,8 +19,11 @@ import (
 const (
 	desktopRenewalInterval = time.Hour
 	desktopRenewalRetry    = 10 * time.Second
-	desktopClockTolerance  = 5 * time.Second
-	desktopObservationGap  = 30 * time.Second
+	// desktopRenewalLead 是「许可比 1 小时还短」时的提前量：授权截止点早于续期
+	// 间隔时，等到期那一刻再续会先被 observe() 锁一下，界面闪一次「许可已失效」。
+	desktopRenewalLead    = 5 * time.Minute
+	desktopClockTolerance = 5 * time.Second
+	desktopObservationGap = 30 * time.Second
 )
 
 type DesktopRunState string
@@ -317,8 +320,15 @@ func (run *DesktopRun) applyLease(clockEpoch uint64, token string, claims Deskto
 			run.phase = DesktopRunActive
 			run.deadline = now.Add(time.Unix(claims.Expires, 0).Sub(now))
 			run.nextAttempt = now.Add(desktopRenewalInterval)
-			if run.deadline.Before(run.nextAttempt) {
-				run.nextAttempt = run.deadline
+			if remaining := run.deadline.Sub(now); run.deadline.Before(run.nextAttempt) {
+				// 短期授权（feature 截止点不到 1 小时）：提前续，留出重试余量，
+				// 也避免到期瞬间「先锁后补」的抖动。许可本身比两个提前量还短时
+				// 取剩余时间的一半，既不会一拿到就重续，也一定赶在到期之前。
+				lead := desktopRenewalLead
+				if remaining < 2*lead {
+					lead = remaining / 2
+				}
+				run.nextAttempt = run.deadline.Add(-lead)
 			}
 			return nil
 		}

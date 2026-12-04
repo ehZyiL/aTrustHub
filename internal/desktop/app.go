@@ -381,6 +381,13 @@ func newApp() (*app, error) {
 		loadWarnings: st.Warnings(),
 	}
 	a.desktopAuth = newDesktopAuthorization(desktopLicenseBuild, keychainSecrets{})
+	if a.desktopAuth != nil {
+		// 授权失败的原地探查点：许可验签失败、challenge 不匹配、服务端 4xx/5xx
+		// 都写进 app.log，否则用户只能看到一句「无法完成授权检查」。
+		a.desktopAuth.logger = func(format string, args ...any) {
+			a.bus.Add("desktop-auth", fmt.Sprintf(format, args...))
+		}
+	}
 	logPath := os.Getenv("EASYCONNECT_LOG")
 	if logPath == "" {
 		logPath = filepath.Join(dir, "app.log")

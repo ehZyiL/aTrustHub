@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,5 +218,27 @@ func TestRevokeStopsWorkUntilLockFinishes(t *testing.T) {
 	run.Lock()
 	if view := run.View(); view.State != DesktopRunLocked {
 		t.Fatalf("lock did not finish the revocation: %+v", view)
+	}
+}
+
+// 日志要能和 cf-auth 审计里的 run_id / operation_id 对上，但只输出短前缀。
+func TestDesktopRunDescribeForLogs(t *testing.T) {
+	var nilRun *DesktopRun
+	if got := nilRun.Describe(); got != "run=- op=- seq=0" {
+		t.Fatalf("nil run describe: %q", got)
+	}
+	run := &DesktopRun{
+		request:   DesktopLeaseRequest{RunID: "0123456789abcdef", Takeover: true},
+		operation: "fedcba9876543210",
+		claims:    DesktopLeaseClaims{Sequence: 3},
+	}
+	got := run.Describe()
+	for _, want := range []string{"run=01234567", "op=fedcba98", "seq=3", "takeover=true"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("describe %q missing %q", got, want)
+		}
+	}
+	if strings.Contains(got, "0123456789abcdef") {
+		t.Fatalf("describe leaked the full run id: %q", got)
 	}
 }

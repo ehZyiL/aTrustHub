@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -304,5 +305,78 @@ func TestTakeoverOfferedOnlyForOccupiedSession(t *testing.T) {
 	}
 	if !strings.Contains(desktopAuthError(&license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied"}), "在这台机器上继续") {
 		t.Fatal("occupied message does not mention the takeover action")
+	}
+}
+
+// 许可验签失败、challenge 不匹配都属于「配置/协议不一致」，不是网络问题。
+// 把它们混进「请检查网络连接」会让人反复重试，而不是去查打包配置。
+func TestLocalLicenseFailureIsNotReportedAsNetworkProblem(t *testing.T) {
+	for _, err := range []error{license.ErrDesktopLicense, license.ErrDesktopRuntime} {
+		message := desktopAuthError(err)
+		if strings.Contains(message, "检查网络连接") {
+			t.Fatalf("%v was reported as a network problem: %q", err, message)
+		}
+		if !strings.Contains(message, "app.log") {
+			t.Fatalf("%v should point at the log: %q", err, message)
+		}
+	}
+	// 真正的传输层失败仍然要保留「检查网络」。这里用一个非 API 错误模拟。
+	if message := desktopAuthError(context.DeadlineExceeded); !strings.Contains(message, "检查网络连接") {
+		t.Fatalf("transport failure lost the network hint: %q", message)
+	}
+}
+
+// 授权失败必须落盘，否则线上只能靠猜；但每 10 秒一次的重试不能把日志刷满。
+func TestAuthFailureLogsOncePerDistinctError(t *testing.T) {
+	var lines []string
+	auth := &desktopAuthorization{logger: func(format string, args ...any) {
+		lines = append(lines, format)
+		_ = args
+	}}
+	auth.logFailure("运行许可检查失败", license.ErrDesktopLicense)
+	auth.logFailure("运行许可检查失败", license.ErrDesktopLicense)
+	if len(lines) != 1 {
+		t.Fatalf("expected one log line, got %d", len(lines))
+	}
+	auth.logFailure("运行许可检查失败", &license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied"})
+	if len(lines) != 2 {
+		t.Fatalf("distinct failure was swallowed: %d", len(lines))
+	}
+	if !strings.Contains(desktopAuthError(&license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied"}), "在这台机器上继续") {
+		t.Fatal("takeover hint regressed")
+	}
+	// 日志内容要带上 code/status，才能和服务端日志对上。
+	if got := describeDesktopError(&license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied"}); !strings.Contains(got, "code=desktop_run_occupied") || !strings.Contains(got, "status=409") {
+		t.Fatalf("log line lacks the diagnostic fields: %q", got)
+	}
+	if describeDesktopError(nil) != "" {
+		t.Fatal("nil error should describe as empty")
+	}
+}
+
+// 界面文案要把具体的拒绝原因带出来（例如本机时钟偏慢），否则用户只知道「许可无效」。
+func TestLicenseRejectionReasonReachesTheView(t *testing.T) {
+	wrapped := fmt.Errorf("%w：%s", license.ErrDesktopLicense, "许可签发时间比本机时钟晚 5m0s：本机时钟偏慢或未同步")
+	message := desktopAuthError(wrapped)
+	if !strings.Contains(message, "本机时钟偏慢") {
+		t.Fatalf("reason dropped from the message: %q", message)
+	}
+	if strings.Contains(message, "invalid Connect Hub runtime license") {
+		t.Fatalf("raw sentinel leaked into the UI: %q", message)
+	}
+	if !strings.Contains(message, "app.log") {
+		t.Fatalf("log pointer missing: %q", message)
+	}
+}
+
+func TestDesktopAuthLoggingHelpers(t *testing.T) {
+	// 没有接日志器时调用点不该崩（测试与本地调试都不接线）。
+	auth := &desktopAuthorization{}
+	auth.logf("x=%d", 1)
+	auth.logFailure("阶段", license.ErrDesktopLicense)
+	auth.logFailure("阶段", nil)
+
+	if shortDeviceID("") != "-" || shortDeviceID("12345678") != "12345678" || shortDeviceID("123456789abc") != "12345678" {
+		t.Fatalf("shortDeviceID: %q %q %q", shortDeviceID(""), shortDeviceID("12345678"), shortDeviceID("123456789abc"))
 	}
 }

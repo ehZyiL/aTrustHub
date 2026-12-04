@@ -115,6 +115,29 @@ func (run *DesktopRun) View() DesktopRunView {
 	return DesktopRunView{State: run.phase, Deadline: run.deadline, Features: slices.Clone(run.claims.Features), NextAttempt: run.nextAttempt, Sequence: run.claims.Sequence}
 }
 
+// Describe 给日志用：携带服务端审计里有的 run_id / operation_id，便于两边对账。
+// 只输出短前缀与序号，不输出密钥、许可正文或 operation 全文。
+func (run *DesktopRun) Describe() string {
+	if run == nil {
+		return "run=- op=- seq=0"
+	}
+	run.network.Lock()
+	defer run.network.Unlock()
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	short := func(value string) string {
+		if value == "" {
+			return "-"
+		}
+		if len(value) > 8 {
+			return value[:8]
+		}
+		return value
+	}
+	return fmt.Sprintf("run=%s op=%s seq=%d takeover=%v",
+		short(run.request.RunID), short(run.operation), run.claims.Sequence, run.request.Takeover)
+}
+
 func (run *DesktopRun) SignComponent(challenge hublicense.Challenge, feature string) (hublicense.Proof, int64, error) {
 	run.mu.Lock()
 	defer run.mu.Unlock()
@@ -258,9 +281,19 @@ func (run *DesktopRun) applyLease(clockEpoch uint64, token string, claims Deskto
 		return err
 	}
 	if err == nil {
-		if claims.Sequence <= run.claims.Sequence || claims.Expires <= now.Unix() || run.identity.Current().Subject != run.subject {
-			err = ErrDesktopLicense
-		} else {
+		// 这三条以前都归成一个 ErrDesktopLicense，日志里只剩「许可无效」。
+		// 分开写：序号回退、时钟偏差、账号切换的处理方式完全不同。
+		current := run.identity.Current().Subject
+		switch {
+		case current != run.subject:
+			err = reject("授权检查期间登录账号从 %q 变成了 %q", run.subject, current)
+		case claims.Expires <= now.Unix():
+			err = reject("许可已过期（本机时钟比签发端快 %s）",
+				time.Duration(now.Unix()-claims.Expires)*time.Second)
+		case claims.Sequence <= run.claims.Sequence:
+			err = reject("许可序号 %d 不大于已生效的 %d（服务端会话可能被重建过）",
+				claims.Sequence, run.claims.Sequence)
+		default:
 			run.operation = ""
 			run.claims = claims
 			run.token = token

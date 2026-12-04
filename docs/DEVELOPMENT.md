@@ -224,6 +224,21 @@ bash scripts/build.sh -development
 入口统一生成图标、Hub、Worker 与对应平台组件，输出模块清单及构建清单。
 正式打包不加 `-development`，要求产品和内核都干净，并通过 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 指定公开的桌面授权构建配置（issuer、client ID、构建号和许可验签公钥）；缺少配置时构建器拒绝生成正式桌面二进制。开发模式仅允许产品未提交修改，可省略配置用于不具备许可的本地调试包。
 外部 `-worker` / `ZJU_CONNECT_ROOT` 路径会被拒绝，避免只更换 Worker。
+授权失败时先看 `app.log` 里的 `[desktop-auth]` 行，它按阶段写明结果，并带上服务端审计
+能对上的 `run=` / `op=` 短 ID：
+
+| 日志行 | 含义 |
+|--------|------|
+| `授权配置：issuer=… clientId=… build=…` | 这个二进制在跟谁说话；与 cf-auth 的 `npm run license:key` 结果对照 |
+| `设备：id=… state=… requestCode=…` | 设备登记/审批状态变化 |
+| `许可状态：locked → active（…）` | 运行许可状态机迁移 |
+| `许可生效：run=… seq=… 截止=… features=[…]` | 拿到的许可被本机接受（这一行出现即代表验签通过） |
+| `运行许可检查失败：…（status=… code=…）（run=… op=… seq=…）` | 失败原因：issuer、时钟、序号、签名或服务端错误码；内容相同只记一次 |
+| `用户动作：…` | 登录、检查授权、接管、恢复设备、重置设备身份、退出授权 |
+
+日志里不写密钥、许可正文和完整 UUID，只保留可对账的短前缀。许可**被本机拒绝**与
+网络不通在界面上都会落到「无法完成授权检查」，所以排查时以这些日志行为准。
+
 构建也会生成 `core/connect-hub-relay(.exe)`。它承载 LAN 分享、导入连接和 DNS-SD 发现；Hub 在任务开始时按需启动，空闲后退出。开发时可以将 `EASYCONNECT_RELAY` 指向另一个 relay 可执行文件进行组件协议联调。
 
 ### 6.4 直接运行与 MyGo 开发入口

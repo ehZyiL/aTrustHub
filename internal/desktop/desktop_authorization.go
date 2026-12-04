@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -77,6 +78,11 @@ type desktopAuthorization struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	done     chan struct{}
+	// logf 把授权失败写进 app.log。这类失败（许可验签、challenge 不匹配、
+	// 服务端 5xx）之前既不展示也不落盘，用户只能看到「请检查网络连接」。
+	logger     func(string, ...any)
+	logMu      sync.Mutex
+	lastLogKey string
 }
 
 func newDesktopAuthorization(encoded string, keychain store.SecretStore) *desktopAuthorization {
@@ -111,6 +117,81 @@ func (auth *desktopAuthorization) submit(action desktopAuthAction) {
 	case auth.actions <- action:
 	default:
 	}
+}
+
+// licenseRejectionReason 把包裹后的许可拒绝原因摘出来：ErrDesktopLicense 的错误
+// 形如「invalid Connect Hub runtime license：<具体原因>」，界面上只留冒号后半句。
+func licenseRejectionReason(err error) string {
+	text := err.Error()
+	if marker := strings.Index(text, "："); marker >= 0 {
+		return text[marker+len("："):]
+	}
+	return text
+}
+
+// shortDeviceID 只留前 8 位：日志里要能和网页/审计里的设备对上，但不该整段
+// UUID 反复刷屏。
+func shortDeviceID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	if id == "" {
+		return "-"
+	}
+	return id
+}
+
+// describeDesktopError 把一次授权失败整理成一行可对照的日志：错误码与状态码是唯一
+// 能把界面文案和服务端实际响应对上号的信息。
+func describeDesktopError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var response *license.DesktopAPIError
+	if errors.As(err, &response) {
+		code := response.Code
+		if code == "" {
+			code = "-"
+		}
+		return fmt.Sprintf("%v（status=%d code=%s）", err, response.Status, code)
+	}
+	return err.Error()
+}
+
+// logf 允许没有接日志器（测试、开发构建），调用点不必到处判空。
+func (auth *desktopAuthorization) logf(format string, args ...any) {
+	if auth.logger == nil {
+		return
+	}
+	auth.logger(format, args...)
+}
+
+// logFailure 只在失败内容变化时落盘：运行会话每 10 秒重试一次，同样的失败写满
+// 日志反而淹没真正有用的那一条。去重只看「阶段 + 原因」，运行身份（run/op）只
+// 附在日志行里——每次重试都可能换 operation id，不能让它把去重打破。
+func (auth *desktopAuthorization) logFailure(stage string, err error, runContext ...string) {
+	if auth.logger == nil || err == nil {
+		return
+	}
+	detail := describeDesktopError(err)
+	if detail == "" {
+		return
+	}
+	line := strings.TrimSpace(stage + "：" + detail)
+	if len(runContext) > 0 {
+		if joined := strings.TrimSpace(strings.Join(runContext, " ")); joined != "" {
+			line += "（" + joined + "）"
+		}
+	}
+	key := stage + "|" + detail
+	auth.logMu.Lock()
+	if auth.lastLogKey == key {
+		auth.logMu.Unlock()
+		return
+	}
+	auth.lastLogKey = key
+	auth.logMu.Unlock()
+	auth.logf("%s", line)
 }
 
 type desktopAuthResult struct {
@@ -159,10 +240,14 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 	if auth.client == nil {
 		return
 	}
+	// 第一行就把「这个二进制在跟谁说话」写清楚：issuer/clientId/build 与
+	// npm run license:key 的检查结果对照，能立刻排除打包配置问题。
+	auth.logf("授权配置：issuer=%s clientId=%s build=%d", auth.config.Issuer, auth.config.ClientID, auth.config.Build)
 	ticker := time.NewTicker(desktopAuthTick)
 	defer ticker.Stop()
 	var identity *license.DesktopIdentity
 	var run *license.DesktopRun
+	var lastDeviceLine string
 	var pending <-chan desktopAuthResult
 	var cancelJob context.CancelFunc
 	var next time.Time
@@ -179,6 +264,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 		auth.view.Store(&snapshot)
 		if previous.state != view.state {
 			transition(view.state)
+			auth.logf("许可状态：%s → %s（%s）", previous.state, view.state, view.message)
 		}
 		redraw()
 	}
@@ -204,7 +290,9 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 		}(run, identity)
 	}
 	logout := func() {
-		closeDesktopRun(run)
+		if err := closeDesktopRun(run); err != nil {
+			auth.logf("释放运行许可失败：%s", describeDesktopError(err))
+		}
 		run = nil
 		auth.live.Store(nil)
 		view = desktopAuthView{state: license.DesktopRunLocked, message: "请登录并申请此设备的使用权限。", canLogin: true}
@@ -232,6 +320,8 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 		view.deadline = runView.Deadline
 		switch state {
 		case license.DesktopRunActive:
+			auth.logf("许可生效：%s 截止=%s（剩余 %s）features=%v", run.Describe(),
+				runView.Deadline.Format(time.RFC3339), time.Until(runView.Deadline).Round(time.Minute), runView.Features)
 			if slices.Contains(runView.Features, "desktop.use") {
 				view.message = "此设备已授权。"
 			} else {
@@ -264,7 +354,11 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				case <-time.After(1500 * time.Millisecond):
 				}
 			}
-			closeDesktopRun(run)
+			if err := closeDesktopRun(run); err != nil {
+				auth.logf("释放运行许可失败：%s", describeDesktopError(err))
+			} else if run != nil {
+				auth.logf("已释放运行许可：%s", run.Describe())
+			}
 			if signOut && identity != nil {
 				_ = identity.Forget()
 			}
@@ -273,16 +367,19 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			switch action {
 			case desktopAuthLogin:
 				if pending == nil && view.canLogin {
+					auth.logf("用户动作：在浏览器中登录")
 					start(true, false)
 				}
 			case desktopAuthRetry:
 				if pending == nil && view.canRetry && run == nil && !time.Now().Before(retryAfter) {
+					auth.logf("用户动作：检查授权")
 					start(false, false)
 				}
 			case desktopAuthTakeover:
 				if pending != nil || run == nil {
 					continue
 				}
+				auth.logf("用户动作：在这台机器上继续（接管残留会话）%s", run.Describe())
 				run.AllowTakeover()
 				view.canTakeover, view.message = false, "正在接管这台设备的运行会话…"
 				publish()
@@ -297,6 +394,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 					publish()
 					continue
 				}
+				auth.logf("用户动作：重置设备身份")
 				view.message, view.requestCode = "正在用新的设备身份重新提交申请…", ""
 				view.canResetDevice = false
 				publish()
@@ -305,6 +403,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				if !view.canSignOut {
 					continue
 				}
+				auth.logf("用户动作：退出授权")
 				signOut, next = true, time.Time{}
 				state := license.DesktopRunLocked
 				if run != nil {
@@ -326,6 +425,14 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 		case result := <-pending:
 			cancelJob()
 			pending, identity, run = nil, result.identity, result.run
+			if result.device.ID != "" {
+				line := fmt.Sprintf("id=%s state=%s requestCode=%s", shortDeviceID(result.device.ID),
+					result.device.State, result.device.RequestCode)
+				if line != lastDeviceLine {
+					lastDeviceLine = line
+					auth.logf("设备：%s", line)
+				}
+			}
 			auth.live.Store(run)
 			if signOut {
 				logout()
@@ -336,6 +443,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			if run != nil {
 				observe()
 				if view.state == license.DesktopRunLocked && result.err != nil {
+					auth.logFailure("运行许可检查失败", result.err, run.Describe())
 					view.message = desktopAuthError(result.err)
 					view.diagnostic = true
 					view.canTakeover = takeoverOffered(result.err)
@@ -351,6 +459,9 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 					view.canRetry = false
 				}
 			} else {
+				if result.err != nil {
+					auth.logFailure("设备授权检查失败", result.err)
+				}
 				view = desktopDeviceView(result, view.canSignOut)
 				next = time.Time{}
 				retryAfter = time.Now().Add(result.retry)
@@ -373,12 +484,13 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 	}
 }
 
-func closeDesktopRun(run *license.DesktopRun) {
-	if run != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		defer cancel()
-		_ = run.Close(ctx)
+func closeDesktopRun(run *license.DesktopRun) error {
+	if run == nil {
+		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	return run.Close(ctx)
 }
 
 func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView {
@@ -443,10 +555,17 @@ func desktopAuthError(err error) string {
 		return "浏览器中的授权未完成。可重新登录。"
 	case errors.Is(err, license.ErrDesktopIdentityStore), errors.Is(err, store.ErrSecretNotPersisted):
 		return "无法保存授权凭据。请确认系统凭据库已解锁。"
+	case errors.Is(err, license.ErrDesktopLicense):
+		// 验签、issuer 或 claims 与本机配置对不上。这不是网络问题，把「请检查
+		// 网络连接」换成能指向根本原因的文案，否则只会让人反复重试。
+		return "运行许可未通过本机校验：" + licenseRejectionReason(err) + "。详情已写入 app.log。"
+	case errors.Is(err, license.ErrDesktopRuntime):
+		return "服务端响应与预期不一致（challenge 或许可格式不符）。" +
+			"通常是客户端与服务端的协议/打包配置不匹配；详情已写入 app.log。"
 	case errors.As(err, &response):
 		switch response.Code {
 		case "desktop_device_paused":
-			return "此设备已暂停。请前往网页个人中心重新认证，再恢复此设备。"
+			return "此设备的运行权限已被暂停。可点『恢复此设备』重新启用，或到网页个人中心恢复。"
 		case "desktop_pending_limit":
 			return "待审批的设备申请过多。请先在网页「我的设备」处理已有申请，或联系管理员。"
 		case "desktop_run_occupied":

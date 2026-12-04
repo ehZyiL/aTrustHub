@@ -43,6 +43,9 @@ type DesktopAPIError struct {
 	Status     int
 	RetryAfter time.Duration
 	Code       string
+	// Details 是服务端给出的结构化补充（例如名额已满时已占用的设备名）。
+	// 客户端只用来补充提示文案，不参与任何授权判断。
+	Details json.RawMessage
 }
 
 func (err *DesktopAPIError) Error() string {
@@ -227,12 +230,14 @@ func (client *OAuthClient) desktopJSON(ctx context.Context, token, method, path 
 	retry := time.Duration(seconds) * time.Second
 	if response.StatusCode != expectedStatus {
 		var failure struct {
-			Code string `json:"code"`
+			Code    string          `json:"code"`
+			Details json.RawMessage `json:"details"`
 		}
 		if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&failure) != nil {
 			failure.Code = ""
 		}
-		return retry, &DesktopAPIError{Status: response.StatusCode, RetryAfter: retry, Code: failure.Code}
+		return retry, &DesktopAPIError{Status: response.StatusCode, RetryAfter: retry,
+			Code: failure.Code, Details: failure.Details}
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, oauthBodyLimit+1))
 	if err != nil && ctx.Err() != nil {

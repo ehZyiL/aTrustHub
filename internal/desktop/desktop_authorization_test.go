@@ -257,3 +257,31 @@ func TestLicenseStatusFrom(t *testing.T) {
 		t.Fatal("missing view produced a status chip")
 	}
 }
+
+// 名额已满时提示要指出是哪几台设备占着，用户才知道去解绑哪一个。
+func TestDesktopDeviceLimitDetail(t *testing.T) {
+	cases := []struct {
+		name    string
+		details string
+		want    string
+	}{
+		{"devices", `{"maxDevices":2,"devices":["办公室台式","旅行笔记本"]}`, "（最多 2 台，已占用：办公室台式、旅行笔记本）"},
+		{"quota only", `{"maxDevices":3}`, "（最多 3 台）"},
+		{"empty", ``, ""},
+		{"garbage", `{"maxDevices":`, ""},
+	}
+	for _, scenario := range cases {
+		err := &license.DesktopAPIError{Status: 403, Code: "desktop_device_limit", Details: json.RawMessage(scenario.details)}
+		if got := desktopDeviceLimitDetail(err); got != scenario.want {
+			t.Fatalf("%s: got %q, want %q", scenario.name, got, scenario.want)
+		}
+	}
+	if got := desktopDeviceLimitDetail(nil); got != "" {
+		t.Fatalf("nil error produced %q", got)
+	}
+	message := desktopAuthError(&license.DesktopAPIError{Status: 403, Code: "desktop_device_limit",
+		Details: json.RawMessage(`{"maxDevices":2,"devices":["A"]}`)})
+	if !strings.Contains(message, "已占用：A") || !strings.Contains(message, "解绑") {
+		t.Fatalf("message lost the device list: %q", message)
+	}
+}

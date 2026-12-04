@@ -3,7 +3,9 @@ package desktop
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -426,7 +428,8 @@ func desktopAuthError(err error) string {
 		case "desktop_pending_limit":
 			return "待审批的设备申请过多。请先在网页「我的设备」处理已有申请，或联系管理员。"
 		case "desktop_device_limit":
-			return "此账号的桌面设备名额已满。请到网页个人中心解绑一台旧设备，或联系管理员提高额度。"
+			return "此账号的桌面设备名额已满" + desktopDeviceLimitDetail(response) +
+				"。请到网页个人中心解绑一台旧设备，或联系管理员提高额度。"
 		case "desktop_policy_disabled":
 			return "此账号的桌面设备策略已停用。请联系管理员。"
 		}
@@ -440,4 +443,32 @@ func desktopAuthError(err error) string {
 		}
 	}
 	return "无法完成授权检查。请检查网络连接或重试。"
+}
+
+// desktopDeviceLimitDetail 把服务端返回的已占用设备名拼进提示。名额已满时用户
+// 最需要知道的就是「到底是哪几台占着」，否则只能一台台去网页猜。
+func desktopDeviceLimitDetail(response *license.DesktopAPIError) string {
+	if response == nil || len(response.Details) == 0 {
+		return ""
+	}
+	var details struct {
+		MaxDevices int      `json:"maxDevices"`
+		Devices    []string `json:"devices"`
+	}
+	if json.Unmarshal(response.Details, &details) != nil {
+		return ""
+	}
+	names := make([]string, 0, len(details.Devices))
+	for _, name := range details.Devices {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			names = append(names, trimmed)
+		}
+	}
+	switch {
+	case details.MaxDevices <= 0 && len(names) == 0:
+		return ""
+	case len(names) == 0:
+		return fmt.Sprintf("（最多 %d 台）", details.MaxDevices)
+	}
+	return fmt.Sprintf("（最多 %d 台，已占用：%s）", details.MaxDevices, strings.Join(names, "、"))
 }

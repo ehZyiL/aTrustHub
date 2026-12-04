@@ -506,7 +506,10 @@ func closeDesktopRun(run *license.DesktopRun) error {
 	if run == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	// 释放是一次跨区写请求（TLS + D1，实测 1-3 秒）。原来给 1.5 秒，
+	// 退出时几乎必然超时 → 服务端会话继续有效 → 下次启动被判成
+	// desktop_run_occupied「另一台机器在运行」。给到 shutdown 等待窗口的一半。
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return run.Close(ctx)
 }
@@ -590,7 +593,10 @@ func desktopAuthError(err error) string {
 		case "desktop_pending_limit":
 			return "待审批的设备申请过多。请先在网页「我的设备」处理已有申请，或联系管理员。"
 		case "desktop_run_occupied":
-			return "此设备已在另一台机器上运行。若那是上次异常退出的实例，可以点『在这台机器上继续』接管。"
+			// 常见的是「本机上次没退干净」（释放请求超时、强杀、崩溃），说成
+			// 「另一台机器」会让人以为设备被人抢用。带上旧会话时间线，让人能判断。
+			return "此设备已有运行会话" + desktopRunOccupiedDetail(response) +
+				"。若那是上次异常退出的实例，可以点『在这台机器上继续』接管。"
 		case "desktop_device_limit":
 			return "此账号的桌面设备名额已满" + desktopDeviceLimitDetail(response) +
 				"。请到网页个人中心解绑一台旧设备，或联系管理员提高额度。"
@@ -607,6 +613,37 @@ func desktopAuthError(err error) string {
 		}
 	}
 	return "无法完成授权检查。请检查网络连接或重试。"
+}
+
+// desktopRunOccupiedDetail 把旧会话的开始与截止时间拼进提示：用户看到时间点就能
+// 判断「这是我刚才那次」还是「确实有人在用」。
+func desktopRunOccupiedDetail(response *license.DesktopAPIError) string {
+	if response == nil || len(response.Details) == 0 {
+		return ""
+	}
+	var details struct {
+		StartedAt   string `json:"startedAt"`
+		LeasedUntil int64  `json:"leasedUntil"`
+	}
+	if json.Unmarshal(response.Details, &details) != nil {
+		return ""
+	}
+	until := ""
+	if details.LeasedUntil > 0 {
+		until = time.Unix(details.LeasedUntil, 0).Format("15:04")
+	}
+	started := ""
+	if parsed, err := time.Parse(time.RFC3339, details.StartedAt); err == nil {
+		started = parsed.Local().Format("15:04")
+	}
+	switch {
+	case started != "" && until != "":
+		return "（开始于 " + started + "，许可至 " + until + "）"
+	case until != "":
+		return "（许可至 " + until + "）"
+	default:
+		return ""
+	}
 }
 
 // desktopDeviceLimitDetail 把服务端返回的已占用设备名拼进提示。名额已满时用户

@@ -251,7 +251,10 @@ func (a *app) shutdown() {
 			a.desktopAuth.cancel()
 			select {
 			case <-a.desktopAuth.done:
-			case <-time.After(3 * time.Second):
+			case <-time.After(4 * time.Second):
+				// 授权循环在退出时要发一次「释放运行许可」的跨区请求（实测 1-3 秒）。
+				// 等不到就走，否则服务端会把这条会话当成仍在运行，下次启动变
+				// 「此设备已有运行会话」。留 4 秒，网络快时立即返回。
 			}
 		}
 		// Stop the background loops first: they read the manager and the data

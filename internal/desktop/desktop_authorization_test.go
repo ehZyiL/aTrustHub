@@ -402,3 +402,29 @@ func TestPreLoginStateIsNotLoggedAsFailure(t *testing.T) {
 		t.Fatalf("real failure must still be logged: %v", lines)
 	}
 }
+
+// 「另一台机器在运行」这句话冤枉过用户：本机上次没退干净（释放请求超时/强杀）
+// 也会占用会话。把服务端给的旧会话时间线带进文案，让人能自己判断。
+func TestRunOccupiedMessageShowsPreviousSessionTimeline(t *testing.T) {
+	details := json.RawMessage(`{"startedAt":"2026-12-04T08:31:57.000Z","leasedUntil":1796371919}`)
+	message := desktopAuthError(&license.DesktopAPIError{
+		Status: 409, Code: "desktop_run_occupied", Details: details,
+	})
+	for _, want := range []string{"已有运行会话", "开始于", "许可至", "在这台机器上继续"} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("message %q missing %q", message, want)
+		}
+	}
+	if strings.Contains(message, "另一台机器") {
+		t.Fatalf("message still blames another machine: %q", message)
+	}
+
+	// 没有时间线时也不能崩，仍然要给出接管入口。
+	bare := desktopAuthError(&license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied"})
+	if !strings.Contains(bare, "在这台机器上继续") {
+		t.Fatalf("takeover hint lost without details: %q", bare)
+	}
+	if strings.Contains(bare, "（") {
+		t.Fatalf("empty timeline still rendered parentheses: %q", bare)
+	}
+}

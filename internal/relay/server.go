@@ -25,6 +25,8 @@ type ServerOptions struct {
 	// StartupContext only governs initialization. The returned server owns an
 	// independent lifetime and survives cancellation after a successful start.
 	StartupContext   context.Context
+	WorkAdmission    func() bool
+	PeerLicense      *PeerLicenseOptions
 	DeviceStore      contract.DeviceStore
 	Identity         *Identity
 	Source           Source
@@ -57,12 +59,17 @@ type ServerFactory func(ServerOptions) (ServerInstance, error)
 // Server is one running LAN share: a TLS listener, the control API and the
 // CONNECT tunnels, all bound to one pinned Source.
 type Server struct {
-	identity *Identity
-	source   Source
-	token    string
-	shareID  string
-	instance string
-	logf     func(string, ...any)
+	identity     *Identity
+	source       Source
+	token        string
+	shareID      string
+	instance     string
+	logf         func(string, ...any)
+	admit        func() bool
+	peerLicense  *PeerLicenseOptions
+	peerChannels sync.Map
+	peerHistory  PeerLicenseHistory
+	peerSlots    chan struct{}
 
 	ln     net.Listener
 	http   *http.Server
@@ -136,21 +143,24 @@ func StartServer(opts ServerOptions) (*Server, error) {
 	}
 	root, cancel := context.WithCancel(context.Background())
 	s := &Server{
-		identity: opts.Identity,
-		source:   opts.Source,
-		token:    opts.Token,
-		shareID:  opts.ShareID,
-		instance: opts.ServerInstanceID,
-		logf:     logf,
-		root:     root,
-		cancel:   cancel,
-		clients:  newClientRegistry(MaxActiveClients, lease),
-		conns:    newConnTable(MaxBusinessConnsTotal, MaxBusinessConnsEach),
-		dnsSlots: newSlotLimiter(MaxDNSConcurrentTotal, MaxDNSConcurrentEach),
-		auth:     newRateLimiter(AuthRatePerIP, AuthBurstPerIP, AuthRateGlobal, AuthBurstGlobal),
-		tokenSHA: tokenDigest(opts.Token),
-		stopCh:   make(chan struct{}),
-		done:     make(chan struct{}),
+		identity:    opts.Identity,
+		source:      opts.Source,
+		token:       opts.Token,
+		shareID:     opts.ShareID,
+		instance:    opts.ServerInstanceID,
+		logf:        logf,
+		admit:       opts.WorkAdmission,
+		peerLicense: opts.PeerLicense,
+		peerSlots:   make(chan struct{}, MaxActiveClients+contract.MaxPairRequests),
+		root:        root,
+		cancel:      cancel,
+		clients:     newClientRegistry(MaxActiveClients, lease),
+		conns:       newConnTable(MaxBusinessConnsTotal, MaxBusinessConnsEach),
+		dnsSlots:    newSlotLimiter(MaxDNSConcurrentTotal, MaxDNSConcurrentEach),
+		auth:        newRateLimiter(AuthRatePerIP, AuthBurstPerIP, AuthRateGlobal, AuthBurstGlobal),
+		tokenSHA:    tokenDigest(opts.Token),
+		stopCh:      make(chan struct{}),
+		done:        make(chan struct{}),
 	}
 	// A lease that stops being valid takes its client's tunnels and pending
 	// work with it, whichever path noticed the expiry.
@@ -171,6 +181,7 @@ func StartServer(opts ServerOptions) (*Server, error) {
 	s.pairSlots = make(chan struct{}, contract.MaxPairHandshakes)
 	s.pairRate = newRateLimiter(contract.PairRatePerIP, contract.PairBurstPerIP, contract.PairRateGlobal, contract.PairBurstGlobal)
 	s.mux = http.NewServeMux()
+	s.mux.HandleFunc(peerLicensePath, s.handlePeerLicense)
 	s.mux.HandleFunc("/v2/pair/start", s.handlePairStart)
 	s.mux.HandleFunc("/v2/sessions", s.handleDeviceSession)
 	s.mux.HandleFunc("/v1/sessions", s.handleSessions)
@@ -237,8 +248,28 @@ func StartServer(opts ServerOptions) (*Server, error) {
 // route dispatches CONNECT separately: its request target is an authority, not
 // a path, and it becomes a byte stream once the response is written.
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {
+	liveness := r.Method == http.MethodGet && r.URL.Path == "/v1/status"
+	release := r.Method == http.MethodDelete && r.URL.Path == "/v1/sessions/current"
+	if s.admit != nil && !s.admit() && !liveness && !release {
+		http.Error(w, "runtime license unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if c, _ := r.Context().Value(connectionKey{}).(*limitedConn); c != nil {
 		w = &connectionResponse{ResponseWriter: w, conn: c}
+	}
+	if r.URL.Path != peerLicensePath || r.Method != http.MethodGet {
+		var allowed bool
+		r, allowed = s.requirePeer(w, r, !liveness && !release)
+		if !allowed {
+			return
+		}
+	}
+	if s.peerLicense != nil && r.Method == http.MethodPost && (r.URL.Path == "/v1/sessions" || r.URL.Path == "/v2/sessions") {
+		w.Header().Set("Connection", "close")
+		if !s.verifySessionPeer(r) {
+			writeError(w, NewError(CodeInvalidCredentials, "桌面运行许可未绑定到当前连接"))
+			return
+		}
 	}
 	if r.Method == http.MethodConnect {
 		s.handleConnect(w, r)
@@ -289,7 +320,7 @@ func (s *Server) authenticateClient(w http.ResponseWriter, r *http.Request) (*cl
 		return nil, NewError(CodeInvalidCredentials, "请先创建客户端会话")
 	}
 	c := s.clients.lookup(token, time.Now())
-	if c == nil {
+	if c == nil || c.peer != requestPeer(r) {
 		return nil, NewError(CodeSessionExpired, "客户端会话已过期，请重新认证")
 	}
 	// Any authenticated request proves the client is still there, so the lease is
@@ -352,10 +383,10 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	if _, cerr := s.clients.create(req.ClientID, sanitizeClientName(req.Name), token, now); cerr == errReauth {
+	if _, cerr := s.clients.create(req.ClientID, sanitizeClientName(req.Name), token, now, requestPeer(r)); cerr == errReauth {
 		// A retry of an existing instance replaces its lease instead of
 		// counting as a second client.
-		s.clients.replace(req.ClientID, sanitizeClientName(req.Name), token, now)
+		s.clients.replace(req.ClientID, sanitizeClientName(req.Name), token, now, requestPeer(r))
 	} else if cerr != nil {
 		writeError(w, cerr)
 		return

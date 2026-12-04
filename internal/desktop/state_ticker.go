@@ -29,8 +29,10 @@ func (a *app) startStateTicker() {
 // maintainState 是一次状态维护：恢复/刷新 TUN，并记一笔流量，
 // 供「不在前台够久且没有流量」时修剪工作集用。它不画界面。
 func (a *app) maintainState() {
-	a.maybeResumeTUN()
-	a.maybeRefreshTUN()
+	if a.desktopBusinessAllowed() {
+		a.maybeResumeTUN()
+		a.maybeRefreshTUN()
+	}
 	a.noteTraffic()
 	a.maybeTrimMemory()
 }

@@ -66,3 +66,19 @@ func TestMailboxRetriesTransientSharingViolation(t *testing.T) {
 		t.Fatal("permission error was hidden")
 	}
 }
+
+func TestCurrentUserProtectionRejectsTampering(t *testing.T) {
+	plain := []byte("trusted recovery payload")
+	sealed, err := ProtectCurrentUser(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := UnprotectCurrentUser(sealed)
+	if err != nil || string(opened) != string(plain) {
+		t.Fatalf("DPAPI round trip failed: %q %v", opened, err)
+	}
+	sealed[len(sealed)-1] ^= 0xff
+	if _, err := UnprotectCurrentUser(sealed); err == nil {
+		t.Fatal("tampered recovery payload was accepted")
+	}
+}

@@ -38,6 +38,18 @@ app_version=${app_version:-0.1.0}
 build_args=(-worker "$worker_root" -out "$macos_bin" -os darwin -arch "$target_arch")
 if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" == 1 ]]; then build_args+=(-development); fi
 bash "$app_root/scripts/build.sh" "${build_args[@]}"
+if [[ "$target_arch" == "$($go_tool env GOHOSTARCH)" ]]; then
+  relay_protocol=$("$macos_bin/core/connect-hub-relay" --protocol-version)
+  if [[ "$relay_protocol" != relay-process-v3 ]]; then
+    printf 'Relay component protocol mismatch: expected relay-process-v3, got %s\n' "$relay_protocol" >&2
+    exit 1
+  fi
+  relay_authorization=$("$macos_bin/core/connect-hub-relay" --authorization-required)
+  if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$relay_authorization" != yes ]]; then
+    printf 'Release Relay binary has no embedded authorization trust\n' >&2
+    exit 1
+  fi
+fi
 
 # 3. 部署资源与图标
 install -m 0644 "$app_root/resources/icon.png" "$resources/icon.png"
@@ -111,7 +123,7 @@ Connect Hub macOS bundle
 Architecture: $target_arch
 Worker IPC protocol: 7
 Worker source commit: $worker_commit
-Relay process protocol: relay-process-v2
+Relay process protocol: relay-process-v3
 Scope: VPN tunnel, proxy and browser login on macOS.
 Layout: Connect Hub.app/Contents/MacOS/connect-hub with core/connect-hub-worker and core/connect-hub-relay.
 EOF

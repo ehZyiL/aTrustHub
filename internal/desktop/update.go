@@ -54,6 +54,9 @@ func releaseSources() []string {
 // startUpdateScheduler runs the background update checker.
 // It checks once shortly after launch, and then every 24 hours, if AutoCheckUpdate is enabled.
 func (a *app) startUpdateScheduler() {
+	if a.desktopAuth != nil {
+		return
+	}
 	go func() {
 		// 启动后延迟 10 秒，等待网络初始化与系统 DNS 就绪
 		select {
@@ -85,6 +88,12 @@ func (a *app) startUpdateScheduler() {
 // When manual is true, it notifies the user via toast even if no update is found or on error.
 // When manual is false, it runs silently in the background and only alerts if an update is found.
 func (a *app) checkForUpdate(manual bool) {
+	if a.desktopAuth != nil {
+		if manual {
+			a.setToast("请联系管理员获取新版桌面授权安装包。")
+		}
+		return
+	}
 	if !a.updateChecking.CompareAndSwap(false, true) {
 		if manual && a.win != nil {
 			a.win.Update(func() {
@@ -362,6 +371,10 @@ func (a *app) openProject() {
 // openUpdate opens the release page of the newer version, falling back to the
 // repository when the check only knew a version number.
 func (a *app) openUpdate() {
+	if a.desktopAuth != nil {
+		a.toast = "请联系管理员获取新版桌面授权安装包。"
+		return
+	}
 	url := projectURL + "/releases"
 	if a.update != nil && a.update.URL != "" {
 		url = a.update.URL

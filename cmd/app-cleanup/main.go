@@ -15,10 +15,13 @@ import (
 
 	"github.com/ehzyil/connect-hub/internal/cleanup/contract"
 	sangforclean "github.com/ehzyil/connect-hub/internal/cleanup/service"
+	"github.com/mythologyli/zju-connect/hublicense"
 	"golang.org/x/sys/windows"
 )
 
-const ProtocolVersion = 2
+const ProtocolVersion = 3
+
+var desktopLicenseBuild string
 
 var (
 	modkernel32          = windows.NewLazySystemDLL("kernel32.dll")
@@ -81,6 +84,7 @@ func main() {
 	protoVerFlag := flag.Bool("protocol-version", false, "打印清理器协议版本")
 	taskDir := flag.String("task-dir", "", "执行独立 GUI 任务")
 	capability := flag.Bool("task-capability", false, "打印 GUI 任务协议能力")
+	authorizationRequired := flag.Bool("authorization-required", false, "检查是否嵌入桌面许可信任配置")
 	_ = flag.Bool("interactive-run", false, "交互模式提权标记")
 
 	flag.Parse()
@@ -88,9 +92,29 @@ func main() {
 		fmt.Println(contract.Capability)
 		return
 	}
+	if *authorizationRequired {
+		if _, err := hublicense.ParseEmbeddedTrust(desktopLicenseBuild); err != nil {
+			fmt.Println("no")
+		} else {
+			fmt.Println("yes")
+		}
+		return
+	}
 	if *taskDir != "" {
 		taskMode = true
-		if err := sangforclean.ServeTask(*taskDir, sangforclean.HandleTask); err != nil {
+		var err error
+		if desktopLicenseBuild == "" {
+			err = sangforclean.ServeTask(*taskDir, sangforclean.HandleTask)
+		} else {
+			var trust *hublicense.Trust
+			trust, err = hublicense.ParseEmbeddedTrust(desktopLicenseBuild)
+			if err == nil {
+				err = sangforclean.ServeLicensedTask(*taskDir, trust, sangforclean.HandleTask)
+			} else {
+				err = sangforclean.ServeRecoveryTask(*taskDir, sangforclean.HandleTask)
+			}
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
@@ -100,6 +124,14 @@ func main() {
 	if *protoVerFlag {
 		fmt.Println(ProtocolVersion)
 		os.Exit(0)
+	}
+
+	// 变更类操作只能由已授权的 Hub 通过任务协议驱动；命令行只保留恢复，以及
+	// 恢复自带的诊断输出（--report）。--report 单独出现仍会被这条拦住。
+	if *restoreFlag == "" || *scanFlag || *applyFlag != "" || *listBackupsFlag || *outFlag != "" || *backupDirFlag != "" ||
+		*onlyFlag != "" || *skipFlag != "" || *jsonFlag || *yesFlag {
+		fmt.Fprintln(os.Stderr, "清理操作必须由已授权的 Connect Hub 启动")
+		os.Exit(4)
 	}
 
 	if *listBackupsFlag {
@@ -141,6 +173,10 @@ func main() {
 				fmt.Fprintf(os.Stderr, "提权启动失败: %v\n", err)
 			}
 			os.Exit(code)
+		}
+		if !sangforclean.TrustedRecovery(*restoreFlag) {
+			fmt.Fprintln(os.Stderr, "恢复失败：备份缺少有效的本机可信恢复记录")
+			os.Exit(4)
 		}
 
 		var rw *sangforclean.ReportWriter

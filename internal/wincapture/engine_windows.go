@@ -485,6 +485,9 @@ func (e *engine) NewConnection(ctx context.Context, conn net.Conn, metadata M.Me
 		}
 	}
 	if app != nil {
+		if !windowsAllowsWork(e.ctx) {
+			return net.ErrClosed
+		}
 		if app.session != "" {
 			if err := e.validateAppTarget(app.session, metadata.Destination.Addr); err != nil {
 				return err
@@ -546,6 +549,9 @@ func (e *engine) NewPacketConnection(ctx context.Context, conn N.PacketConn, met
 	if system, err := e.selectSystem(metadata.Destination.Addr); err != nil {
 		return err
 	} else if system != nil {
+		if !windowsAllowsWork(e.ctx) {
+			return net.ErrClosed
+		}
 		upstream, err := system.dial.DialDatagramContext(system.ctx, metadata.Destination.String())
 		if err != nil {
 			return err
@@ -662,6 +668,9 @@ func (e *engine) serveDNSTCP(ctx context.Context, conn net.Conn) error {
 		if err != nil {
 			return err
 		}
+		if !windowsAllowsWork(e.ctx) {
+			return net.ErrClosed
+		}
 		if err = d.WriteMsg(e.dnsQuery(ctx, q)); err != nil {
 			return err
 		}
@@ -683,6 +692,9 @@ func (e *engine) serveDNSUDP(ctx context.Context, conn N.PacketConn, destination
 		b.Release()
 		if err != nil {
 			return err
+		}
+		if !windowsAllowsWork(e.ctx) {
+			return net.ErrClosed
 		}
 		answer := e.dnsQuery(ctx, q)
 		limit := 512

@@ -88,7 +88,7 @@ func (l *SystemLease) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 26*time.Second)
 	_, err := l.client.call(ctx, frame{Type: "system_stop"})
 	cancel()
-	_ = l.client.conn.Close()
+	l.client.close()
 	if err == nil {
 		return nil
 	}
@@ -100,7 +100,7 @@ func (l *SystemLease) Close() error {
 	if connectErr != nil {
 		return errors.Join(err, connectErr)
 	}
-	defer c.conn.Close()
+	defer c.close()
 	_, err = c.call(ctx, frame{Type: "system_cleanup", ID: l.client.token})
 	return err
 }

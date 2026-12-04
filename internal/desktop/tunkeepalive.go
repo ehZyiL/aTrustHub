@@ -189,6 +189,9 @@ func (a *app) rebuildTUNAfterTunnelFailure(id, reason string) {
 	go func() {
 		a.tunSeq.Lock()
 		defer a.tunSeq.Unlock()
+		if !a.desktopBusinessAllowed() {
+			return
+		}
 		if !a.tunOn.Load() && !a.tunPending.Load() {
 			return
 		}

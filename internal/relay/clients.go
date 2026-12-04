@@ -15,6 +15,7 @@ type client struct {
 	id      string
 	name    string
 	token   string
+	peer    *peerLicenseChannel
 	created time.Time
 	// expires is the lease end, refreshed by status heartbeats. It uses the
 	// host's monotonic clock, never a client-supplied time.
@@ -54,6 +55,15 @@ func (r *clientRegistry) revoke(evicted []*client) {
 	}
 }
 
+func (r *clientRegistry) watchPeer(c *client, peers []*peerLicenseChannel) {
+	if len(peers) == 0 || peers[0] == nil {
+		return
+	}
+	c.peer = peers[0]
+	stop := context.AfterFunc(c.peer.ctx, func() { r.remove(c.token) })
+	context.AfterFunc(c.ctx, func() { stop() })
+}
+
 func newClientRegistry(max int, lease time.Duration) *clientRegistry {
 	return &clientRegistry{
 		byToken: map[string]*client{},
@@ -65,7 +75,7 @@ func newClientRegistry(max int, lease time.Duration) *clientRegistry {
 
 // create stores a new client. A re-authentication with the same instance id
 // replaces the old lease, so a network retry cannot inflate the client count.
-func (r *clientRegistry) create(id, name, token string, now time.Time) (*client, error) {
+func (r *clientRegistry) create(id, name, token string, now time.Time, peers ...*peerLicenseChannel) (*client, error) {
 	r.mu.Lock()
 	evicted := r.expireLocked(now)
 	if r.byID[id] != nil {
@@ -79,6 +89,7 @@ func (r *clientRegistry) create(id, name, token string, now time.Time) (*client,
 		return nil, NewError(CodeBusy, "分享主机已达到客户端上限")
 	}
 	c := newClient(id, name, token, now, r.lease)
+	r.watchPeer(c, peers)
 	r.byToken[token] = c
 	r.byID[id] = c
 	r.mu.Unlock()
@@ -91,7 +102,7 @@ var errReauth = NewError(CodeBusy, "该客户端实例已连接，请复用当�
 
 // replace swaps an existing instance's lease for a fresh one, which is what a
 // bounded re-authentication does. The old token stops working immediately.
-func (r *clientRegistry) replace(id, name, token string, now time.Time) *client {
+func (r *clientRegistry) replace(id, name, token string, now time.Time, peers ...*peerLicenseChannel) *client {
 	r.mu.Lock()
 	var evicted []*client
 	if old := r.byID[id]; old != nil {
@@ -99,6 +110,7 @@ func (r *clientRegistry) replace(id, name, token string, now time.Time) *client 
 	}
 	evicted = append(evicted, r.expireLocked(now)...)
 	c := newClient(id, name, token, now, r.lease)
+	r.watchPeer(c, peers)
 	r.byToken[token] = c
 	r.byID[id] = c
 	r.mu.Unlock()

@@ -32,8 +32,9 @@ type SecretStore interface {
 // Store is the configuration in the data directory, with the secrets of
 // its access points.
 type Store struct {
-	dir string
-	sec SecretStore
+	dir               string
+	sec               SecretStore
+	loopbackProxyOnly bool
 
 	mu       sync.Mutex
 	cfg      model.Config
@@ -55,17 +56,25 @@ func TOTPKey(id string) string { return "atrust.totp." + id }
 // not exist. secrets is where the creds go; nil keeps them only in
 // memory, which tests use.
 func Open(dir string, secrets SecretStore) (*Store, error) {
+	return OpenWithOptions(dir, secrets, OpenOptions{})
+}
+
+type OpenOptions struct {
+	LoopbackProxyOnly bool
+}
+
+func OpenWithOptions(dir string, secrets SecretStore, options OpenOptions) (*Store, error) {
 	if dir == "" {
 		return nil, errors.New("empty data directory")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
-	s := &Store{dir: dir, sec: secrets, revision: 1}
+	s := &Store{dir: dir, sec: secrets, revision: 1, loopbackProxyOnly: options.LoopbackProxyOnly}
 	if s.sec == nil {
 		s.sec = NewMemorySecrets()
 	}
-	cfg, warnings, err := loadConfig(filepath.Join(dir, "config.json"))
+	cfg, warnings, err := loadConfig(filepath.Join(dir, "config.json"), options)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +91,7 @@ func (s *Store) Warnings() []string {
 	return append([]string(nil), s.warnings...)
 }
 
-func loadConfig(path string) (model.Config, []string, error) {
+func loadConfig(path string, options OpenOptions) (model.Config, []string, error) {
 	cfg := model.Config{
 		Version:  model.CurrentVersion,
 		Settings: model.DefaultSettings(),
@@ -102,11 +111,11 @@ func loadConfig(path string) (model.Config, []string, error) {
 		return cfg, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	var raw map[string]json.RawMessage
+	var settings map[string]json.RawMessage
 	if json.Unmarshal(data, &raw) == nil {
 		if _, ok := raw["settings"]; !ok {
 			cfg.Settings = model.DefaultSettings()
 		} else {
-			var settings map[string]json.RawMessage
 			if json.Unmarshal(raw["settings"], &settings) == nil {
 				if _, ok := settings["aggregateEnabled"]; !ok {
 					cfg.Settings.AggregateEnabled = true
@@ -121,7 +130,20 @@ func loadConfig(path string) (model.Config, []string, error) {
 	// written before that rule existed, or edited by hand, falls back to
 	// loopback instead of staying an open relay; the user restores LAN access
 	// by setting a proxy password.
-	if host := strings.TrimSpace(cfg.Settings.ListenHost); host != "" &&
+	if host := strings.TrimSpace(cfg.Settings.ListenHost); options.LoopbackProxyOnly {
+		loopback := model.DefaultSettings().ListenHost
+		cfg.Settings.ListenHost = loopback
+		if host != "" && host != loopback && !strings.EqualFold(host, "localhost") {
+			warnings = append(warnings, fmt.Sprintf("普通代理监听地址 %q 已改为 %s。局域网访问请使用「局域网分享」。", host, loopback))
+		}
+		if _, present := settings["listenHost"]; present && host != loopback {
+			settings["listenHost"], _ = json.Marshal(loopback)
+			raw["settings"], _ = json.Marshal(settings)
+			if err := saveJSON(path, raw); err != nil {
+				warnings = append(warnings, "无法保存新监听地址。本次运行仍将普通代理限制在本机。")
+			}
+		}
+	} else if host != "" &&
 		!model.IsLoopbackHost(host) &&
 		len(strings.TrimSpace(cfg.Settings.ProxyPassword)) < model.MinProxyPasswordLen {
 		warnings = append(warnings, fmt.Sprintf(
@@ -179,6 +201,9 @@ func (s *Store) Commit(expectedRevision uint64, fn func(*model.Config) error) (m
 		return cloneConfig(s.cfg), s.revision, err
 	}
 	next.Normalize()
+	if err := s.validateProxyListenHost(next.Settings); err != nil {
+		return cloneConfig(s.cfg), s.revision, err
+	}
 	if err := next.Validate(); err != nil {
 		return cloneConfig(s.cfg), s.revision, err
 	}
@@ -199,9 +224,19 @@ func (s *Store) Update(fn func(*model.Config) error) (model.Config, error) {
 		return cloneConfig(s.cfg), err
 	}
 	next.Normalize()
+	if err := s.validateProxyListenHost(next.Settings); err != nil {
+		return cloneConfig(s.cfg), err
+	}
 	s.cfg = cloneConfig(next)
 	s.revision++
 	return cloneConfig(s.cfg), nil
+}
+
+func (s *Store) validateProxyListenHost(settings model.Settings) error {
+	if s.loopbackProxyOnly && settings.ListenHost != model.DefaultSettings().ListenHost {
+		return errors.New("普通代理只能监听本机地址 127.0.0.1")
+	}
+	return nil
 }
 
 // Save writes the configuration to disk, atomically and readable only by

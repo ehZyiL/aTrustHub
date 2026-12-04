@@ -18,6 +18,12 @@ func (m *Manager) PreviewDNS(name, gatewayID string) routing.Decision {
 // SelectMappedDNS is a pure selection step for the shared capture DNS listener.
 // The selected session's existing publisher remains responsible for allocation.
 func (m *Manager) SelectMappedDNS(packet []byte) (string, func() bool, error) {
+	m.mu.RLock()
+	allowed := m.newWorkAllowedLocked()
+	m.mu.RUnlock()
+	if !allowed {
+		return "", nil, ErrWorkAuthorization
+	}
 	q := new(dns.Msg)
 	if q.Unpack(packet) != nil || q.Response || q.Opcode != dns.OpcodeQuery || len(q.Question) != 1 || q.Question[0].Qclass != dns.ClassINET || q.IsTsig() != nil {
 		return "", nil, errors.New("无效 DNS 请求")
@@ -42,6 +48,11 @@ func (m *Manager) SelectMappedDNS(packet []byte) (string, func() bool, error) {
 
 // ExchangeResourceDNS selects exactly one owner before querying its cache.
 func (m *Manager) ExchangeResourceDNS(ctx context.Context, packet []byte) ([]byte, error) {
+	ctx, _, finish, err := m.authorizedOperation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
 	q := new(dns.Msg)
 	if q.Unpack(packet) != nil || q.Response || q.Opcode != dns.OpcodeQuery || len(q.Question) != 1 {
 		return nil, errors.New("无效 DNS 请求")

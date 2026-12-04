@@ -21,6 +21,12 @@ type pairRecord struct {
 	view   contract.PairRequest
 	pub    ed25519.PublicKey
 	key    []byte
+	peer   *peerLicenseChannel
+	active func() bool
+}
+
+func (r *pairRecord) acceptsApproval() bool {
+	return r.peer == nil || (r.peer.usable(true) && r.active())
 }
 
 type invitationRecord struct {
@@ -40,11 +46,12 @@ type pairingState struct {
 	denied      map[string]bool
 	// An uncertain storage result freezes mutations. Retrying the exact same
 	// candidate reconciles the durable state before another operation can run.
-	pending      []contract.PairedDevice
-	pendingApply func()
-	now          func() time.Time
-	onRevoke     func(string)
-	available    bool
+	pending         []contract.PairedDevice
+	pendingApply    func()
+	pendingApproval *pairRecord
+	now             func() time.Time
+	onRevoke        func(string)
+	available       bool
 }
 
 func newPairingState(ctx context.Context, store contract.DeviceStore, shareID, fp string, revoke func(string)) (*pairingState, error) {
@@ -84,10 +91,14 @@ func randomPIN() (string, error) {
 }
 
 func (p *pairingState) expireLocked() {
+	now := p.now()
 	for id, r := range p.requests {
-		if !p.now().Before(r.view.ExpiresAt) {
+		if r.view.State == "pending" && r.peer != nil && !r.peer.usable(false) {
 			r.view.State = "expired"
-			if !p.now().Before(r.view.ExpiresAt.Add(time.Minute)) {
+		}
+		if !now.Before(r.view.ExpiresAt) {
+			r.view.State = "expired"
+			if !now.Before(r.view.ExpiresAt.Add(time.Minute)) {
 				delete(p.requests, id)
 			}
 		}
@@ -117,12 +128,34 @@ func (p *pairingState) activeInviteLocked() bool {
 	return p.available && p.invite != nil && !p.invite.view.Cancelled && p.now().Before(p.invite.view.ExpiresAt) && p.invite.view.Approved < p.invite.view.Capacity
 }
 
+func (p *pairingState) restoreDevicesLocked(ctx context.Context) error {
+	p.pendingApproval.view.State = "expired"
+	devices := make([]contract.PairedDevice, 0, len(p.devices))
+	for _, device := range p.devices {
+		devices = append(devices, device)
+	}
+	if err := p.store.SaveDevices(ctx, p.shareID, devices); err != nil {
+		return errors.New("persist: 设备授权回滚未确认，请重试")
+	}
+	p.pending = nil
+	p.pendingApply = nil
+	p.pendingApproval = nil
+	return errors.New("request_unauthorized: 配对许可已失效")
+}
+
 func (p *pairingState) flushLocked(ctx context.Context) error {
 	if p.pendingApply == nil {
 		return nil
 	}
+	approval := p.pendingApproval
+	if approval != nil && (approval.view.State != "pending" || !approval.acceptsApproval()) {
+		return p.restoreDevicesLocked(ctx)
+	}
 	if err := p.store.SaveDevices(ctx, p.shareID, p.pending); err != nil {
 		return errors.New("persist: 设备授权未确认保存，请重试同一操作")
+	}
+	if approval != nil && !approval.acceptsApproval() {
+		return p.restoreDevicesLocked(ctx)
 	}
 	p.devices = map[string]contract.PairedDevice{}
 	for _, d := range p.pending {
@@ -131,6 +164,7 @@ func (p *pairingState) flushLocked(ctx context.Context) error {
 	apply := p.pendingApply
 	p.pendingApply = nil
 	p.pending = nil
+	p.pendingApproval = nil
 	apply()
 	return nil
 }
@@ -195,6 +229,9 @@ func (p *pairingState) control(ctx context.Context, c contract.PairCommand) (con
 		if r.view.State != "pending" {
 			return p.snapshotLocked(), errors.New("request_rejected: 请求不可批准")
 		}
+		if !r.acceptsApproval() {
+			return p.snapshotLocked(), errors.New("request_unauthorized: 配对许可已失效")
+		}
 		if d := p.devices[r.view.DeviceID]; d.ID != "" {
 			r.view.State = "approved"
 			return p.snapshotLocked(), nil
@@ -211,6 +248,9 @@ func (p *pairingState) control(ctx context.Context, c contract.PairCommand) (con
 		devices := p.copyDevicesLocked()
 		devices[d.ID] = d
 		invite := r.invite
+		if r.peer != nil {
+			p.pendingApproval = r
+		}
 		if err := p.commitLocked(ctx, devices, func() { r.view.State = "approved"; invite.view.Approved++; delete(p.denied, d.ID) }); err != nil {
 			return p.snapshotLocked(), err
 		}

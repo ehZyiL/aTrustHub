@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ehzyil/connect-hub/internal/relay/contract"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
 
 type memoryDevices struct {
@@ -117,6 +118,49 @@ func TestPairPersistenceFailureAndLostResponse(t *testing.T) {
 			}
 			if inv.view.Approved != 1 || len(p.devices) != 1 || len(store.devices) != 1 {
 				t.Fatal("reconciliation lost idempotence")
+			}
+		})
+	}
+}
+
+type cancelPairOnSave struct {
+	memoryDevices
+	cancel context.CancelFunc
+}
+
+func (store *cancelPairOnSave) SaveDevices(ctx context.Context, shareID string, devices []contract.PairedDevice) error {
+	err := store.memoryDevices.SaveDevices(ctx, shareID, devices)
+	if len(devices) != 0 {
+		store.cancel()
+	}
+	return err
+}
+
+func TestPairLicenceLossDuringApprovalRestoresPreviousDeviceRecords(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		t.Run(map[bool]string{false: "saved", true: "response-lost"}[lost], func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			store := &cancelPairOnSave{cancel: cancel, memoryDevices: memoryDevices{lost: lost}}
+			state, err := newPairingState(t.Context(), store, "share", "fp", func(string) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			invite := &invitationRecord{view: contract.Invitation{Capacity: 1}}
+			id := addPending(t, state, invite)
+			peer := &peerLicenseChannel{ctx: ctx, cancel: cancel}
+			expires := time.Now().Add(time.Minute)
+			peer.state.Store(&peerLicenseSnapshot{active: true, deadline: expires, claims: hublicense.Claims{Expires: expires.Unix()}})
+			state.requests[id].peer, state.requests[id].active = peer, func() bool { return true }
+			approve := contract.PairCommand{Operation: "approve", ID: id}
+			if _, err := state.control(t.Context(), approve); err == nil {
+				t.Fatal("approval succeeded while the peer license was cancelled")
+			}
+			if _, err := state.control(t.Context(), approve); err == nil {
+				t.Fatal("retry succeeded after the peer license was cancelled")
+			}
+			if len(store.devices) != 0 || len(state.devices) != 0 || invite.view.Approved != 0 || state.requests[id].view.State != "expired" {
+				t.Fatal("cancelled approval kept a device record or invitation slot")
 			}
 		})
 	}

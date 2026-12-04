@@ -13,10 +13,15 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/mythologyli/zju-connect/hublicense"
 	"golang.org/x/sys/windows"
 )
 
 func RunHelper(ctx context.Context, id string, parentIdentity Identity) error {
+	return RunLicensedHelper(ctx, id, parentIdentity, nil)
+}
+
+func RunLicensedHelper(ctx context.Context, id string, parentIdentity Identity, trust *hublicense.Trust) error {
 	f, parent, err := connectDesktop(ctx, id, parentIdentity)
 	if err != nil {
 		return err
@@ -25,6 +30,11 @@ func RunHelper(ctx context.Context, id string, parentIdentity Identity) error {
 	defer windows.CloseHandle(parent)
 	life, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var authorization *hublicense.Guard
+	if trust != nil {
+		authorization = hublicense.NewGuard(trust, windowsLicenseComponent, id, "desktop.use")
+		life = context.WithValue(life, windowsLicenseKey{}, authorization)
+	}
 	guard, err := startWatchdog(life, id)
 	if err != nil {
 		return err
@@ -56,6 +66,7 @@ func RunHelper(ctx context.Context, id string, parentIdentity Identity) error {
 	defer stop()
 	reader := bufio.NewReaderSize(f, maxFrame)
 	var backend *engine
+	var monitoring bool
 	var releaseOwner func()
 	defer func() {
 		if releaseOwner != nil {
@@ -78,65 +89,83 @@ func RunHelper(ctx context.Context, id string, parentIdentity Identity) error {
 		}
 		reply := frame{Type: "ok"}
 		var actionErr error
-		switch req.Type {
-		case "configure":
-			if backend != nil || req.Config == nil {
-				actionErr = errors.New("网络助手已配置或配置缺失")
-				break
+		switch {
+		case authorization != nil && req.Type == "license_begin":
+			challenge, err := authorization.Challenge()
+			reply.Challenge, actionErr = &challenge, err
+		case authorization != nil && req.Type == "license_grant":
+			if req.Proof == nil || authorization.Accept(*req.Proof) != nil {
+				return hublicense.ErrLicense
 			}
-			if releaseOwner == nil {
-				ownerCtx, ownerCancel := context.WithTimeout(life, time.Second)
-				releaseOwner, actionErr = runtimeOwnership(ownerCtx)
-				ownerCancel()
-				if actionErr != nil {
-					actionErr = errors.New("另一个 EasyConnect 网络助手正在管理网络，请先关闭它的接管模式")
+			if !monitoring {
+				monitoring = true
+				go authorization.Monitor(life, cancel)
+			}
+		case authorization != nil && req.Type == "license_pause":
+			authorization.Pause()
+		case windowsNeedsLicense(req.Type) && authorization != nil && !authorization.AcceptsNewWork():
+			actionErr = hublicense.ErrLicense
+		default:
+			switch req.Type {
+			case "configure":
+				if backend != nil || req.Config == nil {
+					actionErr = errors.New("网络助手已配置或配置缺失")
 					break
 				}
+				if releaseOwner == nil {
+					ownerCtx, ownerCancel := context.WithTimeout(life, time.Second)
+					releaseOwner, actionErr = runtimeOwnership(ownerCtx)
+					ownerCancel()
+					if actionErr != nil {
+						actionErr = errors.New("另一个 EasyConnect 网络助手正在管理网络，请先关闭它的接管模式")
+						break
+					}
+				}
+				if actionErr = RecoverOrphanedDNS(life); actionErr != nil {
+					break
+				}
+				backend, actionErr = newEngine(life, id, parent, req.Session, *req.Config)
+				if actionErr == nil {
+					reply.Prefix = backend.sessions[req.Session].aliases.String()
+					info := backend.originalInfo
+					reply.Upstream = &info
+				}
+			case "register":
+				if backend == nil || req.Config == nil {
+					actionErr = errors.New("网络助手尚未配置或会话配置缺失")
+					break
+				}
+				reply.Prefix, actionErr = backend.register(req.Session, *req.Config)
+			case "ping":
+				if backend != nil {
+					actionErr = backend.checkNetwork()
+				}
+			case "close":
+				if backend != nil {
+					actionErr = backend.beginDrain()
+				}
+			case "attach", "detach", "publish", "unregister", "system_on", "system_off":
+				if backend == nil {
+					actionErr = errors.New("网络助手尚未配置")
+					break
+				}
+				switch req.Type {
+				case "attach":
+					actionErr = backend.attach(req.Session, req.Attach)
+				case "detach":
+					actionErr = backend.detach(req.Session, req.ID)
+				case "publish":
+					actionErr = backend.publish(req.Session, req.Aliases)
+				case "unregister":
+					actionErr = backend.unregister(req.Session)
+				case "system_on":
+					actionErr = backend.enableSystem(req.Session, req.Upstream)
+				case "system_off":
+					actionErr = backend.disableSystem(req.Session)
+				}
+			default:
+				actionErr = errors.New("未知网络助手请求")
 			}
-			if actionErr = RecoverOrphanedDNS(life); actionErr != nil {
-				break
-			}
-			backend, actionErr = newEngine(context.Background(), id, parent, req.Session, *req.Config)
-			if actionErr == nil {
-				reply.Prefix = backend.sessions[req.Session].aliases.String()
-				info := backend.originalInfo
-				reply.Upstream = &info
-			}
-		case "register":
-			if backend == nil || req.Config == nil {
-				actionErr = errors.New("网络助手尚未配置或会话配置缺失")
-				break
-			}
-			reply.Prefix, actionErr = backend.register(req.Session, *req.Config)
-		case "ping":
-			if backend != nil {
-				actionErr = backend.checkNetwork()
-			}
-		case "close":
-			if backend != nil {
-				actionErr = backend.beginDrain()
-			}
-		case "attach", "detach", "publish", "unregister", "system_on", "system_off":
-			if backend == nil {
-				actionErr = errors.New("网络助手尚未配置")
-				break
-			}
-			switch req.Type {
-			case "attach":
-				actionErr = backend.attach(req.Session, req.Attach)
-			case "detach":
-				actionErr = backend.detach(req.Session, req.ID)
-			case "publish":
-				actionErr = backend.publish(req.Session, req.Aliases)
-			case "unregister":
-				actionErr = backend.unregister(req.Session)
-			case "system_on":
-				actionErr = backend.enableSystem(req.Session, req.Upstream)
-			case "system_off":
-				actionErr = backend.disableSystem(req.Session)
-			}
-		default:
-			actionErr = errors.New("未知网络助手请求")
 		}
 		if actionErr != nil {
 			reply.Type, reply.Error = "error", actionErr.Error()

@@ -51,7 +51,7 @@ func TestLANListenerWithoutPasswordFallsBackOnLoad(t *testing.T) {
 	if err := writeFileAtomic(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, warnings, err := loadConfig(path)
+	cfg, warnings, err := loadConfig(path, OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestLANListenerWithoutPasswordFallsBackOnLoad(t *testing.T) {
 	if err := writeFileAtomic(path, []byte(withPassword), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, warnings, err = loadConfig(path)
+	cfg, warnings, err = loadConfig(path, OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestLANListenerWithoutPasswordFallsBackOnLoad(t *testing.T) {
 	if err := writeFileAtomic(path, []byte(short), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, warnings, err = loadConfig(path)
+	cfg, warnings, err = loadConfig(path, OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

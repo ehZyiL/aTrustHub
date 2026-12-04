@@ -1,0 +1,221 @@
+package license
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/mythologyli/zju-connect/hublicense"
+)
+
+func desktopRunFixture(t *testing.T) (*DesktopRun, *time.Time) {
+	t.Helper()
+	now := time.Unix(1800000000, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	run := &DesktopRun{
+		identity: &DesktopIdentity{credentials: OAuthCredentials{Subject: "account"}},
+		subject:  "account", ctx: ctx, cancel: cancel, now: func() time.Time { return now }, phase: DesktopRunLocked,
+	}
+	return run, &now
+}
+
+func TestComponentWatchPausesRenewsAndStopsWithRun(t *testing.T) {
+	run, now := desktopRunFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if ComponentRun(WithComponentRun(ctx, run)) != run || ComponentRun(ctx) != nil {
+		t.Fatal("component run was not scoped to the derived context")
+	}
+	claims := DesktopLeaseClaims{Sequence: 1, Expires: now.Add(time.Hour).Unix()}
+	if err := run.applyLease(0, "first-lease", claims, nil); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("connection unavailable")
+	if err := run.applyLease(0, "", DesktopLeaseClaims{}, failure); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	paused, renewed := make(chan struct{}, 1), make(chan struct{}, 1)
+	result := make(chan error, 1)
+	go func() {
+		result <- run.WatchComponent(ctx.Done(), 1, func(context.Context) (int64, error) {
+			renewed <- struct{}{}
+			return 2, nil
+		}, func(context.Context) error {
+			paused <- struct{}{}
+			return nil
+		})
+	}()
+	wait := func(event <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-event:
+		case err := <-result:
+			t.Fatalf("component watch ended early: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	wait(paused)
+	claims.Sequence = 2
+	if err := run.applyLease(0, "renewed-lease", claims, nil); err != nil {
+		t.Fatal(err)
+	}
+	wait(renewed)
+	run.Lock()
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrDesktopLicense) {
+			t.Fatalf("locked run did not stop component watch: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := run.WatchComponent(ctx.Done(), 2, nil, nil); !errors.Is(err, ErrDesktopLicense) {
+		t.Fatalf("locked run remained watchable: %v", err)
+	}
+	cancel()
+	if err := run.WatchComponent(ctx.Done(), 2, nil, nil); err != nil {
+		t.Fatalf("closed component watch returned %v", err)
+	}
+}
+
+func TestDesktopRunDegradesAndClosesAtDeadline(t *testing.T) {
+	run, now := desktopRunFixture(t)
+	deadline := now.Add(20 * time.Second)
+	if err := run.applyLease(0, "signed-lease", DesktopLeaseClaims{Sequence: 1, Expires: deadline.Unix()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(5 * time.Second)
+	failure := errors.New("connection unavailable")
+	if err := run.applyLease(0, "", DesktopLeaseClaims{}, failure); !errors.Is(err, failure) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	view := run.View()
+	if view.State != DesktopRunDegraded || !view.Deadline.Equal(deadline) || !view.NextAttempt.Equal(now.Add(desktopRenewalRetry)) {
+		t.Fatalf("degraded license changed its deadline or retry: %+v", view)
+	}
+	*now = deadline.Add(-time.Nanosecond)
+	if run.View().State != DesktopRunDegraded {
+		t.Fatal("license closed early")
+	}
+	*now = deadline
+	if view = run.View(); view.State != DesktopRunLocked || !view.Deadline.IsZero() || !view.NextAttempt.IsZero() {
+		t.Fatalf("expired license did not lock immediately: %+v", view)
+	}
+}
+
+func TestDesktopRunRenewalMayShortenDeadline(t *testing.T) {
+	run, now := desktopRunFixture(t)
+	first := DesktopLeaseClaims{Sequence: 1, Expires: now.Add(4200 * time.Second).Unix(), Features: []string{"desktop.use", "relay.share"}}
+	if err := run.applyLease(0, "signed-lease", first, nil); err != nil {
+		t.Fatal(err)
+	}
+	view := run.View()
+	if view.State != DesktopRunActive || !view.NextAttempt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("initial renewal not scheduled after one hour: %+v", view)
+	}
+	*now = now.Add(time.Second)
+	short := DesktopLeaseClaims{Sequence: 2, Expires: now.Add(5 * time.Second).Unix(), Features: []string{"desktop.use"}}
+	if err := run.applyLease(0, "shorter-lease", short, nil); err != nil {
+		t.Fatal(err)
+	}
+	view = run.View()
+	if view.Deadline.Unix() != short.Expires || len(view.Features) != 1 || view.Features[0] != "desktop.use" || !view.NextAttempt.Equal(view.Deadline) {
+		t.Fatalf("renewal kept old feature or deadline: %+v", view)
+	}
+	if err := run.applyLease(0, "signed-lease", first, nil); !errors.Is(err, ErrDesktopLicense) || run.View().State != DesktopRunLocked {
+		t.Fatalf("stale signed renewal was accepted: %v", err)
+	}
+}
+
+func TestDesktopRunRejectsResultsFromBeforeClockDiscontinuity(t *testing.T) {
+	for _, delta := range []time.Duration{-time.Second, desktopObservationGap + time.Second} {
+		t.Run(delta.String(), func(t *testing.T) {
+			run, now := desktopRunFixture(t)
+			first := DesktopLeaseClaims{Sequence: 1, Expires: now.Add(time.Hour).Unix()}
+			if err := run.applyLease(0, "signed-lease", first, nil); err != nil {
+				t.Fatal(err)
+			}
+			*now = now.Add(delta)
+			if run.View().State != DesktopRunLocked {
+				t.Fatal("clock discontinuity left existing work authorized")
+			}
+			second := DesktopLeaseClaims{Sequence: 2, Expires: now.Add(time.Hour).Unix()}
+			if err := run.applyLease(0, "second-lease", second, nil); !errors.Is(err, ErrDesktopRuntime) || run.View().State != DesktopRunLocked {
+				t.Fatalf("old response reopened a locked run: %v", err)
+			}
+			if err := run.applyLease(1, "second-lease", second, nil); err != nil || run.View().State != DesktopRunActive {
+				t.Fatalf("fresh response did not recover the run: %v", err)
+			}
+			run.Lock()
+			second.Sequence++
+			if err := run.applyLease(1, "second-lease", second, nil); !errors.Is(err, context.Canceled) || run.View().State != DesktopRunLocked {
+				t.Fatalf("canceled run accepted a late result: %v", err)
+			}
+		})
+	}
+}
+
+func TestDesktopRunDefinitiveDenialAndRunReplacement(t *testing.T) {
+	run, now := desktopRunFixture(t)
+	if err := run.newRunIdentity(); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.applyLease(0, "signed-lease", DesktopLeaseClaims{Sequence: 1, Expires: now.Add(time.Hour).Unix()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	denied := &DesktopAPIError{Status: http.StatusForbidden, RetryAfter: time.Minute}
+	if err := run.applyLease(0, "", DesktopLeaseClaims{}, denied); !errors.Is(err, denied) {
+		t.Fatal(err)
+	}
+	if view := run.View(); view.State != DesktopRunLocked || !view.NextAttempt.Equal(now.Add(time.Minute)) {
+		t.Fatalf("denial did not lock immediately or preserve retry time: %+v", view)
+	}
+	previous := run.request
+	stale := &DesktopAPIError{Status: http.StatusConflict, Code: "desktop_run_stale"}
+	if err := run.applyLease(0, "", DesktopLeaseClaims{}, stale); !errors.Is(err, stale) {
+		t.Fatal(err)
+	}
+	if run.request.RunID == previous.RunID || run.request.RunKey == previous.RunKey || run.claims.Sequence != 0 {
+		t.Fatal("replacement retained the stale running identity")
+	}
+}
+
+func TestRevokeStopsWorkUntilLockFinishes(t *testing.T) {
+	run, now := desktopRunFixture(t)
+	claims := DesktopLeaseClaims{Sequence: 4, Expires: now.Add(time.Hour).Unix(), Features: []string{"desktop.use"}}
+	if err := run.applyLease(0, "signed-lease", claims, nil); err != nil {
+		t.Fatal(err)
+	}
+	run.Revoke()
+	view := run.View()
+	if view.State != DesktopRunRevoking || view.Sequence != claims.Sequence || !view.Deadline.IsZero() || view.Features != nil {
+		t.Fatalf("revoked run did not keep its generation visible: %+v", view)
+	}
+	if _, _, err := run.SignComponent(hublicense.Challenge{}, "desktop.use"); !errors.Is(err, ErrDesktopLicense) {
+		t.Fatalf("revoked run signed a component proof: %v", err)
+	}
+	if err := run.Update(context.Background()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("revoked run renewed its licence: %v", err)
+	}
+	if err := run.applyLease(0, "late-lease", DesktopLeaseClaims{Sequence: 5, Expires: now.Add(time.Hour).Unix()}, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("revoked run accepted a late result: %v", err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- run.WatchComponent(make(chan struct{}), claims.Sequence, nil, nil) }()
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrDesktopLicense) {
+			t.Fatalf("component watch survived revocation: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("component watch survived revocation")
+	}
+	run.Lock()
+	if view := run.View(); view.State != DesktopRunLocked {
+		t.Fatalf("lock did not finish the revocation: %+v", view)
+	}
+}

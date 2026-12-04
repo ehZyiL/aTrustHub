@@ -129,6 +129,7 @@ type Manager struct {
 
 	aggregate    *proxy.Server
 	aggregateErr string
+	aggregateMu  sync.Mutex
 
 	rr atomic.Uint64
 
@@ -150,8 +151,14 @@ type Manager struct {
 	closeDone      chan struct{}
 	workDone       chan struct{}
 
-	started bool
-	closed  bool
+	started                   bool
+	closed                    bool
+	workAuthorizationRequired bool
+	workAdmission             func() bool
+	workContext               context.Context
+	workPaused                bool
+	cancelWork                context.CancelFunc
+	workTransition            sync.Mutex
 
 	// shareSubs tracks live LAN-share sources per point, so resource changes,
 	// disconnects and removals can end them promptly.
@@ -258,7 +265,9 @@ type ManagerOptions struct {
 	Credentials     func(context.Context, string) (Credentials, error)
 	// DeferredStart keeps construction passive for appcore hosts. Existing
 	// desktop constructors preserve their background-monitor behavior.
-	DeferredStart bool
+	DeferredStart            bool
+	RequireWorkAuthorization bool
+	WorkAdmission            func() bool
 }
 
 // NewManagerWithOptions fixes host dependencies before any manager task starts.
@@ -275,17 +284,19 @@ func NewManagerWithOptions(connector Connector, creds CredentialFunc, bus *LogBu
 		accessObserver: options.AccessObserver,
 		contextCreds:   options.Credentials,
 		lifetime:       lifetime, cancelLifetime: cancelLifetime, closeDone: make(chan struct{}), workDone: make(chan struct{}),
-		underlayFactory:       options.UnderlayFactory,
-		sessionStates:         options.SessionStates,
-		sessionStatesExplicit: explicitStates,
-		points:                map[string]*endpoint{},
-		settings:              model.DefaultSettings(),
-		connector:             connector,
-		creds:                 creds,
-		bus:                   bus,
-		notify:                notify,
-		healthStop:            make(chan struct{}),
-		monitorStop:           make(chan struct{}),
+		underlayFactory:           options.UnderlayFactory,
+		sessionStates:             options.SessionStates,
+		sessionStatesExplicit:     explicitStates,
+		points:                    map[string]*endpoint{},
+		settings:                  model.DefaultSettings(),
+		connector:                 connector,
+		creds:                     creds,
+		bus:                       bus,
+		notify:                    notify,
+		healthStop:                make(chan struct{}),
+		monitorStop:               make(chan struct{}),
+		workAuthorizationRequired: options.RequireWorkAuthorization,
+		workAdmission:             options.WorkAdmission,
 	}
 	if !options.DeferredStart {
 		m.startLoopsLocked()
@@ -377,6 +388,9 @@ func (m *Manager) Apply(cfg model.Config) {
 	old := m.settings
 	states := m.sessionStates
 	m.settings = cfg.Settings.Clone()
+	if m.workAuthorizationRequired {
+		m.settings.ListenHost = model.DefaultSettings().ListenHost
+	}
 
 	seen := make(map[string]bool, len(cfg.Points))
 	for _, p := range cfg.Points {
@@ -429,9 +443,9 @@ func (m *Manager) Apply(cfg model.Config) {
 	}
 	m.order = order
 
-	aggregateChanged := m.started && (old.ListenHost != cfg.Settings.ListenHost ||
-		old.AggregatePort != cfg.Settings.AggregatePort ||
-		old.AggregateEnabled != cfg.Settings.AggregateEnabled)
+	aggregateChanged := m.started && (old.ListenHost != m.settings.ListenHost ||
+		old.AggregatePort != m.settings.AggregatePort ||
+		old.AggregateEnabled != m.settings.AggregateEnabled)
 	m.mu.Unlock()
 	for _, key := range forgotten {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -719,6 +733,10 @@ func (m *Manager) ConnectAt(id string, expectedGeneration int) error {
 
 func (m *Manager) connectAt(id string, expectedGeneration int, expectedEndpoint *endpoint, automaticRetry bool) error {
 	m.mu.Lock()
+	if m.workAuthorizationRequired && !m.newWorkAllowedLocked() {
+		m.mu.Unlock()
+		return ErrWorkAuthorization
+	}
 	ep := m.points[id]
 	if ep == nil || m.closed || ep.forgetting || (expectedEndpoint != nil && ep != expectedEndpoint) || (expectedGeneration >= 0 && ep.gen != expectedGeneration) {
 		m.mu.Unlock()
@@ -806,7 +824,7 @@ func (m *Manager) connect(ctx context.Context, id string, gen int) {
 
 	m.logf("[%s] 正在登录 %s:%d …", cfg.Name, cfg.Server, cfg.Port)
 	m.mu.Lock()
-	if cur := m.points[id]; cur == nil || cur.gen != gen || cur.state != StateConnecting || ctx.Err() != nil {
+	if cur := m.points[id]; cur == nil || cur.gen != gen || cur.state != StateConnecting || ctx.Err() != nil || !m.newWorkAllowedLocked() {
 		m.mu.Unlock()
 		return
 	}
@@ -821,7 +839,7 @@ func (m *Manager) connect(ctx context.Context, id string, gen int) {
 
 	var p *proxy.Server
 	if cfg.SocksPort > 0 {
-		p, err = m.newProxy(cfg, ep, func(ctx context.Context, network, addr string) (net.Conn, error) {
+		p, err = m.newProxy(cfg, ep, gen, func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return m.dialBound(ctx, network, addr, id, gen, ep, false)
 		})
 		if err != nil {
@@ -833,7 +851,7 @@ func (m *Manager) connect(ctx context.Context, id string, gen int) {
 
 	m.mu.Lock()
 	cur := m.points[id]
-	if cur == nil || cur.gen != gen || cur.state != StateConnecting {
+	if cur == nil || cur.gen != gen || cur.state != StateConnecting || !m.newWorkAllowedLocked() {
 		m.mu.Unlock()
 		if p != nil {
 			_ = p.Close()
@@ -1165,6 +1183,10 @@ func (m *Manager) Reconnect(id string) {
 // automatically.
 func (m *Manager) ConnectAll(autoOnly bool) int {
 	m.mu.RLock()
+	if !m.newWorkAllowedLocked() {
+		m.mu.RUnlock()
+		return 0
+	}
 	ids := make([]string, 0, len(m.order))
 	for _, id := range m.order {
 		ep := m.points[id]
@@ -1211,11 +1233,14 @@ func settingsProxyAuth(s model.Settings) *proxy.Auth {
 	return &proxy.Auth{Username: user, Credential: pass}
 }
 
-func (m *Manager) newProxy(cfg model.AccessPoint, ep *endpoint, dial func(context.Context, string, string) (net.Conn, error)) (*proxy.Server, error) {
+func (m *Manager) newProxy(cfg model.AccessPoint, ep *endpoint, gen int, dial func(context.Context, string, string) (net.Conn, error)) (*proxy.Server, error) {
 	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.points[cfg.ID] != ep || ep.gen != gen || !m.newWorkAllowedLocked() {
+		return nil, net.ErrClosed
+	}
 	host := m.settings.ListenHost
 	auth := settingsProxyAuth(m.settings)
-	m.mu.RUnlock()
 	p := proxy.New(proxy.Options{
 		Addr: net.JoinHostPort(host, fmt.Sprint(cfg.SocksPort)),
 		Auth: auth,
@@ -1252,16 +1277,20 @@ func (m *Manager) Aggregate() Endpoint {
 }
 
 func (m *Manager) restartAggregate() {
+	m.aggregateMu.Lock()
+	defer m.aggregateMu.Unlock()
 	m.mu.Lock()
 	old := m.aggregate
 	m.aggregate = nil
 	m.aggregateErr = ""
 	settings := m.settings
+	allowed := m.newWorkAllowedLocked()
+	work := m.workContext
 	m.mu.Unlock()
 	if old != nil {
 		_ = old.Close()
 	}
-	if !settings.AggregateEnabled {
+	if !settings.AggregateEnabled || !allowed {
 		return
 	}
 	auth := settingsProxyAuth(settings)
@@ -1278,18 +1307,16 @@ func (m *Manager) restartAggregate() {
 			m.logf("[统一入口] "+format, args...)
 		},
 	})
+	m.mu.Lock()
+	if !m.newWorkAllowedLocked() || m.workContext != work {
+		m.mu.Unlock()
+		return
+	}
 	if err := p.Start(); err != nil {
-		m.mu.Lock()
 		m.aggregateErr = fmt.Sprintf("统一入口 %s 无法监听：%v", addr, err)
 		m.mu.Unlock()
 		m.logf("统一入口 %s 监听失败：%v（端口可能被旧实例或别的程序占用，请在设置里换一个端口）", addr, err)
 		m.changed()
-		return
-	}
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		_ = p.Close()
 		return
 	}
 	m.aggregate = p
@@ -1967,6 +1994,10 @@ func (m *Manager) probeAll(autoReconnect bool) {
 	var probes []probe
 	idleAfter := time.Duration(0)
 	m.mu.RLock()
+	if !m.newWorkAllowedLocked() {
+		m.mu.RUnlock()
+		return
+	}
 	if m.settings.HealthIntervalSec > 0 {
 		idleAfter = time.Duration(m.settings.HealthIntervalSec) * time.Second
 	}
@@ -2003,7 +2034,12 @@ func (m *Manager) probeAll(autoReconnect bool) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ctx, cancel := context.WithTimeout(m.backgroundContext(), 8*time.Second)
+			parent, _, finish, err := m.authorizedOperation(m.backgroundContext())
+			if err != nil {
+				return
+			}
+			defer finish()
+			ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 			dnsResult, tcpResult, err := sessionHealth(ctx, p.sess, p.target)
 			cancel()
 

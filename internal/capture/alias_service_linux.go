@@ -361,7 +361,7 @@ func prepareAliasLeaseForPool(ctx context.Context, config resolved.Config, netwo
 	}
 	res, err := c.call(ctx, frame{Type: "alias_prepare", Alias: &aliasRequest{DNS: config, Networks: networks, Reserved: reserved, RequiredPrefix: required}})
 	if err != nil || !res.Active || !sessionPattern.MatchString(res.ID) {
-		c.conn.Close()
+		c.close()
 		if err == nil {
 			err = errors.New("capture: helper did not prepare DNS")
 		}

@@ -363,13 +363,12 @@ func (a *app) toggleSystemProxy() bool {
 	a.toast = "正在修改系统代理，请授权…"
 	a.invalidate()
 	go func() {
-		err := applySystemProxyFn(target, on)
+		err := a.setAuthorizedSystemProxy(target, on)
 		a.win.Update(func() {
 			if err != nil {
 				a.toast = "系统代理设置失败：" + err.Error()
 				return
 			}
-			a.sysProxyOn.Store(on)
 			if on {
 				a.toast = "已把系统代理设为 " + target
 			} else {

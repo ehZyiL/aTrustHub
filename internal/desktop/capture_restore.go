@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"github.com/ehzyil/connect-hub/internal/model"
+	"github.com/ehzyil/connect-hub/internal/vpn"
 	"net"
 	"os"
 	"path/filepath"
@@ -38,13 +39,15 @@ func (a *app) maybeResumeTUN() {
 	a.tunResumeAt = time.Now().Add(30 * time.Second)
 	a.tunResumeFails++
 	a.tunLogf("按上次的状态恢复全局 TUN（%s，第 %d 次尝试）", id, a.tunResumeFails)
-	go a.startGlobalTUN(id)
+	go a.startTUNSerialized(id)
 }
 
 // guardSystemProxy turns the system proxy back off when the unified entry it
 // points at is no longer listening. Leaving it on would cut the whole machine
 // off, which is worse than losing the VPN.
 func (a *app) guardSystemProxy() {
+	a.sysProxyMu.Lock()
+	defer a.sysProxyMu.Unlock()
 	if a.resourceTUNActive() {
 		return
 	}
@@ -152,14 +155,30 @@ func (a *app) enableSystemProxyByDefault(target string) {
 			"，本应用入口 " + target + "），本次未自动接管；要接管请先关掉那个软件的系统代理")
 		return
 	}
-	if err := applySystemProxyFn(target, true); err != nil {
+	if err := a.setAuthorizedSystemProxy(target, true); err != nil {
 		a.tunLogf("自动开启系统代理失败：%v", err)
 		a.setToast("自动开启系统代理失败：" + err.Error())
 		return
 	}
-	a.sysProxyOn.Store(true)
 	a.tunLogf("网络接管：已按默认设置开启系统代理 %s", target)
 	a.invalidateCoalesced()
+}
+
+func (a *app) setAuthorizedSystemProxy(target string, on bool) error {
+	a.sysProxyMu.Lock()
+	defer a.sysProxyMu.Unlock()
+	if on && !a.desktopBusinessAllowed() {
+		return vpn.ErrWorkAuthorization
+	}
+	if err := applySystemProxyFn(target, on); err != nil {
+		return err
+	}
+	a.sysProxyOn.Store(on)
+	if on && !a.desktopBusinessAllowed() {
+		a.disableSystemProxyLocked()
+		return vpn.ErrWorkAuthorization
+	}
+	return nil
 }
 
 // firstPointID returns the first id of a comma-joined snapshot.
@@ -197,6 +216,15 @@ func (a *app) teardownTUNOnExit() {
 // disableSystemProxyOnExit turns the system proxy off before quitting, retrying
 // once because a failed revert leaves the machine with no usable network.
 func (a *app) disableSystemProxyOnExit() {
+	a.sysProxyMu.Lock()
+	defer a.sysProxyMu.Unlock()
+	a.disableSystemProxyLocked()
+}
+
+func (a *app) disableSystemProxyLocked() {
+	if a.desktopAuth != nil && systemProxyOwnedFn(a.systemProxyAddress()) {
+		a.sysProxyOn.Store(true)
+	}
 	if !a.sysProxyOn.Load() {
 		return
 	}
@@ -206,6 +234,7 @@ func (a *app) disableSystemProxyOnExit() {
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := applySystemProxyFn("127.0.0.1:0", false); err == nil {
 			a.sysProxyOn.Store(false)
+			a.sysProxySwitch.Store(false)
 			a.tunLogf("退出：已关闭系统代理")
 			return
 		} else {

@@ -139,7 +139,7 @@ type ShareStatus struct {
 }
 
 // ShareView is the Android shape of the controller view. It is a separate DTO
-// on purpose: the desktop sidecar wire (relay-process-v2) keeps its own field
+// on purpose: the desktop sidecar wire keeps its own field
 // names, and the host reads a stable lowerCamel document instead.
 type ShareView struct {
 	Pairing               bool   `json:"pairing"`

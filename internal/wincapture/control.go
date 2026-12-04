@@ -116,7 +116,8 @@ func (s *Session) requestScoped(ctx context.Context, req frame, scope *Session) 
 		timeout = 60 * time.Second
 	}
 	deadline := time.Now().Add(timeout)
-	if req.Type == "configure" {
+	abortable := req.Type == "configure" || req.Type == "license_begin" || req.Type == "license_grant" || req.Type == "license_pause"
+	if abortable {
 		if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
 			deadline = end
 		}
@@ -131,7 +132,7 @@ func (s *Session) requestScoped(ctx context.Context, req frame, scope *Session) 
 	// caller cancels. In particular Attach returns a detach closure so the
 	// cancelled launcher can roll back without ending other applications.
 	stop := func() bool { return true }
-	if req.Type == "configure" {
+	if abortable {
 		stop = context.AfterFunc(ctx, func() { s.fail(ctx.Err()) })
 	}
 	defer stop()
@@ -146,7 +147,7 @@ func (s *Session) requestScoped(ctx context.Context, req frame, scope *Session) 
 		s.fail(err)
 		return frame{}, err
 	}
-	if req.Type == "configure" && (!stop() || ctx.Err() != nil) {
+	if abortable && (!stop() || ctx.Err() != nil) {
 		s.fail(ctx.Err())
 		return frame{}, ctx.Err()
 	}

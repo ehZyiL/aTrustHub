@@ -2,9 +2,10 @@ package desktop
 
 import (
 	"fmt"
-	"github.com/ehzyil/connect-hub/internal/model"
 	"strconv"
 	"strings"
+
+	"github.com/ehzyil/connect-hub/internal/model"
 )
 
 func routingLabelStrings() []string {
@@ -91,6 +92,10 @@ func (a *app) saveSettings() {
 		d.err = "监听地址不能为空"
 		return
 	}
+	if a.desktopAuth != nil && host != model.DefaultSettings().ListenHost {
+		d.err = "普通代理只能监听本机地址 127.0.0.1。局域网访问请使用「局域网分享」。"
+		return
+	}
 	// A LAN listener without credentials would be an open relay, so generate one
 	// instead of refusing the change; the user can copy it from the same panel.
 	if !model.IsLoopbackHost(host) {
@@ -129,7 +134,7 @@ func (a *app) saveSettings() {
 		return
 	}
 	// 实时生效：不关页、不弹提示，输入框里能马上看到结果。
-	d.err = ""
+	d.host, d.err = host, ""
 }
 
 // applySettingsIfChanged 是「改动即时落盘」的入口：只有草稿真的与

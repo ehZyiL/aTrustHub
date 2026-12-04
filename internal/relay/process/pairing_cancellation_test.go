@@ -82,3 +82,31 @@ func TestCancelledPairControlWhileWriterBusyDoesNotSend(t *testing.T) {
 		t.Fatalf("cancelled request left IPC or RPC state: %q, %d", commands.String(), len(server.rpc))
 	}
 }
+
+func TestCancelledPairControlWhileLicensedWriterBusyDoesNotSend(t *testing.T) {
+	var commands pairCommandBuffer
+	writer := &relayLicenseWriter{WriteCloser: &commands}
+	server := &processServer{pairing: true, stdin: writer, rpc: make(map[uint64]chan event), done: make(chan struct{})}
+	writer.mu.Lock()
+	unlock := sync.OnceFunc(writer.mu.Unlock)
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := server.PairControl(ctx, contract.PairCommand{Operation: "approve"})
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.DeadlineExceeded) || commands.Len() != 0 || len(server.rpc) != 0 {
+			t.Fatalf("cancelled licensed send returned %v with command or RPC state", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled command is still waiting for the licensed writer")
+	}
+	unlock()
+	if commands.Len() != 0 || len(server.rpc) != 0 {
+		t.Fatalf("cancelled command left IPC bytes or RPC state: %q, %d", commands.String(), len(server.rpc))
+	}
+}

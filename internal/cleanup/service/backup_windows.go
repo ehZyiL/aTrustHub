@@ -203,6 +203,9 @@ func CreateBackupContext(ctx context.Context, plan *Plan, backupRootDir string) 
 	if err := taskio.WriteBytes(filepath.Dir(manifestPath), filepath.Base(manifestPath), data); err != nil {
 		return nil, fmt.Errorf("保存 manifest 失败: %w", err)
 	}
+	if err := writeRecoverySeal(backupDir); err != nil {
+		return nil, fmt.Errorf("保存可信恢复记录失败: %w", err)
+	}
 
 	return manifest, nil
 }

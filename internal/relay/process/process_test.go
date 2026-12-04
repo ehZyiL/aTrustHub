@@ -21,6 +21,7 @@ import (
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/relay"
 	contract "github.com/ehzyil/connect-hub/internal/relay/contract"
+	discoverycontract "github.com/ehzyil/connect-hub/internal/relay/discovery/contract"
 	vpncontract "github.com/ehzyil/connect-hub/internal/vpn/contract"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
 	"github.com/miekg/dns"
@@ -223,7 +224,8 @@ func TestFactoryDoesNotFallbackWhenComponentMissing(t *testing.T) {
 
 func TestDiscoveryRuntimeStartsOnDemandAndStopsWhenIdle(t *testing.T) {
 	child := buildRelayChild(t)
-	runtime := NewDiscoveryRuntime(child, nil, nil, nil)
+	snapshots := make(chan discoverycontract.Snapshot, 4)
+	runtime := NewDiscoveryRuntime(child, nil, nil, func(snapshot discoverycontract.Snapshot) { snapshots <- snapshot })
 	if runtime.cmd != nil {
 		t.Fatal("discovery process started before a task was requested")
 	}
@@ -237,12 +239,30 @@ func TestDiscoveryRuntimeStartsOnDemandAndStopsWhenIdle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	runtime.mu.Lock()
+	runtime.snapshot = discoverycontract.Snapshot{Generation: 7, Candidates: []discoverycontract.Candidate{{ShareID: "test-share"}}}
 	firstDone := runtime.procDone
 	runtime.mu.Unlock()
 	select {
 	case <-firstDone:
 	case <-ctx.Done():
 		t.Fatal("idle discovery process did not stop")
+	}
+	if snapshot := browser.Snapshot(); len(snapshot.Candidates) != 0 || snapshot.Generation != 7 {
+		t.Fatal("retired discovery process left stale candidates")
+	}
+	retired := false
+	for len(snapshots) > 0 {
+		snapshot := <-snapshots
+		if snapshot.Generation == 7 {
+			retired = len(snapshot.Candidates) == 0
+			break
+		}
+	}
+	if !retired {
+		t.Fatal("retirement did not emit a snapshot update")
+	}
+	if err := browser.Refresh(); !errors.Is(err, errDiscoveryStopped) {
+		t.Fatalf("refresh after child exit returned %v", err)
 	}
 	if err := browser.Start(nil); err == nil {
 		t.Fatal("discovery runtime did not restart for a new task")

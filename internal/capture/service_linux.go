@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mythologyli/zju-connect/hublicense"
+
 	"github.com/ehzyil/connect-hub/internal/netpolicy"
 	"github.com/ehzyil/connect-hub/internal/proxy"
 	"github.com/ehzyil/connect-hub/internal/resolved"
@@ -61,13 +63,22 @@ type Service struct {
 	system     *systemRuntime
 	lock       *os.File
 	failure    chan error
+	license    *hublicense.Trust
 }
 
 func NewService(uid int) (*Service, error) {
+	return NewLicensedService(uid, nil)
+}
+
+func NewLicensedService(uid int, trust *hublicense.Trust) (*Service, error) {
 	if os.Geteuid() != 0 || uid < 1 {
 		return nil, errors.New("capture: service requires root and a non-root authorized UID")
 	}
-	return newService(uid, RuntimeDir(uid), systemCommand)
+	service, err := newService(uid, RuntimeDir(uid), systemCommand)
+	if err == nil {
+		service.license = trust
+	}
+	return service, err
 }
 
 func newService(uid int, dir string, run commandFunc) (*Service, error) {
@@ -214,13 +225,16 @@ func (s *Service) attach(ctx context.Context, owner string, req attachRequest) e
 	if err != nil {
 		return err
 	}
-	ingress, err := ListenTCP(context.Background(), "127.0.0.1:0", func(ctx context.Context, network, target string) (net.Conn, error) {
+	ingress, err := ListenTCP(ctx, "127.0.0.1:0", func(dialCtx context.Context, network, target string) (net.Conn, error) {
+		if !captureAllowsWork(ctx) {
+			return nil, hublicense.ErrLicense
+		}
 		host, _, err := net.SplitHostPort(target)
 		ip := net.ParseIP(host)
 		if err != nil || ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() {
 			return nil, errors.New("capture: target is not a redirected unicast connection")
 		}
-		return dialer.DialContext(ctx, network, target)
+		return dialer.DialContext(dialCtx, network, target)
 	})
 	if err != nil {
 		return err
@@ -473,8 +487,24 @@ func (s *Service) handle(ctx context.Context, c *net.UnixConn) {
 	}
 	owner := randomID() + randomID()
 	defer s.releaseOwner(owner)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopClose := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stopClose()
+	hello := frame{Version: ProtocolVersion, Type: "hello", Token: owner}
+	var guard *hublicense.Guard
+	var monitoring bool
+	if s.license != nil {
+		guard = hublicense.NewGuard(s.license, captureLicenseComponent, owner, "desktop.use")
+		ctx = context.WithValue(ctx, captureGuardKey{}, guard)
+		challenge, err := guard.Challenge()
+		if err != nil {
+			return
+		}
+		hello.Challenge = &challenge
+	}
 	_ = c.SetDeadline(time.Now().Add(leaseTimeout))
-	if err := writeFrame(c, frame{Version: ProtocolVersion, Type: "hello", Token: owner}); err != nil {
+	if err := writeFrame(c, hello); err != nil {
 		return
 	}
 	r := bufio.NewReaderSize(c, maxFrame)
@@ -489,71 +519,24 @@ func (s *Service) handle(ctx context.Context, c *net.UnixConn) {
 		}
 		res := frame{Version: ProtocolVersion, Type: req.Type, ID: req.ID}
 		var err error
-		switch req.Type {
-		case "system_start", "system_sync", "system_publish", "system_ping", "system_stop", "system_cleanup":
-			res, err = s.systemControl(ctx, owner, req)
-		case "alias_prepare":
-			if req.Alias == nil {
-				err = errors.New("capture: missing DNS lease request")
-			} else {
-				var a *sharedAliases
-				a, err = s.prepareAliases(ctx, owner, *req.Alias)
-				if err == nil {
-					res.ID, res.Prefix, res.Active = a.route.ID, a.route.Prefix, true
-				}
+		switch {
+		case guard != nil && req.Type == "license_begin":
+			challenge, challengeErr := guard.Challenge()
+			res.Challenge, err = &challenge, challengeErr
+		case guard != nil && req.Type == "license_grant":
+			if req.Proof == nil || guard.Accept(*req.Proof) != nil {
+				return
 			}
-		case "alias_ping", "alias_publish":
-			res, err = s.aliasControl(ctx, owner, req)
-		case "attach":
-			if req.Attach == nil {
-				err = errors.New("capture: missing attachment")
-			} else {
-				err = s.attach(ctx, owner, *req.Attach)
-				res.ID = req.Attach.ID
-				res.Active = err == nil
+			if !monitoring {
+				monitoring = true
+				go guard.Monitor(ctx, cancel)
 			}
-		case "ping", "detach":
-			s.mu.Lock()
-			v := s.sessions[req.ID]
-			if v != nil && v.owner != owner {
-				err = errors.New("capture: session belongs to another controller")
-			} else if v != nil {
-				if req.Type == "detach" {
-					err = s.stop(req.ID)
-				} else {
-					// One budget covers every verification command. A slow D-Bus
-					// daemon must not exhaust the client's entire lease before
-					// rollback can run and report the original failure.
-					checkCtx, cancelCheck := context.WithTimeout(ctx, 8*time.Second)
-					var populated bool
-					populated, err = groupPopulated(v.lease.Group)
-					if err == nil && populated {
-						err = verifyRules(checkCtx, s.run, v.lease)
-					}
-					if err == nil && populated && v.lease.DNS != nil {
-						err = resolved.Verify(checkCtx, resolved.Command(s.run), *v.lease.DNS)
-					}
-					if err == nil && populated && v.aliasID != "" {
-						a := s.aliases[v.aliasID]
-						if a == nil || a.owner == "" {
-							err = errors.New("capture: DNS controller ended")
-						} else {
-							a.route.mu.Lock()
-							err = a.route.verifyLocked(checkCtx, s.run)
-							a.route.mu.Unlock()
-						}
-					}
-					cancelCheck()
-					if err != nil || !populated {
-						err = errors.Join(err, s.stop(req.ID))
-					} else {
-						res.Active = true
-					}
-				}
-			}
-			s.mu.Unlock()
+		case guard != nil && req.Type == "license_pause":
+			guard.Pause()
+		case guard != nil && captureNeedsLicense(req.Type) && !guard.AcceptsNewWork():
+			err = hublicense.ErrLicense
 		default:
-			err = errors.New("capture: unsupported control request")
+			res, err = s.handleRequest(ctx, owner, req, res)
 		}
 		if err != nil {
 			res.Error = err.Error()
@@ -563,6 +546,77 @@ func (s *Service) handle(ctx context.Context, c *net.UnixConn) {
 			return
 		}
 	}
+}
+
+func (s *Service) handleRequest(ctx context.Context, owner string, req, res frame) (frame, error) {
+	var err error
+	switch req.Type {
+	case "system_start", "system_sync", "system_publish", "system_ping", "system_stop", "system_cleanup":
+		res, err = s.systemControl(ctx, owner, req)
+	case "alias_prepare":
+		if req.Alias == nil {
+			err = errors.New("capture: missing DNS lease request")
+		} else {
+			var a *sharedAliases
+			a, err = s.prepareAliases(ctx, owner, *req.Alias)
+			if err == nil {
+				res.ID, res.Prefix, res.Active = a.route.ID, a.route.Prefix, true
+			}
+		}
+	case "alias_ping", "alias_publish":
+		res, err = s.aliasControl(ctx, owner, req)
+	case "attach":
+		if req.Attach == nil {
+			err = errors.New("capture: missing attachment")
+		} else {
+			err = s.attach(ctx, owner, *req.Attach)
+			res.ID = req.Attach.ID
+			res.Active = err == nil
+		}
+	case "ping", "detach":
+		s.mu.Lock()
+		v := s.sessions[req.ID]
+		if v != nil && v.owner != owner {
+			err = errors.New("capture: session belongs to another controller")
+		} else if v != nil {
+			if req.Type == "detach" {
+				err = s.stop(req.ID)
+			} else {
+				// One budget covers every verification command. A slow D-Bus
+				// daemon must not exhaust the client's entire lease before
+				// rollback can run and report the original failure.
+				checkCtx, cancelCheck := context.WithTimeout(ctx, 8*time.Second)
+				var populated bool
+				populated, err = groupPopulated(v.lease.Group)
+				if err == nil && populated {
+					err = verifyRules(checkCtx, s.run, v.lease)
+				}
+				if err == nil && populated && v.lease.DNS != nil {
+					err = resolved.Verify(checkCtx, resolved.Command(s.run), *v.lease.DNS)
+				}
+				if err == nil && populated && v.aliasID != "" {
+					a := s.aliases[v.aliasID]
+					if a == nil || a.owner == "" {
+						err = errors.New("capture: DNS controller ended")
+					} else {
+						a.route.mu.Lock()
+						err = a.route.verifyLocked(checkCtx, s.run)
+						a.route.mu.Unlock()
+					}
+				}
+				cancelCheck()
+				if err != nil || !populated {
+					err = errors.Join(err, s.stop(req.ID))
+				} else {
+					res.Active = true
+				}
+			}
+		}
+		s.mu.Unlock()
+	default:
+		err = errors.New("capture: unsupported control request")
+	}
+	return res, err
 }
 
 // controlListener adopts the socket systemd prepared for socket activation, or

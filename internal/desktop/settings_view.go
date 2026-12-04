@@ -99,6 +99,13 @@ func (a *app) settingsPage(c *ui.Context) {
 // generalSection 是原来的设置弹窗内容，按整页排版重新分好组。
 // 简单模式下只保留外观与日常开关，专业项收起来（开关就在最上面）。
 func (a *app) generalSection(c *ui.Context) {
+	if a.desktopAuth != nil {
+		settingsGroup(c, "桌面授权", func() {
+			view := *a.desktopAuth.view.Load()
+			ui.Text(c, view.message).FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+			a.desktopAuthActions(c, view)
+		})
+	}
 	settingsGroup(c, "显示与主题", func() {
 		a.simpleModeField(c)
 		a.appearanceFields(c)
@@ -127,6 +134,10 @@ func (a *app) proxySettings(c *ui.Context) {
 	t := c.Theme()
 	d := &a.settings
 	ui.Field(c, "监听地址", func() {
+		if a.desktopAuth != nil {
+			ui.Text(c, model.DefaultSettings().ListenHost)
+			return
+		}
 		e := ui.TextInput(c, &d.host).Placeholder("127.0.0.1").Width(180)
 		// 文本项在回车或失焦时落盘，免得每敲一个字就写一次配置。
 		if e.Submitted() || e.PressedOutside() {
@@ -152,6 +163,11 @@ func (a *app) proxySettings(c *ui.Context) {
 			a.applySettingsIfChanged()
 		}
 	})
+	if a.desktopAuth != nil {
+		ui.Text(c, "普通 SOCKS/HTTP 代理仅供本机使用。局域网访问请使用「局域网分享」。").
+			FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+		return
+	}
 	if !model.IsLoopbackHost(strings.TrimSpace(d.host)) {
 		ui.Row(c).Gap(12).AlignItems(ui.End).Wrap().Children(func() {
 			ui.Field(c, "代理用户名", func() {

@@ -88,8 +88,8 @@ func (s *Server) handleDeviceSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := "device:" + d.ID
-	if _, err = s.clients.create(id, d.Name, token, time.Now()); err == errReauth {
-		s.clients.replace(id, d.Name, token, time.Now())
+	if _, err = s.clients.create(id, d.Name, token, time.Now(), requestPeer(r)); err == errReauth {
+		s.clients.replace(id, d.Name, token, time.Now(), requestPeer(r))
 	} else if err != nil {
 		writeError(w, err)
 		return
@@ -100,40 +100,65 @@ func (s *Server) handleDeviceSession(w http.ResponseWriter, r *http.Request) {
 // deviceSession uses one freshly pinned TLS connection. Its proof cannot be
 // replayed on another HTTP connection, nor reused by an automatic retry.
 func (c *Client) deviceSession(ctx context.Context) (SessionResponse, error) {
-	var out SessionResponse
 	seed, err := base64.RawURLEncoding.DecodeString(c.code.Token)
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return out, NewError(CodeInvalidCredentials, "设备私钥不可用，请重新配对")
+		return SessionResponse{}, NewError(CodeInvalidCredentials, "设备私钥不可用，请重新配对")
 	}
 	private := ed25519.NewKeyFromSeed(seed)
+	return c.openSessionOnNewTLS(ctx, "/v2/sessions", "", func(state *tls.ConnectionState) ([]byte, error) {
+		proof, err := deviceProof(state, c.code.ShareID, c.code.Fingerprint)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(deviceSessionRequest{private.Public().(ed25519.PublicKey), ed25519.Sign(private, proof)})
+	})
+}
+
+func (c *Client) openSessionOnNewTLS(ctx context.Context, path, token string, makeBody func(*tls.ConnectionState) ([]byte, error)) (SessionResponse, error) {
+	var out SessionResponse
+	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
+	defer cancel()
 	raw, err := c.dial(ctx, "tcp", c.code.Address())
 	if err != nil {
 		return out, hostConnectionError(err)
 	}
 	defer raw.Close()
+	deadline, _ := ctx.Deadline()
+	_ = raw.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
+	defer stop()
 	conn := tls.Client(raw, c.tlsConfig.Clone())
 	if err = conn.HandshakeContext(ctx); err != nil {
 		return out, err
 	}
 	state := conn.ConnectionState()
-	proof, err := deviceProof(&state, c.code.ShareID, c.code.Fingerprint)
+	data, err := makeBody(&state)
 	if err != nil {
 		return out, err
 	}
-	data, _ := json.Marshal(deviceSessionRequest{private.Public().(ed25519.PublicKey), ed25519.Sign(private, proof)})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v2/sessions", bytes.NewReader(data))
+	if len(data) > MaxSessionBody {
+		return out, NewError(CodeInvalidRequest, "请求体超过上限")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(data))
 	if err != nil {
 		return out, err
 	}
 	c.setHeaders(req)
 	req.Close = true
-	deadline := time.Now().Add(ControlTimeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
+	if token != "" {
+		req.Header.Set(HeaderAuthorization, "Bearer "+token)
 	}
-	_ = conn.SetDeadline(deadline)
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
+	if c.peerOptions != nil {
+		proof, err := peerJoinProof(ctx, c.peerOptions, &state, c.code.ShareID, PeerOperationSession, path+"\x00"+req.Header.Get(HeaderRequestID))
+		if err != nil {
+			return out, err
+		}
+		encoded, err := json.Marshal(proof)
+		if err != nil {
+			return out, err
+		}
+		req.Header.Set(peerProofHeader, base64.RawURLEncoding.EncodeToString(encoded))
+	}
 	if err = req.Write(conn); err != nil {
 		return out, err
 	}

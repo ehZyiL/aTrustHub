@@ -99,7 +99,11 @@ func (m *Manager) dialCaptured(ctx context.Context, network, address string) (re
 		release()
 		return nil, err
 	}
-	if udp, ok := conn.(*scopedUDPConn); ok {
+	transport := conn
+	if authorized, ok := transport.(*authorizedConn); ok {
+		transport = authorized.Conn
+	}
+	if udp, ok := transport.(*scopedUDPConn); ok {
 		go func() { <-udp.done; release() }()
 	}
 	return &mappedConn{Conn: conn, release: release}, nil

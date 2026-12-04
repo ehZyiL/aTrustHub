@@ -54,15 +54,30 @@ if [[ "$helper_protocol" != 7 ]]; then
   printf 'Windows capture helper protocol mismatch: expected 7, got %s\n' "$helper_protocol" >&2
   exit 1
 fi
+helper_authorization=$("$bundle/core/connect-hub-capture.exe" --authorization-required)
+if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$helper_authorization" != yes ]]; then
+  printf 'Release capture helper has no embedded authorization trust\n' >&2
+  exit 1
+fi
 cleanup_protocol=$("$bundle/core/connect-hub-cleanup.exe" --protocol-version)
 cleanup_capability=$("$bundle/core/connect-hub-cleanup.exe" --task-capability)
-if [[ "$cleanup_protocol" != 2 || "$cleanup_capability" != cleanup-task-v1 ]]; then
+if [[ "$cleanup_protocol" != 3 || "$cleanup_capability" != cleanup-task-v2 ]]; then
   printf 'Cleanup component protocol mismatch: %s / %s\n' "$cleanup_protocol" "$cleanup_capability" >&2
   exit 1
 fi
+cleanup_authorization=$("$bundle/core/connect-hub-cleanup.exe" --authorization-required)
+if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$cleanup_authorization" != yes ]]; then
+  printf 'Release Cleanup binary has no embedded authorization trust\n' >&2
+  exit 1
+fi
+relay_authorization=$("$bundle/core/connect-hub-relay.exe" --authorization-required)
+if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$relay_authorization" != yes ]]; then
+  printf 'Release Relay binary has no embedded authorization trust\n' >&2
+  exit 1
+fi
 relay_protocol=$("$bundle/core/connect-hub-relay.exe" --protocol-version)
-if [[ "$relay_protocol" != relay-process-v2 ]]; then
-  printf 'Relay component protocol mismatch: expected relay-process-v2, got %s\n' "$relay_protocol" >&2
+if [[ "$relay_protocol" != relay-process-v3 ]]; then
+  printf 'Relay component protocol mismatch: expected relay-process-v3, got %s\n' "$relay_protocol" >&2
   exit 1
 fi
 if [[ "$bundle_profile" == test ]]; then

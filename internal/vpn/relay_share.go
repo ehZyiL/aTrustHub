@@ -53,7 +53,7 @@ func (m *Manager) acquireRelayShareSourceLocked(pointID string) (*RelayShareSour
 	if ep == nil {
 		return nil, ErrRelaySourceUnavailable
 	}
-	if m.closed || ep.state != StateOnline || ep.sess == nil {
+	if !m.newWorkAllowedLocked() || ep.state != StateOnline || ep.sess == nil {
 		return nil, ErrRelaySourceUnavailable
 	}
 	// A relay node may never share itself: that would relay into a loop.
@@ -139,7 +139,7 @@ func (s *RelayShareSource) Snapshot(ctx context.Context) (relay.SourceSnapshot, 
 
 // currentLocked returns the endpoint while it still matches the pinned identity.
 func (s *RelayShareSource) currentLocked() *endpoint {
-	if s.closed.Load() || s.m.closed {
+	if s.closed.Load() || !s.m.existingWorkAllowedLocked() {
 		return nil
 	}
 	ep := s.m.points[s.pointID]
@@ -147,6 +147,13 @@ func (s *RelayShareSource) currentLocked() *endpoint {
 		return nil
 	}
 	return ep
+}
+
+func (s *RelayShareSource) newWorkLocked() *endpoint {
+	if !s.m.newWorkAllowedLocked() {
+		return nil
+	}
+	return s.currentLocked()
 }
 
 // DialVPN is the only way a LAN target reaches the VPN. It requires the exact
@@ -159,7 +166,7 @@ func (s *RelayShareSource) DialVPN(ctx context.Context, revision, target string)
 	}
 	m := s.m
 	m.mu.RLock()
-	ep := s.currentLocked()
+	ep := s.newWorkLocked()
 	if ep == nil {
 		m.mu.RUnlock()
 		return nil, relay.NewError(relay.CodeVPNUnavailable, "分享接入点已断开")
@@ -226,7 +233,7 @@ func (s *RelayShareSource) DialVPN(ctx context.Context, revision, target string)
 	// Re-check after the dial: revocation or a source change must not let a
 	// just-established connection slip through.
 	m.mu.RLock()
-	stillCurrent := s.currentLocked() != nil
+	stillCurrent := s.newWorkLocked() != nil
 	current := m.points[s.pointID]
 	stillSameRevision := revision == "" || (current != nil && current.shareRevision == revision)
 	m.mu.RUnlock()
@@ -277,7 +284,7 @@ func (s *RelayShareSource) ExchangeDNS(ctx context.Context, revision string, que
 	}
 	m := s.m
 	m.mu.RLock()
-	ep := s.currentLocked()
+	ep := s.newWorkLocked()
 	if ep == nil {
 		m.mu.RUnlock()
 		return nil, relay.NewError(relay.CodeVPNUnavailable, "分享接入点已断开")
@@ -302,7 +309,7 @@ func (s *RelayShareSource) ExchangeDNS(ctx context.Context, revision string, que
 	// revision before handing the answer to the client: otherwise a name that
 	// was just withdrawn would still be resolved through the share.
 	m.mu.RLock()
-	stillCurrent := s.currentLocked() != nil
+	stillCurrent := s.newWorkLocked() != nil
 	var revisionNow string
 	if cur := m.points[s.pointID]; cur != nil {
 		revisionNow = cur.shareRevision

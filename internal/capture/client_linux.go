@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/ehzyil/connect-hub/internal/license"
 )
 
 var ErrHelperUnavailable = errors.New("按软件接管助手未运行，请安装或启动 Linux 辅助服务")
@@ -18,6 +20,8 @@ type controlClient struct {
 	reader *bufio.Reader
 	token  string
 	mu     sync.Mutex
+	done   chan struct{}
+	once   sync.Once
 }
 
 func dialControl(ctx context.Context, path string, expectedUID uint32) (*controlClient, error) {
@@ -34,7 +38,7 @@ func dialControl(ctx context.Context, path string, expectedUID uint32) (*control
 		conn.Close()
 		return nil, errors.New("capture: unexpected helper identity")
 	}
-	client := &controlClient{conn: conn, reader: bufio.NewReaderSize(conn, maxFrame)}
+	client := &controlClient{conn: conn, reader: bufio.NewReaderSize(conn, maxFrame), done: make(chan struct{})}
 	deadline := time.Now().Add(5 * time.Second)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
@@ -55,6 +59,18 @@ func dialControl(ctx context.Context, path string, expectedUID uint32) (*control
 		return nil, ErrHelperIncompatible
 	}
 	client.token = hello.Token
+	if run := license.ComponentRun(ctx); run != nil {
+		if hello.Challenge == nil {
+			conn.Close()
+			return nil, ErrHelperIncompatible
+		}
+		sequence, err := client.grantLicense(ctx, run, hello.Challenge, "start")
+		if err != nil {
+			conn.Close()
+			return nil, err
+		}
+		go client.syncLicense(run, sequence)
+	}
 	return client, nil
 }
 
@@ -78,17 +94,19 @@ func (c *controlClient) call(ctx context.Context, req frame) (frame, error) {
 	_ = c.conn.SetDeadline(deadline)
 	// Cancelling a pending request invalidates the whole lease, rather than
 	// leaving a late response to be mistaken for the next request.
-	stop := context.AfterFunc(ctx, func() { c.conn.Close() })
+	stop := context.AfterFunc(ctx, c.close)
 	defer stop()
 	req.Version, req.Token = ProtocolVersion, c.token
 	if err := writeFrame(c.conn, req); err != nil {
+		c.close()
 		return res, err
 	}
 	if err := readFrame(c.reader, &res); err != nil {
+		c.close()
 		return res, err
 	}
 	if res.Version != ProtocolVersion || res.Type != req.Type {
-		_ = c.conn.Close()
+		c.close()
 		return res, errors.New("capture: invalid helper response")
 	}
 	if res.Error != "" {
@@ -97,12 +115,21 @@ func (c *controlClient) call(ctx context.Context, req frame) (frame, error) {
 	return res, nil
 }
 
+func (c *controlClient) close() {
+	c.once.Do(func() {
+		if c.done != nil {
+			close(c.done)
+		}
+		_ = c.conn.Close()
+	})
+}
+
 // HelperAvailable performs a bounded authenticated handshake without changing
 // any system state. Installation is intentionally separate from app startup.
 func HelperAvailable(ctx context.Context) error {
 	c, err := dialControl(ctx, SocketPath(os.Getuid()), 0)
 	if err == nil {
-		c.conn.Close()
+		c.close()
 	}
 	return err
 }

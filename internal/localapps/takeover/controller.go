@@ -169,6 +169,16 @@ func (c *Controller) monitor(ctx context.Context, run localapps.SystemCapture) {
 	}
 }
 func (c *Controller) Stop() {
+	c.cancelCapture()
+	go c.stop()
+}
+
+func (c *Controller) StopAndWait() error {
+	c.cancelCapture()
+	return c.stop()
+}
+
+func (c *Controller) cancelCapture() {
 	c.mu.Lock()
 	if c.cancel != nil {
 		c.cancel()
@@ -176,7 +186,6 @@ func (c *Controller) Stop() {
 	c.status.Busy = true
 	c.mu.Unlock()
 	c.notify()
-	go c.stop()
 }
 func (c *Controller) stop() error {
 	c.operation.Lock()

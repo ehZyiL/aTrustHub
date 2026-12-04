@@ -239,6 +239,10 @@ func (m *Manager) Start(p model.LocalApp, proxyAddress string, connections ...Co
 // the launch barrier in the background. UI rendering and VPN cancellation do
 // not wait on systemd or privileged helper responses.
 func (m *Manager) StartCapture(p model.LocalApp, dial DialFunc, active func() bool, configs ...CaptureConfig) error {
+	return m.StartCaptureContext(context.Background(), p, dial, active, configs...)
+}
+
+func (m *Manager) StartCaptureContext(parent context.Context, p model.LocalApp, dial DialFunc, active func() bool, configs ...CaptureConfig) error {
 	p.Normalize()
 	if err := p.Validate(); err != nil {
 		return err
@@ -258,7 +262,7 @@ func (m *Manager) StartCapture(p model.LocalApp, dial DialFunc, active func() bo
 		m.mu.Unlock()
 		return errors.New("此项目已经启动")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	r := &run{view: View{ID: p.ID, PointID: p.PointID, Mode: p.Mode, Starting: true, Observed: true}, cancel: cancel, setupDone: make(chan struct{}), active: active}
 	m.runs[p.ID] = r
 	m.mu.Unlock()

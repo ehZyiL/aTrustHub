@@ -640,14 +640,66 @@ func TestQuitConfirmationCanBeCancelled(t *testing.T) {
 	if err := tt.Click("退出 " + appName); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("退出会断开所有隧道") || !tt.HasText("确认退出") {
-		t.Fatal("退出确认应展示退出影响和确认按钮")
+	// 什么都没在跑时不该声称会断开隧道：那只是吓人，不是事实。
+	if !tt.HasText("当前没有正在运行的连接") || !tt.HasText("确认退出") {
+		t.Fatal("空闲时的退出确认应只说明没有连接在运行")
+	}
+	if tt.HasText("退出会断开") {
+		t.Fatal("空闲时不该出现断开隧道的说法")
+	}
+	// 全新安装没有任何接入点，别安慰"已保存的接入点不会丢失"。
+	if tt.HasText("已保存的") {
+		t.Fatal("没有保存过接入点时不该提已保存的配置")
 	}
 	if err := tt.Click("取消"); err != nil {
 		t.Fatal(err)
 	}
 	if a.quitAsk || a.quitRequested.Load() || !a.settings.open {
 		t.Fatal("取消退出后应留在原页面")
+	}
+}
+
+// 有连接在跑时，退出确认要把真正会被打断的东西写清楚。
+func TestQuitConfirmationNamesRunningWork(t *testing.T) {
+	a := layoutApp(t)
+	a.openSettingsAt(settingAbout)
+	tt := ui.NewTester(a.view, 900, 640)
+	if err := tt.Click("退出 " + appName); err != nil {
+		t.Fatal(err)
+	}
+	texts := strings.Join(tt.Texts(), "|")
+	for _, want := range []string{"退出会断开", "1 个接入点在线"} {
+		if !strings.Contains(texts, want) {
+			t.Errorf("退出确认缺少 %q：%s", want, texts)
+		}
+	}
+}
+
+// 授权门禁锁定时任何业务都还没启动：退出确认要说明"下次还要重新授权"，
+// 而不是"断开隧道"。
+func TestQuitConfirmationUnderLicenseGate(t *testing.T) {
+	a := testApp(t)
+	// 和真实装配一致：desktopAuth 存在但没有运行许可，业务被门禁锁住。
+	a.desktopAuth = newDesktopAuthorization("invalid-embedded-config", nil)
+	a.quitAsk = true
+	tt := ui.NewTester(a.view, 720, 520)
+	tt.Frame()
+	texts := strings.Join(tt.Texts(), "|")
+	if !strings.Contains(texts, "退出后需要重新登录并取得授权") {
+		t.Errorf("门禁状态下的退出说明不对：%s", texts)
+	}
+	if strings.Contains(texts, "退出会断开") {
+		t.Errorf("门禁状态下不该声称断开隧道：%s", texts)
+	}
+	if strings.Contains(texts, "已保存的") {
+		t.Errorf("没有接入点时不该提已保存的配置：%s", texts)
+	}
+
+	// 已经有接入点时，"已保存的 N 个接入点不会丢失"才是有效信息。
+	a.cfg.Points = append(a.cfg.Points, model.AccessPoint{ID: "saved", Name: "公司主网关"})
+	tt.Frame()
+	if texts := strings.Join(tt.Texts(), "|"); !strings.Contains(texts, "已保存的 1 个接入点与配置不会丢失") {
+		t.Errorf("有接入点时应当说明配置会保留：%s", texts)
 	}
 }
 

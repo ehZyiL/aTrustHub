@@ -61,3 +61,21 @@ func TestSettingsRejectShortLANPassword(t *testing.T) {
 		t.Fatalf("rejected settings leaked to the store: listen host = %q", got)
 	}
 }
+
+func TestLicenseSettingsOnlyAcceptLoopbackProxyAddress(t *testing.T) {
+	a := testApp(t)
+	a.desktopAuth = &desktopAuthorization{}
+	a.openSettings()
+	a.settings.aggregate = false
+	a.settings.host = "0.0.0.0"
+	a.settings.proxyPass = "0123456789abcdef"
+	a.saveSettings()
+	if a.settings.err == "" || a.store.Config().Settings.ListenHost != "127.0.0.1" {
+		t.Fatal("licensed desktop accepted a LAN proxy listener")
+	}
+	a.settings.host = "127.0.0.1"
+	a.saveSettings()
+	if a.settings.err != "" || a.settings.host != "127.0.0.1" || a.settingsDirty() {
+		t.Fatal("licensed desktop did not save the numeric loopback address")
+	}
+}

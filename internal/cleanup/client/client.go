@@ -15,6 +15,7 @@ import (
 	"github.com/ehzyil/connect-hub/internal/cleanup/contract"
 	"github.com/ehzyil/connect-hub/internal/cleanup/taskio"
 	"github.com/ehzyil/connect-hub/internal/components"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
 
 type Process interface {
@@ -23,10 +24,11 @@ type Process interface {
 }
 type Launcher func(string, []string, bool) (Process, error)
 type Options struct {
-	Executable string
-	DataDir    string
-	Launch     Launcher // Test seam. Production uses a hidden process or UAC.
-	Probe      func(context.Context, string) error
+	Executable  string
+	DataDir     string
+	Launch      Launcher // Test seam. Production uses a hidden process or UAC.
+	Probe       func(context.Context, string) error
+	SignLicense func(context.Context, hublicense.Challenge, string) (hublicense.Proof, error)
 }
 type Client struct{ options Options }
 
@@ -261,7 +263,10 @@ func (c *Client) Run(ctx context.Context, request contract.Request, publish func
 				lastLease = time.Now()
 			}
 			if !handshake && process != nil {
-				var hello components.Hello
+				var hello struct {
+					components.Hello
+					Challenge *hublicense.Challenge `json:"licenseChallenge,omitempty"`
+				}
 				e := taskio.Read(dir, "hello.json", &hello)
 				if e == nil {
 					e = hello.Check(contract.Capability)
@@ -269,8 +274,24 @@ func (c *Client) Run(ctx context.Context, request contract.Request, publish func
 						request.InstanceID = hello.InstanceID
 						cursor = components.Cursor{InstanceID: hello.InstanceID, RequestID: request.RequestID}
 						s.Component.InstanceID = hello.InstanceID
-						e = taskio.Write(dir, "request.json", request)
-						handshake = e == nil
+						if c.options.SignLicense != nil {
+							if hello.Challenge == nil {
+								e = errors.New("清理组件未提供许可挑战")
+							} else {
+								var proof hublicense.Proof
+								proof, e = c.options.SignLicense(ctx, *hello.Challenge, "cleanup.run")
+								if e != nil && ctx.Err() == nil && request.Operation == contract.Restore {
+									request.LicenseProof = nil
+									e = nil
+								} else if e == nil {
+									request.LicenseProof = &proof
+								}
+							}
+						}
+						if e == nil {
+							e = taskio.Write(dir, "request.json", request)
+							handshake = e == nil
+						}
 					}
 				}
 				if e != nil && !os.IsNotExist(e) {

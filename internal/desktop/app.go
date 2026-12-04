@@ -9,6 +9,7 @@ import (
 	"github.com/ehzyil/connect-hub/internal/accesslog"
 	"github.com/ehzyil/connect-hub/internal/appcore"
 	"github.com/ehzyil/connect-hub/internal/library"
+	"github.com/ehzyil/connect-hub/internal/license"
 	"github.com/ehzyil/connect-hub/internal/localapps"
 	"github.com/ehzyil/connect-hub/internal/localapps/takeover"
 	"github.com/ehzyil/connect-hub/internal/model"
@@ -42,6 +43,7 @@ const appBuild = "0.2.2"
 var embeddedAppIcon = appresources.IconPNG
 
 type app struct {
+	desktopAuth        *desktopAuthorization
 	win                *mygo.Window
 	store              *store.Store
 	mgr                *vpn.Manager
@@ -130,6 +132,7 @@ type app struct {
 	// sysProxyOn is whether the app turned the system proxy on. Read by the state
 	// ticker and written by the UI thread, so it is atomic.
 	sysProxyOn atomic.Bool
+	sysProxyMu sync.Mutex
 	// captureRestored 表示启动后已经试过按记住的接管方式恢复；重试由 3 秒 tick 驱动，
 	// 入口一旦监听就不再重复写系统设置。
 	captureRestored bool
@@ -359,7 +362,7 @@ func newApp() (*app, error) {
 			return nil, err
 		}
 	}
-	st, err := store.Open(dir, secrets)
+	st, err := store.OpenWithOptions(dir, secrets, store.OpenOptions{LoopbackProxyOnly: desktopLicenseBuild != ""})
 	if err != nil {
 		return nil, err
 	}
@@ -374,6 +377,7 @@ func newApp() (*app, error) {
 		// listener without credentials) is reported in start(), not swallowed.
 		loadWarnings: st.Warnings(),
 	}
+	a.desktopAuth = newDesktopAuthorization(desktopLicenseBuild, keychainSecrets{})
 	logPath := os.Getenv("EASYCONNECT_LOG")
 	if logPath == "" {
 		logPath = filepath.Join(dir, "app.log")
@@ -409,17 +413,25 @@ func newApp() (*app, error) {
 	a.tunWanted.Store(a.cfg.Settings.TunEnabled)
 	a.bus.Add("app", fmt.Sprintf("Connect Hub %s 启动，数据目录 %s", appBuild, dir))
 	sessionStates := vpn.NewFileSessionStates(dir)
+	worker := vpn.WorkerOptions{}
+	if a.desktopAuth != nil {
+		worker.RunLicense = func() *license.DesktopRun { return a.desktopAuth.live.Load() }
+	}
 	a.mgr = vpn.NewManagerWithOptions(
-		vpn.NewProtocolConnector(vpn.ZJUOptions{
+		vpn.NewProtocolConnectorWithWorker(vpn.ZJUOptions{
 			DataDir:       dir,
 			SessionStates: sessionStates,
 			Debug:         os.Getenv("EASYCONNECT_DEBUG") != "",
-		}, a.relayConnector()),
+		}, worker, a.relayConnector()),
 		a.credentials,
 		a.bus,
 		// 接入点状态变化也是事件源：合并到 33ms 一帧，交互路径另走即时。
 		a.invalidateCoalesced,
-		vpn.ManagerOptions{SessionStates: sessionStates, AccessObserver: accesslog.New("")},
+		vpn.ManagerOptions{
+			SessionStates: sessionStates, AccessObserver: accesslog.New(""),
+			RequireWorkAuthorization: a.desktopAuth != nil,
+			WorkAdmission:            a.desktopBusinessAllowed,
+		},
 	)
 	a.mgr.Apply(a.cfg)
 	a.setupLANShare()

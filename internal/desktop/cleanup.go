@@ -2,11 +2,13 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"runtime"
 
 	cleanupclient "github.com/ehzyil/connect-hub/internal/cleanup/client"
 	"github.com/ehzyil/connect-hub/internal/cleanup/contract"
 	"github.com/ehzyil/connect-hub/internal/components"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
 
 type cleanupState struct {
@@ -27,12 +29,40 @@ func (a *app) startCleanup(request contract.Request) {
 	if s.busy || a.quitRequested.Load() {
 		return
 	}
+	licensedCleanup := a.desktopFeatureAllowed("cleanup.run")
+	if !licensedCleanup && request.Operation != contract.Restore {
+		s.view.Component.Detail = "当前许可不包含清理功能"
+		return
+	}
+	taskContext := context.Background()
+	if a.desktopAuth != nil && licensedCleanup {
+		var err error
+		taskContext, err = a.desktopComponentContext(taskContext)
+		if err != nil {
+			s.view.Component.Detail = "桌面许可当前不可用"
+			return
+		}
+	}
 	if (request.Operation == contract.Apply || request.Operation == contract.Restore) && a.hasActiveWork() {
 		s.view.Component.Detail = "请先断开 VPN 并关闭网络接管，再执行清理或恢复"
 		return
 	}
 	if s.task == nil {
-		s.task = cleanupclient.NewTaskController(cleanupclient.New(cleanupclient.Options{DataDir: a.dir}), a.invalidateCoalesced)
+		options := cleanupclient.Options{DataDir: a.dir}
+		if a.desktopAuth != nil && licensedCleanup {
+			options.SignLicense = func(ctx context.Context, challenge hublicense.Challenge, feature string) (hublicense.Proof, error) {
+				if err := ctx.Err(); err != nil {
+					return hublicense.Proof{}, err
+				}
+				run := a.desktopAuth.live.Load()
+				if run == nil || !a.desktopBusinessAllowed() {
+					return hublicense.Proof{}, errors.New("桌面许可当前不可用")
+				}
+				proof, _, err := run.SignComponent(challenge, feature)
+				return proof, err
+			}
+		}
+		s.task = cleanupclient.NewTaskController(cleanupclient.New(options), a.invalidateCoalesced)
 	}
 	if request.Operation == contract.Apply {
 		request.ScanDir = s.scanDir
@@ -50,7 +80,7 @@ func (a *app) startCleanup(request contract.Request) {
 		_ = cleanupclient.Discard(s.scanDir)
 		s.scanDir = ""
 	}
-	if !s.task.Start(context.Background(), request) {
+	if !s.task.Start(taskContext, request) {
 		return
 	}
 	s.busy = true

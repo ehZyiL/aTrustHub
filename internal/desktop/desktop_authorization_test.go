@@ -1,0 +1,164 @@
+package desktop
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/ehzyil/connect-hub/internal/license"
+	"github.com/ehzyil/connect-hub/internal/store"
+)
+
+func TestDesktopAuthorizationBuildConfig(t *testing.T) {
+	ordinary := &app{desktopAuth: newDesktopAuthorization("", nil)}
+	if ordinary.desktopAuth != nil || !ordinary.desktopBusinessAllowed() {
+		t.Fatal("unconfigured development build lost its normal startup path")
+	}
+	malformed := &app{desktopAuth: newDesktopAuthorization("invalid-embedded-config", nil)}
+	if malformed.desktopAuth == nil || malformed.desktopBusinessAllowed() || malformed.desktopAuth.view.Load().canLogin {
+		t.Fatal("malformed embedded config did not fail closed")
+	}
+	malformed.desktopAuth.loop(func(license.DesktopRunState) { t.Fatal("invalid config changed authorization") }, func() {})
+}
+
+func TestDesktopRunFeatureAdmission(t *testing.T) {
+	active := license.DesktopRunView{State: license.DesktopRunActive, Features: []string{"desktop.use", "relay.join"}}
+	if !desktopRunAllows(active, "desktop.use") || !desktopRunAllows(active, "relay.join") {
+		t.Fatal("active licensed features were denied")
+	}
+	if desktopRunAllows(active, "relay.share") {
+		t.Fatal("unlicensed feature was admitted")
+	}
+	active.Features = []string{"relay.share"}
+	if desktopRunAllows(active, "desktop.use") {
+		t.Fatal("runtime without desktop.use was admitted")
+	}
+	active.State = license.DesktopRunDegraded
+	if desktopRunAllows(active, "relay.share") {
+		t.Fatal("degraded runtime admitted new work")
+	}
+	active.State = license.DesktopRunRevoking
+	if desktopRunAllows(active, "desktop.use") {
+		t.Fatal("revoked runtime admitted new work")
+	}
+}
+
+func TestDesktopAuthorizationCancelsBrowserLogin(t *testing.T) {
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := x509.MarshalPKIXPublicKey(&privateKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"issuer": "https://auth.example.test", "clientId": "desktop-client", "build": 42,
+		"publicKeys": []string{string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: key}))},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := newDesktopAuthorization(base64.RawURLEncoding.EncodeToString(raw), store.NewMemorySecrets())
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	auth.open = func(ctx context.Context, _ string) error {
+		close(started)
+		<-ctx.Done()
+		close(canceled)
+		return ctx.Err()
+	}
+	updates := make(chan struct{}, 1)
+	go auth.loop(func(state license.DesktopRunState) {
+		t.Errorf("browser login attempt changed authorization to %v", state)
+	}, func() {
+		select {
+		case updates <- struct{}{}:
+		default:
+		}
+	})
+	t.Cleanup(func() {
+		auth.cancel()
+		select {
+		case <-auth.done:
+		case <-time.After(3 * time.Second):
+			t.Error("desktop authorization loop did not exit")
+		}
+	})
+	awaitLogin := func() {
+		deadline := time.NewTimer(3 * time.Second)
+		defer deadline.Stop()
+		for !auth.view.Load().canLogin {
+			select {
+			case <-updates:
+			case <-deadline.C:
+				t.Fatal("desktop authorization did not return to login")
+			}
+		}
+	}
+	awaitLogin()
+	auth.submit(desktopAuthLogin)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("browser login never started")
+	}
+	auth.submit(desktopAuthSignOut)
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("browser login was not canceled")
+	}
+	awaitLogin()
+}
+
+// 授权页是未授权时唯一的窗口内容：换行、页脚和卡片在小窗口里也不能越界，
+// 否则「退出应用」或「打开数据目录」会被裁掉，用户连退路都没有。
+func TestDesktopAuthPageFitsWindow(t *testing.T) {
+	a := &app{dir: t.TempDir(), desktopAuth: newDesktopAuthorization("invalid-embedded-config", nil)}
+	for _, size := range []struct{ w, h int }{{720, 520}, {880, 560}, {1180, 820}} {
+		tt := ui.NewTester(a.view, size.w, size.h)
+		tt.Frame()
+		for _, label := range []string{"桌面授权", "退出应用", "打开数据目录看日志"} {
+			r, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("%dx%d: 找不到 %q", size.w, size.h, label)
+			}
+			if r.X < 0 || r.Y < 0 || r.X+r.W > float32(size.w)+0.5 || r.Y+r.H > float32(size.h)+0.5 {
+				t.Fatalf("%dx%d: %q 越界 rect=%+v", size.w, size.h, label, r)
+			}
+		}
+		if !tt.HasText("此安装包的授权配置无效。请联系管理员获取新的安装包。") {
+			t.Fatalf("%dx%d: 授权提示缺失", size.w, size.h)
+		}
+	}
+}
+
+// 打开数据目录是排查入口，只该在失败状态出现：等待审批、已授权这些正常
+// 流程里摆一个「看日志」的按钮，会让人以为出了没人说的问题。
+func TestDesktopAuthPageDiagnosticsOnlyOnFailure(t *testing.T) {
+	a := &app{dir: t.TempDir(), desktopAuth: newDesktopAuthorization("invalid-embedded-config", nil)}
+	ordinary := desktopAuthView{state: license.DesktopRunLocked, message: "此设备等待管理员审批。审批通过后会自动继续。", canLogin: true, canRetry: true}
+	a.desktopAuth.view.Store(&ordinary)
+	tt := ui.NewTester(a.view, 880, 560)
+	tt.Frame()
+	if tt.HasText("打开数据目录看日志") {
+		t.Fatal("正常流程不该出现排查入口")
+	}
+	failed := ordinary
+	failed.diagnostic = true
+	failed.message = "无法完成授权检查。请检查网络连接或重试。"
+	a.desktopAuth.view.Store(&failed)
+	tt.Frame()
+	if !tt.HasText("打开数据目录看日志") {
+		t.Fatal("失败状态应当保留排查入口")
+	}
+}

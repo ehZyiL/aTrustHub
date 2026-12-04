@@ -10,12 +10,16 @@ import (
 	"time"
 
 	"github.com/ehzyil/connect-hub/internal/capture"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
+
+var desktopLicenseBuild string
 
 func run() error {
 	uid := flag.Int("uid", -1, "authorized desktop user UID")
 	recoverOnly := flag.Bool("recover", false, "recover owned resources and exit")
 	protocolVersion := flag.Bool("protocol-version", false, "print the capture helper protocol version")
+	authorizationRequired := flag.Bool("authorization-required", false, "report whether desktop licence trust is embedded")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return fmt.Errorf("unexpected helper arguments")
@@ -24,7 +28,21 @@ func run() error {
 		fmt.Println(capture.ProtocolVersion)
 		return nil
 	}
-	s, err := capture.NewService(*uid)
+	if *authorizationRequired {
+		if *uid != -1 || *recoverOnly {
+			return fmt.Errorf("unexpected helper arguments")
+		}
+		return reportAuthorizationRequired()
+	}
+	var trust *hublicense.Trust
+	if !*recoverOnly {
+		var err error
+		trust, err = embeddedTrust()
+		if err != nil {
+			return err
+		}
+	}
+	s, err := capture.NewLicensedService(*uid, trust)
 	if err != nil {
 		return err
 	}

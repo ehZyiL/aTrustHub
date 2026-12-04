@@ -22,7 +22,7 @@ func (a *app) showWindow() {
 // either way.
 func (a *app) lanShareFromTray() {
 	a.showWindow()
-	if a.win == nil || a.win.IsDestroyed() {
+	if !a.desktopBusinessAllowed() || a.win == nil || a.win.IsDestroyed() {
 		return
 	}
 	a.win.Update(func() { a.openLANShare() })

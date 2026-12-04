@@ -35,6 +35,9 @@ func (a *app) releaseLostSystemProxy() bool {
 	// aggregate port was changed). That is not a third party, and leaving the
 	// registry on a dead port would cut the machine off: re-point it instead.
 	if address, ok := systemProxyJournalInstalled(a.dir); ok && systemProxyOwnedFn(address) {
+		if !a.desktopBusinessAllowed() {
+			return false
+		}
 		if err := applySystemProxyFn(a.systemProxyAddress(), true); err == nil {
 			return false
 		}

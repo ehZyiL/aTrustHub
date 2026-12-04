@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/relay/ctxlock"
 	"github.com/ehzyil/connect-hub/internal/relay/discovery"
 	discoverycontract "github.com/ehzyil/connect-hub/internal/relay/discovery/contract"
 )
@@ -21,8 +22,9 @@ import (
 // and browsing work. Constructing it opens no sockets and starts no process.
 type DiscoveryRuntime struct {
 	mu           sync.Mutex
-	writeMu      sync.Mutex
+	writeMu      ctxlock.Mutex
 	executable   string
+	license      LicenseSource
 	verified     bool
 	logf         func(string, ...any)
 	onChange     func(discoverycontract.Status)
@@ -31,6 +33,7 @@ type DiscoveryRuntime struct {
 	stdin        io.WriteCloser
 	ready        chan struct{}
 	readyErr     error
+	starting     *discoveryLaunch
 	procDone     chan struct{}
 	procErr      error
 	retiring     bool
@@ -44,11 +47,23 @@ type DiscoveryRuntime struct {
 	seq          atomic.Uint64
 }
 
+type discoveryLaunch struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+	err    error
+}
+
+var errDiscoveryStopped = errors.New("发现组件已退出，请重新开启发现")
+
 func NewDiscoveryRuntime(executable string, logf func(string, ...any), onChange func(discoverycontract.Status), emit func(discoverycontract.Snapshot)) *DiscoveryRuntime {
+	return NewDiscoveryRuntimeWithLicense(executable, logf, onChange, emit, nil)
+}
+
+func NewDiscoveryRuntimeWithLicense(executable string, logf func(string, ...any), onChange func(discoverycontract.Status), emit func(discoverycontract.Snapshot), source LicenseSource) *DiscoveryRuntime {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &DiscoveryRuntime{executable: executable, logf: logf, onChange: onChange, emit: emit,
+	return &DiscoveryRuntime{executable: executable, logf: logf, onChange: onChange, emit: emit, license: source,
 		acks: make(map[uint64]chan event), status: discoverycontract.Status{State: discoverycontract.StatusIdle}}
 }
 
@@ -110,7 +125,7 @@ func (b *DiscoveryBrowser) Start(ifaces []discoverycontract.Interface) error {
 }
 
 func (b *DiscoveryBrowser) Refresh() error {
-	return b.runtime.sendIfRunning(command{Operation: "browse-refresh"}, true)
+	return b.runtime.sendRunning(command{Operation: "browse-refresh"}, true)
 }
 
 func (b *DiscoveryBrowser) Snapshot() discoverycontract.Snapshot {
@@ -164,130 +179,150 @@ func (r *DiscoveryRuntime) setStatus(status discoverycontract.Status) {
 	}
 }
 
-func (r *DiscoveryRuntime) ensure() error {
+func (r *DiscoveryRuntime) ensure(ctx context.Context) error {
 	for {
 		r.mu.Lock()
-		if r.cmd != nil {
-			if r.retiring {
-				previousDone := r.procDone
-				r.mu.Unlock()
-				if previousDone == nil {
-					continue
-				}
-				select {
-				case <-previousDone:
-					continue
-				case <-time.After(5 * time.Second):
-					return errors.New("发现组件退出超时")
-				}
-			}
-			ready := r.ready
+		if r.pubClosed && r.browseClosed {
 			r.mu.Unlock()
-			if ready == nil {
-				return nil
-			}
-			select {
-			case <-ready:
-				r.mu.Lock()
-				err := r.readyErr
-				r.mu.Unlock()
-				return err
-			case <-time.After(8 * time.Second):
-				return errors.New("发现组件启动超时")
-			}
+			return errDiscoveryStopped
 		}
-		if r.procDone != nil {
-			previousDone := r.procDone
+		launch := r.starting
+		if launch == nil && r.cmd != nil && !r.retiring {
+			r.mu.Unlock()
+			return nil
+		}
+		if launch == nil && r.procDone != nil {
+			done := r.procDone
 			select {
-			case <-previousDone:
+			case <-done:
 			default:
 				r.mu.Unlock()
 				select {
-				case <-previousDone:
+				case <-done:
 					continue
-				case <-time.After(5 * time.Second):
-					return errors.New("发现组件退出超时")
+				case <-ctx.Done():
+					return ctx.Err()
 				}
 			}
 		}
-		if r.executable == "" {
-			r.mu.Unlock()
-			return errors.New("缺少局域网发现组件 connect-hub-relay")
+		if launch == nil {
+			launchCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			launch = &discoveryLaunch{done: make(chan struct{}), cancel: cancel}
+			r.starting = launch
+			go r.start(launchCtx, launch)
 		}
-		if !r.verified {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			probe := newCommandContext(ctx, r.executable, "--protocol-version")
-			out, err := probe.Output()
-			cancel()
-			if err != nil || strings.TrimSpace(string(out)) != ProtocolVersion {
-				r.mu.Unlock()
-				return errors.New("局域网发现组件版本不兼容，请重新安装完整程序")
-			}
-			r.verified = true
-		}
-		cmd := newCommand(r.executable)
-		stdin, err := cmd.StdinPipe()
-		if err != nil {
-			r.mu.Unlock()
-			return err
-		}
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			_ = stdin.Close()
-			r.mu.Unlock()
-			return err
-		}
-		cmd.Stderr = io.Discard
-		if err := cmd.Start(); err != nil {
-			_ = stdin.Close()
-			r.mu.Unlock()
-			return fmt.Errorf("局域网发现组件无法启动：%w", err)
-		}
-		if err := json.NewEncoder(stdin).Encode(startup{Version: ProtocolVersion, Mode: "discovery"}); err != nil {
-			_ = cmd.Process.Kill()
-			_ = stdin.Close()
-			r.mu.Unlock()
-			return err
-		}
-		r.cmd, r.stdin, r.ready, r.readyErr, r.retiring = cmd, stdin, make(chan struct{}), nil, false
-		r.procDone, r.procErr = make(chan struct{}), nil
-		ready := r.ready
-		procDone := r.procDone
 		r.mu.Unlock()
-		go r.readEvents(stdout, ready)
-		go func() {
-			waitErr := cmd.Wait()
-			r.mu.Lock()
-			if r.cmd == cmd {
-				r.cmd, r.stdin = nil, nil
-				r.procErr = waitErr
-				r.retiring = false
-				if r.ready != nil {
-					select {
-					case <-r.ready:
-					default:
-						r.readyErr = waitErr
-						close(r.ready)
-					}
-				}
-				if waitErr != nil && !r.browseClosed {
-					r.browseErr = fmt.Sprintf("发现组件退出异常：%v", waitErr)
-				}
-			}
-			r.mu.Unlock()
-			close(procDone)
-		}()
 		select {
-		case <-ready:
-			r.mu.Lock()
-			err = r.readyErr
-			r.mu.Unlock()
-			return err
-		case <-time.After(5 * time.Second):
-			_ = cmd.Process.Kill()
-			return errors.New("发现组件握手超时")
+		case <-launch.done:
+			return launch.err
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
+}
+
+func (r *DiscoveryRuntime) start(ctx context.Context, launch *discoveryLaunch) {
+	err := r.launch(ctx)
+	launch.cancel()
+	r.mu.Lock()
+	launch.err, r.starting = err, nil
+	close(launch.done)
+	r.mu.Unlock()
+}
+
+func (r *DiscoveryRuntime) launch(ctx context.Context) error {
+	if r.executable == "" {
+		return errors.New("缺少局域网发现组件 connect-hub-relay")
+	}
+	if !r.verified {
+		probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		out, err := newCommandContext(probeCtx, r.executable, "--protocol-version").Output()
+		cancel()
+		if err != nil || strings.TrimSpace(string(out)) != ProtocolVersion {
+			return errors.New("局域网发现组件版本不兼容，请重新安装完整程序")
+		}
+		r.verified = true
+	}
+	cmd := newCommand(r.executable)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return err
+	}
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		return fmt.Errorf("局域网发现组件无法启动：%w", err)
+	}
+	stopStartup := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
+	defer stopStartup()
+	input, output, watchLicense, err := authorizeRelayProcess(ctx, r.license, "discovery", cmd, stdin, stdout)
+	if err == nil {
+		err = encodeRelayCommand(ctx, input, startup{Version: ProtocolVersion, Mode: "discovery"})
+	}
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
+	ready, done := make(chan struct{}), make(chan struct{})
+	r.mu.Lock()
+	r.cmd, r.stdin, r.ready, r.readyErr, r.retiring = cmd, input, ready, nil, false
+	r.procDone, r.procErr = done, nil
+	r.mu.Unlock()
+	watchLicense(done)
+	go r.watchProcess(cmd, output, ready, done)
+	select {
+	case <-ready:
+		if !stopStartup() {
+			return ctx.Err()
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.readyErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *DiscoveryRuntime) watchProcess(cmd *exec.Cmd, output io.Reader, ready, done chan struct{}) {
+	r.readEvents(output, ready)
+	waitErr := cmd.Wait()
+	r.mu.Lock()
+	r.cmd, r.stdin, r.procErr, r.retiring = nil, nil, waitErr, false
+	select {
+	case <-ready:
+	default:
+		r.readyErr = errors.Join(errDiscoveryStopped, waitErr)
+		close(ready)
+	}
+	if r.browseLive && !r.browseClosed {
+		r.browseErr = errDiscoveryStopped.Error()
+		if waitErr != nil {
+			r.browseErr = fmt.Sprintf("发现组件退出异常：%v", waitErr)
+		}
+	}
+	r.browseLive = false
+	cleared := len(r.snapshot.Candidates) != 0
+	r.snapshot.Candidates = nil
+	snapshot, emit := r.snapshot, r.emit
+	status := discoverycontract.Status{State: discoverycontract.StatusIdle, Generation: r.status.Generation}
+	statusChanged := r.status.State != discoverycontract.StatusIdle
+	r.status = status
+	onChange := r.onChange
+	r.mu.Unlock()
+	if cleared && emit != nil {
+		emit(snapshot)
+	}
+	if statusChanged && onChange != nil {
+		onChange(status)
+	}
+	close(done)
 }
 
 func (r *DiscoveryRuntime) readEvents(reader io.Reader, ready chan struct{}) {
@@ -348,40 +383,39 @@ func (r *DiscoveryRuntime) readEvents(reader io.Reader, ready chan struct{}) {
 }
 
 func (r *DiscoveryRuntime) send(c command, waitAck bool) error {
-	if err := r.ensure(); err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	r.mu.Lock()
-	ready := r.ready
-	r.mu.Unlock()
-	return r.sendExisting(ctx, c, ready, waitAck)
-}
-
-// sendContext lets shutdown apply one budget to both the acknowledgement and
-// the process-exit wait instead of stacking independent timeouts.
-func (r *DiscoveryRuntime) sendContext(ctx context.Context, c command, waitAck bool) error {
-	if err := r.ensure(); err != nil {
+	if err := r.ensure(ctx); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	ready := r.ready
-	r.mu.Unlock()
-	return r.sendExisting(ctx, c, ready, waitAck)
+	return r.sendCurrent(ctx, c, waitAck)
 }
 
 func (r *DiscoveryRuntime) sendIfRunning(c command, waitAck bool) error {
-	r.mu.Lock()
-	running := r.cmd != nil && !r.retiring
-	r.mu.Unlock()
-	if !running {
+	err := r.sendRunning(c, waitAck)
+	if errors.Is(err, errDiscoveryStopped) {
 		return nil
 	}
-	return r.send(c, waitAck)
+	return err
 }
 
-func (r *DiscoveryRuntime) sendExisting(ctx context.Context, c command, ready chan struct{}, waitAck ...bool) error {
+func (r *DiscoveryRuntime) sendRunning(c command, waitAck bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	return r.sendCurrent(ctx, c, waitAck)
+}
+
+func (r *DiscoveryRuntime) sendCurrent(ctx context.Context, c command, waitAck bool) error {
+	r.mu.Lock()
+	ready, done, running := r.ready, r.procDone, r.cmd != nil && !r.retiring
+	r.mu.Unlock()
+	if !running {
+		return errDiscoveryStopped
+	}
+	return r.sendExisting(ctx, c, ready, done, waitAck)
+}
+
+func (r *DiscoveryRuntime) sendExisting(ctx context.Context, c command, ready, done <-chan struct{}, waitAck bool) error {
 	if ready != nil {
 		select {
 		case <-ready:
@@ -390,7 +424,7 @@ func (r *DiscoveryRuntime) sendExisting(ctx context.Context, c command, ready ch
 		}
 	}
 	var ack chan event
-	if len(waitAck) != 0 && waitAck[0] {
+	if waitAck {
 		c.ID = r.seq.Add(1)
 		ack = make(chan event, 1)
 		r.mu.Lock()
@@ -398,15 +432,20 @@ func (r *DiscoveryRuntime) sendExisting(ctx context.Context, c command, ready ch
 		r.mu.Unlock()
 		defer func() { r.mu.Lock(); delete(r.acks, c.ID); r.mu.Unlock() }()
 	}
-	r.writeMu.Lock()
+	if err := r.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	stdin := r.stdin
+	current := r.procDone == done && !r.retiring
 	r.mu.Unlock()
-	if stdin == nil {
+	if stdin == nil || !current {
 		r.writeMu.Unlock()
-		return errors.New("发现组件已退出")
+		return errDiscoveryStopped
 	}
-	err := json.NewEncoder(stdin).Encode(c)
+	stop := context.AfterFunc(ctx, func() { _ = stdin.Close() })
+	err := encodeRelayCommand(ctx, stdin, c)
+	stop()
 	r.writeMu.Unlock()
 	if err != nil {
 		return err
@@ -420,6 +459,16 @@ func (r *DiscoveryRuntime) sendExisting(ctx context.Context, c command, ready ch
 			return errors.New(result.Error)
 		}
 		return nil
+	case <-done:
+		select {
+		case result := <-ack:
+			if result.Error != "" {
+				return errors.New(result.Error)
+			}
+			return nil
+		default:
+			return errDiscoveryStopped
+		}
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -427,30 +476,33 @@ func (r *DiscoveryRuntime) sendExisting(ctx context.Context, c command, ready ch
 
 func (r *DiscoveryRuntime) shutdown(ctx context.Context) error {
 	r.mu.Lock()
-	running := r.cmd != nil && !r.retiring
-	retiring := r.retiring
-	done := r.procDone
+	launch := r.starting
 	r.mu.Unlock()
-	if !running {
-		if retiring && done != nil {
-			select {
-			case <-done:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
+	if launch != nil {
+		launch.cancel()
+		select {
+		case <-launch.done:
+		case <-ctx.Done():
+			return ctx.Err()
 		}
+	}
+	r.mu.Lock()
+	running := r.cmd != nil && !r.retiring
+	ready, done := r.ready, r.procDone
+	r.mu.Unlock()
+	if done == nil {
 		return nil
 	}
-	err := r.sendContext(ctx, command{Operation: "shutdown"}, true)
-	if done == nil {
-		return err
+	var err error
+	if running {
+		err = r.sendExisting(ctx, command{Operation: "shutdown"}, ready, done, true)
 	}
 	select {
 	case <-done:
 		r.mu.Lock()
 		waitErr := r.procErr
 		r.mu.Unlock()
-		if err == nil && waitErr != nil {
+		if running && err == nil && waitErr != nil {
 			err = waitErr
 		}
 	case <-ctx.Done():
@@ -465,13 +517,8 @@ func (r *DiscoveryRuntime) shutdown(ctx context.Context) error {
 	return err
 }
 
-func runDiscoveryChild(scanner *bufio.Scanner, out io.Writer) error {
-	var writeMu sync.Mutex
-	write := func(e event) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		return json.NewEncoder(out).Encode(e)
-	}
+func runDiscoveryChild(control *relayChildControl) error {
+	write := control.write
 	logf := func(format string, args ...any) { _ = write(event{Kind: "log", Error: fmt.Sprintf(format, args...)}) }
 	backend := discovery.NewMDNSBackend(logf)
 	pub := discovery.NewPublisher(discovery.PublisherOptions{Backend: backend, Logf: logf,
@@ -489,19 +536,6 @@ func runDiscoveryChild(scanner *bufio.Scanner, out io.Writer) error {
 	if err := write(event{Kind: "ready"}); err != nil {
 		return err
 	}
-	type queued struct {
-		command command
-		err     error
-	}
-	commands := make(chan queued, 8)
-	go func() {
-		for scanner.Scan() {
-			var c command
-			err := json.Unmarshal(scanner.Bytes(), &c)
-			commands <- queued{command: c, err: err}
-		}
-		commands <- queued{command: command{Operation: "shutdown"}}
-	}()
 	var browserLive bool
 	var idleSince time.Time
 	ticker := time.NewTicker(250 * time.Millisecond)
@@ -515,13 +549,18 @@ func runDiscoveryChild(scanner *bufio.Scanner, out io.Writer) error {
 	}
 	for {
 		select {
-		case item := <-commands:
-			c := item.command
+		case <-control.ctx.Done():
+			return nil
+		case item := <-control.commands:
+			c := item.value
 			if item.err != nil {
 				if err := ack(c.ID, item.err); err != nil {
 					return err
 				}
 				continue
+			}
+			if !control.acceptsWork() && (c.Operation == "publish-set" || c.Operation == "browse-start" || c.Operation == "browse-refresh") {
+				return nil
 			}
 			var err error
 			switch c.Operation {
@@ -562,7 +601,7 @@ func runDiscoveryChild(scanner *bufio.Scanner, out io.Writer) error {
 			if !browserLive && pub.Status().State == discoverycontract.StatusIdle {
 				if idleSince.IsZero() {
 					idleSince = time.Now()
-				} else if time.Since(idleSince) >= time.Second && len(commands) == 0 {
+				} else if time.Since(idleSince) >= time.Second && len(control.commands) == 0 {
 					_ = write(event{Kind: "idle"})
 					return nil
 				}

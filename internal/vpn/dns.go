@@ -24,6 +24,11 @@ func (m *Manager) ExchangeCaptureDNS(ctx context.Context, id string, packet []by
 }
 
 func (m *Manager) exchangeDNS(ctx context.Context, id string, packet []byte, capture bool) ([]byte, error) {
+	ctx, _, finish, err := m.authorizedOperation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
 	m.mu.RLock()
 	ep := m.points[id]
 	if ep == nil || ep.state != StateOnline || ep.sess == nil {

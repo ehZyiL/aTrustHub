@@ -30,9 +30,10 @@ import (
 	"github.com/ehzyil/connect-hub/internal/relay/ctxlock"
 	discovery "github.com/ehzyil/connect-hub/internal/relay/discovery/contract"
 	vpncontract "github.com/ehzyil/connect-hub/internal/vpn/contract"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
 
-const ProtocolVersion = "relay-process-v2"
+const ProtocolVersion = "relay-process-v3"
 
 const maxBrokerMessage = contract.MaxSnapshotBytes + (64 << 10)
 
@@ -52,31 +53,35 @@ type startup struct {
 }
 
 type event struct {
-	Pairing      bool                     `json:"pairing,omitempty"`
-	PairView     *contract.PairView       `json:"pairView,omitempty"`
-	PairProgress *contract.PairProgress   `json:"pairProgress,omitempty"`
-	Kind         string                   `json:"kind"`
-	Address      string                   `json:"address,omitempty"`
-	Port         int                      `json:"port,omitempty"`
-	Token        string                   `json:"token,omitempty"`
-	Clients      int                      `json:"clients,omitempty"`
-	Error        string                   `json:"error,omitempty"`
-	ErrorCode    contract.Code            `json:"errorCode,omitempty"`
-	Epoch        uint64                   `json:"epoch,omitempty"`
-	Revision     string                   `json:"revision,omitempty"`
-	Info         *vpncontract.SessionInfo `json:"info,omitempty"`
-	Sequence     uint64                   `json:"sequence,omitempty"`
-	ID           uint64                   `json:"id,omitempty"`
-	Snapshot     *discovery.Snapshot      `json:"snapshot,omitempty"`
-	Status       *discovery.Status        `json:"status,omitempty"`
+	Challenge     *hublicense.Challenge    `json:"challenge,omitempty"`
+	Pairing       bool                     `json:"pairing,omitempty"`
+	PairView      *contract.PairView       `json:"pairView,omitempty"`
+	PairProgress  *contract.PairProgress   `json:"pairProgress,omitempty"`
+	Kind          string                   `json:"kind"`
+	Address       string                   `json:"address,omitempty"`
+	Port          int                      `json:"port,omitempty"`
+	Token         string                   `json:"token,omitempty"`
+	Clients       int                      `json:"clients,omitempty"`
+	Error         string                   `json:"error,omitempty"`
+	LicensePaused bool                     `json:"licensePaused,omitempty"`
+	ErrorCode     contract.Code            `json:"errorCode,omitempty"`
+	Epoch         uint64                   `json:"epoch,omitempty"`
+	Revision      string                   `json:"revision,omitempty"`
+	Info          *vpncontract.SessionInfo `json:"info,omitempty"`
+	Sequence      uint64                   `json:"sequence,omitempty"`
+	ID            uint64                   `json:"id,omitempty"`
+	Snapshot      *discovery.Snapshot      `json:"snapshot,omitempty"`
+	Status        *discovery.Status        `json:"status,omitempty"`
 }
 
 type command struct {
-	PairCommand  *contract.PairCommand   `json:"pairCommand,omitempty"`
-	Operation    string                  `json:"operation"`
-	ID           uint64                  `json:"id,omitempty"`
-	Announcement *discovery.Announcement `json:"announcement,omitempty"`
-	Interfaces   []discovery.Interface   `json:"interfaces,omitempty"`
+	Proof         *hublicense.Proof       `json:"proof,omitempty"`
+	LicensePaused bool                    `json:"licensePaused,omitempty"`
+	PairCommand   *contract.PairCommand   `json:"pairCommand,omitempty"`
+	Operation     string                  `json:"operation"`
+	ID            uint64                  `json:"id,omitempty"`
+	Announcement  *discovery.Announcement `json:"announcement,omitempty"`
+	Interfaces    []discovery.Interface   `json:"interfaces,omitempty"`
 }
 
 type processServer struct {
@@ -128,11 +133,19 @@ func regularFile(path string) bool {
 // Factory returns a ServerFactory that refuses to fall back to an in-process
 // listener when the optional component is missing or incompatible.
 func Factory(executable string) relay.ServerFactory {
+	return FactoryWithLicense(executable, nil)
+}
+
+func FactoryWithLicense(executable string, source LicenseSource) relay.ServerFactory {
+	var history *relay.PeerLicenseHistory
+	if source != nil {
+		history = new(relay.PeerLicenseHistory)
+	}
 	return func(opts relay.ServerOptions) (relay.ServerInstance, error) {
 		if executable == "" {
 			return nil, errors.New("缺少局域网分享组件 connect-hub-relay")
 		}
-		server, err := start(opts, executable)
+		server, err := startWithLicense(opts, executable, source, history)
 		if err != nil {
 			return nil, err
 		}
@@ -141,6 +154,10 @@ func Factory(executable string) relay.ServerFactory {
 }
 
 func start(opts relay.ServerOptions, executable string) (*processServer, error) {
+	return startWithLicense(opts, executable, nil, nil)
+}
+
+func startWithLicense(opts relay.ServerOptions, executable string, source LicenseSource, history *relay.PeerLicenseHistory) (*processServer, error) {
 	startupCtx := opts.StartupContext
 	if startupCtx == nil {
 		startupCtx = context.Background()
@@ -171,7 +188,7 @@ func start(opts relay.ServerOptions, executable string) (*processServer, error) 
 		return nil, err
 	}
 	token := base64.RawURLEncoding.EncodeToString(secret)
-	b := newBroker(listener, token, opts.Source)
+	b := newBroker(listener, token, opts.Source, history)
 	b.devices = opts.DeviceStore
 	b.shareID = opts.ShareID
 	identity, err := relay.EncodeIdentity(opts.Identity)
@@ -201,8 +218,15 @@ func start(opts relay.ServerOptions, executable string) (*processServer, error) 
 		_ = b.Close()
 		return nil, fmt.Errorf("局域网分享组件无法启动：%w", err)
 	}
-	ps := &processServer{cmd: cmd, stdin: stdin, broker: b, events: make(chan event, 8), done: make(chan struct{}), rpc: make(map[uint64]chan event)}
-	go ps.readEvents(stdout)
+	input, output, watchLicense, err := authorizeRelayProcess(startupCtx, source, start.Mode, cmd, stdin, stdout)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = b.Close()
+		return nil, err
+	}
+	ps := &processServer{cmd: cmd, stdin: input, broker: b, events: make(chan event, 8), done: make(chan struct{}), rpc: make(map[uint64]chan event)}
+	go ps.readEvents(output)
 	go ps.wait()
 	// Closing stdin interrupts a blocked startup write. This callback is only
 	// armed during initialization; the running child owns a separate lifetime.
@@ -230,6 +254,7 @@ func start(opts relay.ServerOptions, executable string) (*processServer, error) 
 		}
 		ps.port = e.Port
 		ps.pairing = e.Pairing
+		watchLicense(ps.done)
 		return ps, nil
 	case <-startupCtx.Done():
 		_ = ps.terminate()
@@ -343,29 +368,46 @@ func (p *processServer) sendContext(ctx context.Context, c command) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return json.NewEncoder(p.stdin).Encode(c)
+	return encodeRelayCommand(ctx, p.stdin, c)
 }
 
 // ChildMain is called only by cmd/app-relay. stdin/stdout are the bounded
 // control channel; all byte streams use the authenticated loopback broker.
 func ChildMain(in io.Reader, out io.Writer) error {
+	return ChildMainWithTrust(in, out, nil)
+}
+
+func ChildMainWithTrust(in io.Reader, out io.Writer, trust *hublicense.Trust) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 1024), 64<<10)
 	if !scanner.Scan() {
 		return errors.New("分享进程缺少启动配置")
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	control := &relayChildControl{ctx: ctx, trust: trust, commands: make(chan relayChildCommand, 8), encoder: json.NewEncoder(out)}
+	licensedMode := ""
+	if trust != nil {
+		var err error
+		licensedMode, err = control.authorize(scanner, trust)
+		if err != nil || !scanner.Scan() || !control.acceptsWork() {
+			return hublicense.ErrLicense
+		}
+		go control.guard.Monitor(ctx, cancel)
+	}
 	var cfg startup
-	if err := json.Unmarshal(scanner.Bytes(), &cfg); err != nil || cfg.Version != ProtocolVersion {
+	if err := json.Unmarshal(scanner.Bytes(), &cfg); err != nil || cfg.Version != ProtocolVersion || (trust != nil && cfg.Mode != licensedMode) {
 		return errors.New("分享进程配置无效或版本不兼容")
 	}
+	go control.read(scanner, cfg.Mode, cancel)
 	if cfg.Mode == "import" {
-		return runImportedChild(cfg, scanner, out)
+		return runImportedChild(cfg, control)
 	}
 	if cfg.Mode == "pair" {
-		return runPairChild(cfg, scanner, out)
+		return runPairChild(cfg, control)
 	}
 	if cfg.Mode == "discovery" {
-		return runDiscoveryChild(scanner, out)
+		return runDiscoveryChild(control)
 	}
 	if cfg.Mode != "share" {
 		return errors.New("未知 relay 进程模式")
@@ -383,56 +425,63 @@ func ChildMain(in io.Reader, out io.Writer) error {
 	if cfg.Pairing {
 		devices = remoteDeviceStore{source, cfg.ShareID}
 	}
-	server, err := relay.StartServer(relay.ServerOptions{Identity: identity, Source: source,
+	peerLicense := control.peerLicense()
+	if peerLicense != nil {
+		peerLicense.CheckSequence = source.checkPeerSequence
+	}
+	server, err := relay.StartServer(relay.ServerOptions{StartupContext: ctx, WorkAdmission: control.acceptsWork, PeerLicense: peerLicense, Identity: identity, Source: source,
 		Token: cfg.Token, ShareID: cfg.ShareID, ServerInstanceID: cfg.InstanceID, Port: cfg.Port, DeviceStore: devices})
 	if err != nil {
 		return err
 	}
-	write := func(e event) error { return json.NewEncoder(out).Encode(e) }
+	closeServer := func() error {
+		stopCtx, finish := context.WithTimeout(context.Background(), 3*time.Second)
+		defer finish()
+		return server.Close(stopCtx)
+	}
+	defer closeServer()
+	stopOnCancel := context.AfterFunc(ctx, func() { _ = closeServer() })
+	defer stopOnCancel()
+	write := control.write
 	if err := write(event{Kind: "ready", Address: server.ListenAddress(), Port: server.Port(), Pairing: server.PairingSupported()}); err != nil {
-		_ = server.Close(context.Background())
 		return err
 	}
-	stop := make(chan command, 1)
-	go func() {
-		for scanner.Scan() {
-			var c command
-			if json.Unmarshal(scanner.Bytes(), &c) == nil {
-				stop <- c
-			}
-		}
-		select {
-		case stop <- command{Operation: "stop"}:
-		default:
-		}
-	}()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {
-		case c := <-stop:
+		case <-ctx.Done():
+			return nil
+		case item := <-control.commands:
+			if item.err != nil {
+				continue
+			}
+			c := item.value
 			switch c.Operation {
 			case "pair-control":
 				if c.PairCommand == nil {
 					continue
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-				v, err := server.PairControl(ctx, *c.PairCommand)
+				pairCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+				var v contract.PairView
+				var err error
+				if control.acceptsWork() {
+					v, err = server.PairControl(pairCtx, *c.PairCommand)
+				} else {
+					err = hublicense.ErrLicense
+				}
 				cancel()
 				e := event{Kind: "pair-result", ID: c.ID, PairView: &v}
 				if err != nil {
 					e.Error = err.Error()
 				}
 				if write(e) != nil {
-					_ = server.Close(context.Background())
 					return errors.New("pair control channel closed")
 				}
 			case "revoke":
 				server.RevokeAll()
 			case "stop":
-				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-				err := server.Close(ctx)
-				cancel()
+				err := closeServer()
 				if err != nil {
 					_ = write(event{Kind: "error", Error: err.Error()})
 					return err
@@ -442,7 +491,6 @@ func ChildMain(in io.Reader, out io.Writer) error {
 			}
 		case <-ticker.C:
 			if err := write(event{Kind: "clients", Clients: server.ActiveClients()}); err != nil {
-				_ = server.Close(context.Background())
 				return err
 			}
 		}
@@ -450,6 +498,7 @@ func ChildMain(in io.Reader, out io.Writer) error {
 }
 
 type broker struct {
+	history *relay.PeerLicenseHistory
 	devices contract.DeviceStore
 	shareID string
 	server  *http.Server
@@ -461,15 +510,16 @@ type broker struct {
 	done    chan struct{}
 }
 
-func newBroker(ln net.Listener, token string, source contract.Source) *broker {
+func newBroker(ln net.Listener, token string, source contract.Source, history *relay.PeerLicenseHistory) *broker {
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &broker{ln: ln, token: token, source: source, streams: newStreamGroup(), cancel: cancel, done: make(chan struct{})}
+	b := &broker{ln: ln, token: token, source: source, history: history, streams: newStreamGroup(), cancel: cancel, done: make(chan struct{})}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", b.health)
 	mux.HandleFunc("/snapshot", b.snapshot)
 	mux.HandleFunc("/dns", b.dns)
 	mux.HandleFunc("/dial", b.dial)
 	mux.HandleFunc("/devices", b.deviceRecords)
+	mux.HandleFunc("/peer-sequence", b.peerSequence)
 	b.server = &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: time.Second, MaxHeaderBytes: 8 << 10,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { _ = b.server.Serve(ln) }()

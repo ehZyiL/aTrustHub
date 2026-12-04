@@ -14,6 +14,7 @@ import (
 	"github.com/ehzyil/connect-hub/internal/cleanup/contract"
 	"github.com/ehzyil/connect-hub/internal/cleanup/taskio"
 	"github.com/ehzyil/connect-hub/internal/components"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
 
 type Emit func(string, contract.Update) error
@@ -22,6 +23,21 @@ type TaskHandler func(context.Context, string, contract.Request, Emit) (contract
 // ServeTask serves exactly one operation then exits. It never terminates an
 // in-progress mutation on cancellation: the handler owns its safe checkpoints.
 func ServeTask(dir string, handle TaskHandler) error {
+	return serveTask(dir, nil, false, handle)
+}
+
+func ServeLicensedTask(dir string, trust *hublicense.Trust, handle TaskHandler) error {
+	if trust == nil {
+		return hublicense.ErrLicense
+	}
+	return serveTask(dir, trust, false, handle)
+}
+
+func ServeRecoveryTask(dir string, handle TaskHandler) error {
+	return serveTask(dir, nil, true, handle)
+}
+
+func serveTask(dir string, trust *hublicense.Trust, recoveryOnly bool, handle TaskHandler) error {
 	if err := taskio.ValidateDir(dir); err != nil {
 		return err
 	}
@@ -29,7 +45,19 @@ func ServeTask(dir string, handle TaskHandler) error {
 	if err != nil {
 		return err
 	}
-	hello := components.Hello{Version: components.Version, InstanceID: id, Capabilities: []string{contract.Capability}}
+	hello := struct {
+		components.Hello
+		Challenge *hublicense.Challenge `json:"licenseChallenge,omitempty"`
+	}{Hello: components.Hello{Version: components.Version, InstanceID: id, Capabilities: []string{contract.Capability}}}
+	var guard *hublicense.Guard
+	if trust != nil {
+		guard = hublicense.NewGuard(trust, "cleanup", id, "cleanup.run")
+		challenge, challengeErr := guard.Challenge()
+		if challengeErr != nil {
+			return challengeErr
+		}
+		hello.Challenge = &challenge
+	}
 	if err = taskio.Write(dir, "hello.json", hello); err != nil {
 		return err
 	}
@@ -53,6 +81,20 @@ func ServeTask(dir string, handle TaskHandler) error {
 	}
 	if req.InstanceID != id {
 		return errors.New("清理实例不匹配")
+	}
+	if recoveryOnly && (req.Operation != contract.Restore || !filepath.IsAbs(req.BackupRoot) ||
+		!TrustedRecovery(filepath.Join(req.BackupRoot, req.BackupID, "manifest.json"))) {
+		return hublicense.ErrLicense
+	}
+	if guard != nil {
+		if req.LicenseProof != nil {
+			if guard.Accept(*req.LicenseProof) != nil {
+				return hublicense.ErrLicense
+			}
+		} else if req.Operation != contract.Restore || !filepath.IsAbs(req.BackupRoot) ||
+			!TrustedRecovery(filepath.Join(req.BackupRoot, req.BackupID, "manifest.json")) {
+			return hublicense.ErrLicense
+		}
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "events.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -98,6 +140,9 @@ func ServeTask(dir string, handle TaskHandler) error {
 		return nil
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), req.Deadline)
+	if guard != nil {
+		go guard.Monitor(ctx, cancel)
+	}
 	done := make(chan struct{})
 	defer func() { cancel(); <-done }()
 	go func() {

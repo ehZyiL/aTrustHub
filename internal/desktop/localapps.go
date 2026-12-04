@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -638,6 +639,9 @@ func (a *app) localProxyFor(pointID string) (string, error) {
 }
 
 func (a *app) startLocalApp(id string) {
+	if !a.desktopBusinessAllowed() {
+		return
+	}
 	p := a.cfg.FindLocalApp(id)
 	if p == nil || a.local == nil {
 		return
@@ -673,7 +677,12 @@ func (a *app) startLocalApp(id string) {
 				}
 				config.Networks, err = localapps.CaptureNetworks(connection.Resources)
 				if err == nil {
-					err = a.local.StartCapture(profile, connection.Dial, connection.Active, config)
+					ctx, authErr := a.desktopComponentContext(context.Background())
+					if authErr != nil {
+						err = authErr
+					} else {
+						err = a.local.StartCaptureContext(ctx, profile, connection.Dial, connection.Active, config)
+					}
 				}
 			}
 		}

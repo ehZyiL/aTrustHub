@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/license"
 	"github.com/ehzyil/connect-hub/internal/model"
 	hubproxy "github.com/ehzyil/connect-hub/internal/proxy"
 	session "github.com/ehzyil/connect-hub/internal/vpn/contract"
@@ -41,6 +42,7 @@ type WorkerOptions struct {
 	UIDExcluded  bool
 	NetworkEpoch uint64
 	DNSServers   []string
+	RunLicense   func() *license.DesktopRun
 }
 
 func workerCommand(options WorkerOptions) (string, []string, error) {
@@ -120,6 +122,13 @@ func NewEasyConnectConnectorWithOptions(options WorkerOptions) Connector {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		var run *license.DesktopRun
+		if options.RunLicense != nil {
+			run = options.RunLicense()
+			if run == nil || run.View().State != license.DesktopRunActive {
+				return nil, ErrWorkAuthorization
+			}
+		}
 		bin, args, err := workerCommand(options)
 		if err != nil {
 			return nil, err
@@ -132,6 +141,9 @@ func NewEasyConnectConnectorWithOptions(options WorkerOptions) Connector {
 		cmd := exec.Command(bin, args...)
 		hideWorkerCmd(cmd)
 		s := &processSession{cmd: cmd, session: model.NewID(), events: make(chan workeripc.Message, 8), done: make(chan struct{}), stopping: make(chan struct{}), dnsPending: make(map[string]chan workeripc.Message), dnsSlots: make(chan struct{}, workeripc.MaxDNSRequests), outgoing: make(chan workerWrite, 32)}
+		if run != nil {
+			s.licenseEvents = make(chan workeripc.Message, 2)
+		}
 		// Lifetime is explicit: the login context expires after authentication.
 		s.cmd.Stderr = io.Discard
 		stdin, err := s.cmd.StdinPipe()
@@ -157,12 +169,22 @@ func NewEasyConnectConnectorWithOptions(options WorkerOptions) Connector {
 				_ = s.Close()
 			}
 		}()
+		var sequence int64
+		if run != nil {
+			sequence, err = s.sendWorkerLicense(ctx, run, "start")
+			if err != nil {
+				return nil, err
+			}
+		}
 		if err := s.send(ctx, workeripc.Message{Type: "start", Config: &workeripc.Config{
 			Server: net.JoinHostPort(point.Server, strconv.Itoa(point.Port)), Username: point.Username, Password: creds.Login,
 			RemoteDNS: point.RemoteDNS, InternalDomains: point.InternalDomains, CertificateSHA256: point.CertificateSHA256,
 			SocksUser: "hub", SocksPassword: password,
 		}}); err != nil {
 			return nil, err
+		}
+		if run != nil {
+			go s.syncWorkerLicense(run, sequence)
 		}
 		for {
 			select {
@@ -214,24 +236,25 @@ func NewEasyConnectConnectorWithOptions(options WorkerOptions) Connector {
 }
 
 type processSession struct {
-	cmd         *exec.Cmd
-	stdin       io.WriteCloser
-	encoder     *json.Encoder
-	outgoing    chan workerWrite
-	session     string
-	events      chan workeripc.Message
-	done        chan struct{}
-	stopping    chan struct{}
-	closeOnce   sync.Once
-	errMu       sync.Mutex
-	err         error
-	info        SessionInfo
-	dialer      proxy.ContextDialer
-	dnsMu       sync.Mutex
-	dnsSequence uint64
-	dnsPending  map[string]chan workeripc.Message
-	dnsSlots    chan struct{}
-	flows       atomic.Pointer[flowDials]
+	cmd           *exec.Cmd
+	stdin         io.WriteCloser
+	encoder       *json.Encoder
+	outgoing      chan workerWrite
+	session       string
+	events        chan workeripc.Message
+	licenseEvents chan workeripc.Message
+	done          chan struct{}
+	stopping      chan struct{}
+	closeOnce     sync.Once
+	errMu         sync.Mutex
+	err           error
+	info          SessionInfo
+	dialer        proxy.ContextDialer
+	dnsMu         sync.Mutex
+	dnsSequence   uint64
+	dnsPending    map[string]chan workeripc.Message
+	dnsSlots      chan struct{}
+	flows         atomic.Pointer[flowDials]
 }
 
 func (s *processSession) configureReady(m workeripc.Message, password string) error {
@@ -347,6 +370,16 @@ func (s *processSession) read(r io.Reader) {
 		if m.Type == "error" {
 			s.setError(errors.New(m.Error))
 			continue
+		}
+		if s.licenseEvents != nil && (m.Type == "license_challenge" || m.Type == "license_ready") {
+			select {
+			case s.licenseEvents <- m:
+				continue
+			default:
+				s.setError(ErrWorkAuthorization)
+				_ = s.cmd.Process.Kill()
+			}
+			break
 		}
 		if m.Type == "dns_result" && ready {
 			s.dnsMu.Lock()

@@ -167,7 +167,7 @@ func TestAutoLoginIsOptInOnLoad(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, _, err := loadConfig(path)
+	cfg, _, err := loadConfig(path, OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,11 +191,66 @@ func TestAutoLoginIsOptInOnLoad(t *testing.T) {
 	if err := saveJSON(path, cfg); err != nil {
 		t.Fatal(err)
 	}
-	again, _, err := loadConfig(path)
+	again, _, err := loadConfig(path, OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !again.Points[0].AutoConnect {
 		t.Error("explicit auto-connect was cleared")
+	}
+}
+
+func TestLoopbackProxyOnlyMigratesConfigAndGuardsWrites(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	old := `{"version":1,"settings":{"listenHost":"0.0.0.0","proxyPassword":"0123456789abcdef","aggregatePort":1099,"autoLoginOptIn":true,"simpleMode":true},"points":[{"id":"gateway","name":"Office","server":"vpn.example.org","username":"alice","socksPort":1100,"autoConnect":true,"inPool":false,"futureField":"keep"}]}`
+	if err := writeFileAtomic(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options := OpenOptions{LoopbackProxyOnly: true}
+	st, err := OpenWithOptions(dir, NewMemorySecrets(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, revision := st.ConfigSnapshot()
+	if cfg.Settings.ListenHost != "127.0.0.1" || cfg.Settings.AggregatePort != 1099 ||
+		len(cfg.Points) != 1 || cfg.Points[0].Server != "vpn.example.org" || !cfg.Points[0].AutoConnect || cfg.Points[0].SocksPort != 1100 {
+		t.Fatal("migration did not keep the existing gateway settings and ports")
+	}
+	if warnings := st.Warnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "0.0.0.0") {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), `"inPool": false`) || !strings.Contains(string(saved), `"futureField": "keep"`) {
+		t.Fatal("listener migration rewrote point settings")
+	}
+	setLAN := func(cfg *model.Config) error {
+		cfg.Settings.ListenHost = "192.0.2.1"
+		return nil
+	}
+	if _, _, err := st.Commit(revision, setLAN); err == nil {
+		t.Fatal("commit accepted a non-loopback address")
+	}
+	if _, err := st.Update(setLAN); err == nil {
+		t.Fatal("update accepted a non-loopback address")
+	}
+	reopened, err := OpenWithOptions(dir, NewMemorySecrets(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.Config().Settings.ListenHost != "127.0.0.1" || len(reopened.Warnings()) != 0 {
+		t.Fatal("the migrated address was not persisted")
+	}
+	for _, configured := range []string{"localhost", "[::1]", "127.0.0.2"} {
+		_, _, err := st.Commit(0, func(cfg *model.Config) error {
+			cfg.Settings.ListenHost = configured
+			return nil
+		})
+		if err == nil || st.Config().Settings.ListenHost != "127.0.0.1" {
+			t.Fatalf("commit did not keep the fixed address for %q", configured)
+		}
 	}
 }

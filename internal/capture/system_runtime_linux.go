@@ -95,7 +95,7 @@ func newSystemRuntime(ctx context.Context, run commandFunc, path, owner string, 
 	if err != nil {
 		return nil, err
 	}
-	life, cancel := context.WithCancel(context.Background())
+	life, cancel := context.WithCancel(ctx)
 	r := &systemRuntime{owner: owner, run: run, path: path, upstream: c.Upstream, dnsAddr: c.DNSAddress, dial: dialer,
 		ctx: life, cancel: cancel, routes: map[netip.Prefix]bool{}, pools: map[string]*systemPool{}, slots: make(chan struct{}, 512),
 		journal: systemJournal{Routes: systemRoutes{routingAllocation: allocation, ID: randomID(), Source: source}, Pools: reservations}}
@@ -207,6 +207,9 @@ func (r *systemRuntime) acquireTarget(addr netip.Addr) (func(), error) {
 }
 
 func (r *systemRuntime) NewConnection(_ context.Context, incoming net.Conn, metadata M.Metadata) error {
+	if !captureAllowsWork(r.ctx) {
+		return net.ErrClosed
+	}
 	select {
 	case r.slots <- struct{}{}:
 		defer func() { <-r.slots }()
@@ -232,6 +235,9 @@ func (r *systemRuntime) NewConnection(_ context.Context, incoming net.Conn, meta
 }
 
 func (r *systemRuntime) NewPacketConnection(_ context.Context, incoming N.PacketConn, metadata M.Metadata) error {
+	if !captureAllowsWork(r.ctx) {
+		return net.ErrClosed
+	}
 	select {
 	case r.slots <- struct{}{}:
 		defer func() { <-r.slots }()

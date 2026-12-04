@@ -141,6 +141,10 @@ type PairAttempt struct {
 }
 
 func StartPairing(ctx context.Context, executable string, target contract.PairTarget, pin string) (contract.PairAttempt, error) {
+	return StartPairingWithLicense(ctx, executable, target, pin, nil)
+}
+
+func StartPairingWithLicense(ctx context.Context, executable string, target contract.PairTarget, pin string, source LicenseSource) (contract.PairAttempt, error) {
 	if executable == "" {
 		return nil, errors.New("缺少分享组件")
 	}
@@ -165,10 +169,16 @@ func StartPairing(ctx context.Context, executable string, target contract.PairTa
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &PairAttempt{cmd: cmd, in: in, updates: make(chan contract.PairProgress, 8), acks: make(chan error, 1), done: make(chan struct{})}
+	input, output, watchLicense, err := authorizeRelayProcess(ctx, source, "pair", cmd, in, outPipe)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, err
+	}
+	p := &PairAttempt{cmd: cmd, in: input, updates: make(chan contract.PairProgress, 8), acks: make(chan error, 1), done: make(chan struct{})}
 	go func() {
 		defer close(p.updates)
-		scan := bufio.NewScanner(outPipe)
+		scan := bufio.NewScanner(output)
 		scan.Buffer(make([]byte, 1024), 32<<10)
 		for scan.Scan() {
 			var e event
@@ -201,6 +211,7 @@ func StartPairing(ctx context.Context, executable string, target contract.PairTa
 		p.Close()
 		return nil, err
 	}
+	watchLicense(p.done)
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -256,43 +267,28 @@ func (p *PairAttempt) Close() error {
 	return nil
 }
 
-func runPairChild(cfg startup, scanner *bufio.Scanner, out io.Writer) error {
+func runPairChild(cfg startup, control *relayChildControl) error {
 	if cfg.PairTarget == nil {
 		return errors.New("pair target missing")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), contract.PairRequestLifetime+contract.PairHandshakeLifetime)
+	ctx, cancel := context.WithTimeout(control.ctx, contract.PairRequestLifetime+contract.PairHandshakeLifetime)
 	defer cancel()
-	// EOF must also cancel a blocked network handshake or approval wait.
-	actions := make(chan command, 2)
-	go func() {
-		for scanner.Scan() {
-			var c command
-			if json.Unmarshal(scanner.Bytes(), &c) == nil {
-				select {
-				case actions <- c:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-		cancel()
-	}()
-	write := func(e event) error { return json.NewEncoder(out).Encode(e) }
+	write := control.write
 	handshakeCtx, finishHandshake := context.WithTimeout(ctx, contract.PairHandshakeLifetime)
-	conn, err := relay.StartPairWithCheckpoint(handshakeCtx, *cfg.PairTarget, cfg.Token, func(code contract.ShareCode) error {
+	conn, err := relay.StartPairWithLicense(handshakeCtx, *cfg.PairTarget, cfg.Token, func(code contract.ShareCode) error {
 		if err := write(event{PairProgress: &contract.PairProgress{Request: contract.PairRequest{State: "saving"}, Code: &code}}); err != nil {
 			return err
 		}
 		select {
-		case c := <-actions:
-			if c.Operation != "pair-stored" {
+		case item := <-control.commands:
+			if item.err != nil || item.value.Operation != "pair-stored" || !control.acceptsWork() {
 				return errors.New("device storage receipt missing")
 			}
 			return nil
 		case <-handshakeCtx.Done():
 			return handshakeCtx.Err()
 		}
-	})
+	}, control.peerLicense())
 	finishHandshake()
 	cfg.Token = ""
 	if err != nil {
@@ -319,8 +315,8 @@ func runPairChild(cfg startup, scanner *bufio.Scanner, out io.Writer) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case c := <-actions:
-			if c.Operation == "pair-ack" {
+		case item := <-control.commands:
+			if item.err == nil && item.value.Operation == "pair-ack" && control.acceptsWork() {
 				err := conn.Ack()
 				e := event{Kind: "pair-ack"}
 				if err != nil {

@@ -76,6 +76,11 @@ func (m *Manager) dialBound(ctx context.Context, network, addr, id string, gen i
 }
 
 func (m *Manager) dialRoute(ctx context.Context, request routing.Request, required *routedSession) (result net.Conn, resultErr error) {
+	ctx, run, finish, err := m.authorizedOperation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
 	kind := "connect"
 	if request.Network == "udp" || request.Network == "udp4" {
 		kind = "udp_ready"
@@ -83,6 +88,23 @@ func (m *Manager) dialRoute(ctx context.Context, request routing.Request, requir
 	ctx, operation, owner := m.BeginAccess(ctx, kind, "proxy", request.Network, request.Address)
 	if owner {
 		defer func() { operation.Finish(resultErr) }()
+	}
+	if run != nil {
+		defer func() {
+			if result == nil || resultErr != nil {
+				return
+			}
+			conn := result
+			stop := context.AfterFunc(run, func() { _ = conn.Close() })
+			if run.Err() != nil {
+				if stop() {
+					_ = conn.Close()
+				}
+				result, resultErr = nil, ErrWorkAuthorization
+				return
+			}
+			result = &authorizedConn{Conn: conn, stop: stop}
+		}()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

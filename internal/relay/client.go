@@ -13,28 +13,33 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // ClientOptions configures the importing side.
 type ClientOptions struct {
-	Code     ShareCode
-	Dial     Dialer
-	ClientID string
-	Name     string
+	Code        ShareCode
+	Dial        Dialer
+	ClientID    string
+	Name        string
+	PeerLicense *PeerLicenseOptions
 }
 
 // Client is the importing side of a share: pinned TLS, control requests and
 // CONNECT tunnels. It never falls back to the original network for a target the
 // share owns.
 type Client struct {
-	code      ShareCode
-	transport *http.Transport
-	http      *http.Client
-	tlsConfig *tls.Config
-	dial      Dialer
-	clientID  string
-	name      string
-	base      string
+	code        ShareCode
+	transport   *http.Transport
+	http        *http.Client
+	tlsConfig   *tls.Config
+	dial        Dialer
+	clientID    string
+	name        string
+	base        string
+	peerOptions *PeerLicenseOptions
+	peerLink    *peerLicenseLink
 }
 
 // SessionState is the authenticated view of the share.
@@ -74,24 +79,32 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	if clientID == "" {
 		clientID = randomClientID()
 	}
-	return &Client{
-		code:      opts.Code,
-		transport: transport,
-		tlsConfig: tlsConfig,
-		dial:      dial,
-		clientID:  clientID,
-		name:      opts.Name,
-		base:      "https://" + opts.Code.Address(),
+	client := &Client{
+		code:        opts.Code,
+		transport:   transport,
+		tlsConfig:   tlsConfig,
+		dial:        dial,
+		clientID:    clientID,
+		name:        opts.Name,
+		base:        "https://" + opts.Code.Address(),
+		peerOptions: opts.PeerLicense,
 		http: &http.Client{
 			Transport: transport,
 			// A redirect would leak the bearer token to another origin.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("分享主机返回了重定向") },
 		},
-	}, nil
+	}
+	if opts.PeerLicense != nil {
+		client.peerLink = newPeerLicenseLink()
+	}
+	return client, nil
 }
 
 // Close releases idle connections.
 func (c *Client) Close() {
+	if c.peerLink != nil {
+		c.peerLink.cancel()
+	}
 	if c.transport != nil {
 		c.transport.CloseIdleConnections()
 	}
@@ -110,6 +123,9 @@ func (c *Client) Open(ctx context.Context) (*SessionState, string, error) {
 // caller-specific helper so a request can never accidentally carry the share
 // token where a client token is expected.
 func (c *Client) setHeaders(req *http.Request) {
+	if c.peerLink != nil {
+		req.Header.Set(peerLicenseHeader, c.peerLink.current())
+	}
 	req.Header.Set(HeaderProtocol, itoa(ProtocolVersion))
 	req.Header.Set(HeaderShareID, c.code.ShareID)
 	req.Header.Set(HeaderRequestID, randomRequestID())
@@ -132,11 +148,21 @@ func decodeError(status int, data []byte) error {
 
 // password is the share token; it is used only to create a session.
 func (c *Client) authenticate(ctx context.Context) (*SessionState, string, error) {
+	if c.peerLink != nil {
+		dialer := &websocket.Dialer{TLSClientConfig: c.tlsConfig, NetDialContext: c.dial, HandshakeTimeout: TLSHandshakeTimeout}
+		if err := c.peerLink.connect(ctx, c.code.Address(), c.code.ShareID, dialer, c.peerOptions); err != nil {
+			return nil, "", err
+		}
+	}
 	req := SessionRequest{ClientID: c.clientID, Name: c.name}
 	var resp SessionResponse
 	var authErr error
 	if c.code.Version == 2 {
 		resp, authErr = c.deviceSession(ctx)
+	} else if c.peerOptions != nil {
+		resp, authErr = c.openSessionOnNewTLS(ctx, "/v1/sessions", c.code.Token, func(*tls.ConnectionState) ([]byte, error) {
+			return json.Marshal(req)
+		})
 	} else {
 		_, authErr = c.controlWithToken(ctx, http.MethodPost, "/v1/sessions", req, &resp, c.code.Token)
 	}
@@ -352,6 +378,13 @@ func (c *Client) Revoke(ctx context.Context, token string) error {
 // Dial opens one strict tunnel. It returns only after the sharing host answered
 // 200, so a refusal never looks like a working connection.
 func (c *Client) Dial(ctx context.Context, token string, epoch uint64, revision, target string) (net.Conn, error) {
+	var peer *peerLicenseChannel
+	if c.peerLink != nil {
+		peer = c.peerLink.activePeer()
+		if peer == nil || !c.peerOptions.Active() {
+			return nil, NewError(CodeBusy, "桌面运行许可暂不可用")
+		}
+	}
 	conn, err := c.dial(ctx, "tcp", c.code.Address())
 	if err != nil {
 		return nil, NewError(CodeTargetUnreachable, "%s", describeHostDialFailure(err))
@@ -395,7 +428,12 @@ func (c *Client) Dial(ctx context.Context, token string, epoch uint64, revision,
 		return nil, decodeError(resp.StatusCode, data)
 	}
 	_ = tlsConn.SetDeadline(time.Time{})
-	return WrapBuffered(tlsConn, reader), nil
+	result := WrapBuffered(tlsConn, reader)
+	if peer != nil {
+		stop := context.AfterFunc(peer.ctx, func() { _ = result.Close() })
+		return &peerLicenseConn{Conn: result, stop: stop}, nil
+	}
+	return result, nil
 }
 
 func randomClientID() string {

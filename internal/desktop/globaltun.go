@@ -166,6 +166,9 @@ func (a *app) tunConfigFor() (tunConfigFile, error) {
 }
 
 func (a *app) startGlobalTUN(id string) {
+	if !a.desktopBusinessAllowed() {
+		return
+	}
 	if a.resourceTUNActive() {
 		a.captureRefuse(captureGlobalTUN, "应用接管正在运行，先关掉它再开全局 TUN")
 		return
@@ -395,6 +398,10 @@ func (a *app) maybeRefreshTUN() {
 		nowSnap := a.onlineSnapshot()
 		a.tunLogf("TUN 刷新：在线接入点变化（%s → %s）", prev, nowSnap)
 		a.tunSeq.Lock()
+		if !a.desktopBusinessAllowed() || !a.tunOn.Load() {
+			a.tunSeq.Unlock()
+			return
+		}
 		added, err := a.extendTUN(prev, nowSnap)
 		if err == nil && added {
 			a.tunPointsA.Store(nowSnap)

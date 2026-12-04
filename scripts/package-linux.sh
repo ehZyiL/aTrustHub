@@ -32,9 +32,19 @@ if [[ "$helper_protocol" != 11 ]]; then
   printf 'Linux capture helper protocol mismatch: expected 11, got %s\n' "$helper_protocol" >&2
   exit 1
 fi
+helper_authorization=$("$bundle/core/connect-hub-capture" --authorization-required)
+if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$helper_authorization" != yes ]]; then
+  printf 'Release capture helper has no embedded authorization trust\n' >&2
+  exit 1
+fi
 relay_protocol=$("$bundle/core/connect-hub-relay" --protocol-version)
-if [[ "$relay_protocol" != relay-process-v2 ]]; then
-  printf 'Relay component protocol mismatch: expected relay-process-v2, got %s\n' "$relay_protocol" >&2
+if [[ "$relay_protocol" != relay-process-v3 ]]; then
+  printf 'Relay component protocol mismatch: expected relay-process-v3, got %s\n' "$relay_protocol" >&2
+  exit 1
+fi
+relay_authorization=$("$bundle/core/connect-hub-relay" --authorization-required)
+if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$relay_authorization" != yes ]]; then
+  printf 'Release Relay binary has no embedded authorization trust\n' >&2
   exit 1
 fi
 "$go_tool" list -m all > "$bundle/desktop-modules.txt"

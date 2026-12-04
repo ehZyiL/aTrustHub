@@ -33,6 +33,10 @@ func (a *app) setupResourceTUN() {
 	lastMessage := ""
 	a.resourceTUN = &takeover.Controller{Configs: a.resourceCaptureConfigs,
 		StartCapture: func(ctx context.Context, configs []localapps.CaptureConfig) (localapps.SystemCapture, error) {
+			ctx, err := a.desktopComponentContext(ctx)
+			if err != nil {
+				return nil, err
+			}
 			return a.local.StartSystemCapture(ctx, configs, func(ctx context.Context, network, address string) (net.Conn, error) {
 				if network == "udp4" {
 					return a.mgr.DialCapturedUDP(ctx, address)

@@ -27,9 +27,9 @@ func (a *app) setupLANDiscovery() {
 		})
 		d.browser = discovery.NewBrowser(discovery.BrowserOptions{Backend: a.discoveryBackend, Logf: logf, Emit: emit})
 	} else {
-		runtime := process.NewDiscoveryRuntime(a.relayComponentPath(), logf, func(discovery.Status) {
+		runtime := process.NewDiscoveryRuntimeWithLicense(a.relayComponentPath(), logf, func(discovery.Status) {
 			a.invalidateCoalesced()
-		}, emit)
+		}, emit, a.relayLicenseSource())
 		d.pub = runtime.Publisher()
 		d.browser = runtime.Browser()
 	}

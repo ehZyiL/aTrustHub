@@ -12,6 +12,7 @@ import (
 	"github.com/ehzyil/connect-hub/internal/dnsmapping"
 	"github.com/ehzyil/connect-hub/internal/netpolicy"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
 
 const ProtocolVersion = 7
@@ -105,16 +106,18 @@ type attach struct {
 }
 
 type frame struct {
-	Version  int                  `json:"version"`
-	Type     string               `json:"type"`
-	Session  string               `json:"session,omitempty"`
-	Config   *Config              `json:"config,omitempty"`
-	Attach   *attach              `json:"attach,omitempty"`
-	ID       string               `json:"id,omitempty"`
-	Prefix   string               `json:"prefix,omitempty"`
-	Aliases  []workeripc.DNSAlias `json:"aliases,omitempty"`
-	Upstream *Upstream            `json:"upstream,omitempty"`
-	Error    string               `json:"error,omitempty"`
+	Version   int                   `json:"version"`
+	Type      string                `json:"type"`
+	Session   string                `json:"session,omitempty"`
+	Config    *Config               `json:"config,omitempty"`
+	Attach    *attach               `json:"attach,omitempty"`
+	ID        string                `json:"id,omitempty"`
+	Prefix    string                `json:"prefix,omitempty"`
+	Aliases   []workeripc.DNSAlias  `json:"aliases,omitempty"`
+	Upstream  *Upstream             `json:"upstream,omitempty"`
+	Error     string                `json:"error,omitempty"`
+	Challenge *hublicense.Challenge `json:"licenseChallenge,omitempty"`
+	Proof     *hublicense.Proof     `json:"licenseProof,omitempty"`
 }
 
 func readFrame(r *bufio.Reader, v *frame) error {

@@ -9,6 +9,7 @@ import (
 	"github.com/ehzyil/connect-hub/internal/netpolicy"
 	"github.com/ehzyil/connect-hub/internal/resolved"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
+	"github.com/mythologyli/zju-connect/hublicense"
 	"io"
 	"net"
 	"regexp"
@@ -80,18 +81,20 @@ type attachRequest struct {
 }
 
 type frame struct {
-	Version  int                  `json:"version"`
-	Type     string               `json:"type"`
-	Token    string               `json:"token,omitempty"`
-	Attach   *attachRequest       `json:"attach,omitempty"`
-	ID       string               `json:"id,omitempty"`
-	Active   bool                 `json:"active,omitempty"`
-	Error    string               `json:"error,omitempty"`
-	Alias    *aliasRequest        `json:"alias,omitempty"`
-	Prefix   string               `json:"prefix,omitempty"`
-	Mappings []workeripc.DNSAlias `json:"mappings,omitempty"`
-	System   *SystemConfig        `json:"system,omitempty"`
-	State    *SystemState         `json:"systemState,omitempty"`
+	Version   int                   `json:"version"`
+	Type      string                `json:"type"`
+	Token     string                `json:"token,omitempty"`
+	Attach    *attachRequest        `json:"attach,omitempty"`
+	ID        string                `json:"id,omitempty"`
+	Active    bool                  `json:"active,omitempty"`
+	Error     string                `json:"error,omitempty"`
+	Alias     *aliasRequest         `json:"alias,omitempty"`
+	Prefix    string                `json:"prefix,omitempty"`
+	Mappings  []workeripc.DNSAlias  `json:"mappings,omitempty"`
+	System    *SystemConfig         `json:"system,omitempty"`
+	State     *SystemState          `json:"systemState,omitempty"`
+	Challenge *hublicense.Challenge `json:"licenseChallenge,omitempty"`
+	Proof     *hublicense.Proof     `json:"licenseProof,omitempty"`
 }
 
 func readFrame(r *bufio.Reader, v any) error {

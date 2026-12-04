@@ -91,6 +91,10 @@ func importEventError(result event) error {
 // NewConnector runs imported LAN relay sessions in connect-hub-relay. A missing
 // or mismatched component is a hard error; the Hub never reconnects directly.
 func NewConnector(executable string, saveSnapshot func(string, contract.RelaySnapshotSource, *workeripc.ResourceSnapshot) error) vpncontract.Connector {
+	return NewConnectorWithLicense(executable, saveSnapshot, nil)
+}
+
+func NewConnectorWithLicense(executable string, saveSnapshot func(string, contract.RelaySnapshotSource, *workeripc.ResourceSnapshot) error, source LicenseSource) vpncontract.Connector {
 	return func(ctx context.Context, point model.AccessPoint, creds vpncontract.Credentials) (vpncontract.Session, error) {
 		if point.Protocol != model.ProtocolLANRelay || point.Relay == nil || (point.Relay.Version != 1 && point.Relay.Version != 2) {
 			return nil, errors.New("分享接入点身份无效或版本不受支持")
@@ -104,7 +108,7 @@ func NewConnector(executable string, saveSnapshot func(string, contract.RelaySna
 		if executable == "" {
 			return nil, errors.New("缺少局域网分享组件 connect-hub-relay")
 		}
-		session, err := startImported(ctx, executable, point, creds.Login, saveSnapshot)
+		session, err := startImported(ctx, executable, point, creds.Login, saveSnapshot, source)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +116,7 @@ func NewConnector(executable string, saveSnapshot func(string, contract.RelaySna
 	}
 }
 
-func startImported(ctx context.Context, executable string, point model.AccessPoint, token string, save func(string, contract.RelaySnapshotSource, *workeripc.ResourceSnapshot) error) (*importedSession, error) {
+func startImported(ctx context.Context, executable string, point model.AccessPoint, token string, save func(string, contract.RelaySnapshotSource, *workeripc.ResourceSnapshot) error, source LicenseSource) (*importedSession, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	probe := newCommandContext(probeCtx, executable, "--protocol-version")
 	out, err := probe.Output()
@@ -136,10 +140,16 @@ func startImported(ctx context.Context, executable string, point model.AccessPoi
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("局域网分享组件无法启动：%w", err)
 	}
-	s := &importedSession{cmd: cmd, stdin: stdin, point: point, save: save,
+	input, output, watchLicense, err := authorizeRelayProcess(ctx, source, "import", cmd, stdin, stdout)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, err
+	}
+	s := &importedSession{cmd: cmd, stdin: input, point: point, save: save,
 		updates: make(chan vpncontract.SessionUpdate, 4), events: make(chan event, 4), done: make(chan struct{})}
 	ready := make(chan event, 1)
-	go s.wait(stdout, ready)
+	go s.wait(output, ready)
 	start := startup{Version: ProtocolVersion, Mode: "import", Point: point, Token: token}
 	if err := json.NewEncoder(stdin).Encode(start); err != nil {
 		_ = s.stop()
@@ -170,6 +180,7 @@ func startImported(ctx context.Context, executable string, point model.AccessPoi
 			}
 		}
 		go s.consumeEvents()
+		watchLicense(s.done)
 		return s, nil
 	case <-ctx.Done():
 		_ = s.stop()
@@ -200,9 +211,11 @@ func (s *importedSession) consumeEvents() {
 	}
 }
 
+const maxImportEvent = contract.MaxSnapshotBytes + (128 << 10)
+
 func (s *importedSession) readEvents(r io.Reader, ready chan<- event) error {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64<<10), contract.MaxSnapshotBytes+(128<<10))
+	scanner.Buffer(make([]byte, 64<<10), maxImportEvent)
 	started := false
 	for scanner.Scan() {
 		var e event

@@ -51,6 +51,11 @@ func (a *app) view(c *ui.Context) {
 		c.Toast(a.toast)
 		a.toast = ""
 	}
+	if !a.desktopBusinessAllowed() {
+		a.desktopAuthPage(c)
+		a.quitView(c)
+		return
+	}
 	root := ui.Column(c).Fill().Padding(16).Gap(10).Background(t.Background)
 	if b := root.Bounds(); b.H > 0 {
 		a.windowH = b.H
@@ -68,6 +73,9 @@ func (a *app) view(c *ui.Context) {
 		})
 	}
 	root.Children(func() {
+		if a.desktopAuth != nil && a.desktopAuth.view.Load().pendingSave {
+			ui.Text(c, desktopCredentialWarning).FontSize(12).TextColor(t.TextMuted).Wrap()
+		}
 		a.toolbar(c)
 		// 操作栏与内容之间一条发丝线。
 		ui.Divider(c)

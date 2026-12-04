@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/license"
 	"github.com/ehzyil/connect-hub/internal/proxy"
 	proxy2 "golang.org/x/net/proxy"
 )
@@ -25,6 +26,26 @@ func openSession(ctx context.Context, id string, config Config) (*Session, error
 		return nil, fmt.Errorf("连接 Windows 网络助手：%w", err)
 	}
 	s := newSession(f)
+	if run := license.ComponentRun(ctx); run != nil {
+		licenseCtx, release := context.WithTimeout(ctx, 5*time.Second)
+		sequence, err := s.grantLicense(licenseCtx, run, f.id, "start")
+		release()
+		if err != nil {
+			s.fail(err)
+			return nil, err
+		}
+		go func() {
+			err := run.WatchComponent(s.done, sequence, func(ctx context.Context) (int64, error) {
+				return s.grantLicense(ctx, run, f.id, "renew")
+			}, func(ctx context.Context) error {
+				_, err := s.request(ctx, frame{Type: "license_pause"})
+				return err
+			})
+			if err != nil {
+				s.fail(err)
+			}
+		}()
+	}
 	reply, err := s.request(ctx, frame{Type: "configure", Session: id, Config: &config})
 	if err != nil {
 		err = fmt.Errorf("初始化 Windows 接管网络：%w", err)

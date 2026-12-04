@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/ehzyil/connect-hub/internal/license"
 )
 
 type inputs struct {
@@ -30,6 +33,7 @@ type options struct {
 	root, worker, out, inputPath, targetOS, arch, action string
 	profile                                              string
 	development                                          bool
+	desktopLicensePath, desktopLicenseData               string
 }
 
 type source struct {
@@ -69,6 +73,7 @@ func main() {
 	flag.StringVar(&o.action, "action", "build", "build or check (validate inputs and record module lists)")
 	flag.StringVar(&o.profile, "profile", "desktop", "component set: desktop, android-probe or android-core")
 	flag.BoolVar(&o.development, "development", false, "allow and record dirty Hub sources; kernel submodule must still match the lock")
+	flag.StringVar(&o.desktopLicensePath, "desktop-license-config", os.Getenv("EASYCONNECT_DESKTOP_LICENSE_CONFIG"), "public desktop license configuration")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "build: unexpected positional arguments")
@@ -110,6 +115,10 @@ func run(o options) error {
 	}
 	o.out = fromRoot(o.root, o.out)
 	o.inputPath = fromRoot(o.root, o.inputPath)
+	o.desktopLicenseData, err = desktopLicenseBuildData(o, o.root)
+	if err != nil {
+		return err
+	}
 	data, err := os.ReadFile(o.inputPath)
 	if err != nil {
 		return err
@@ -207,6 +216,26 @@ func run(o options) error {
 	return nil
 }
 
+func desktopLicenseBuildData(o options, root string) (string, error) {
+	if o.action == "build" && o.profile == "desktop" && !o.development && o.desktopLicensePath == "" {
+		return "", errors.New("release desktop builds require -desktop-license-config or EASYCONNECT_DESKTOP_LICENSE_CONFIG")
+	}
+	if o.desktopLicensePath == "" {
+		return "", nil
+	}
+	if o.profile != "desktop" || o.targetOS == "android" {
+		return "", errors.New("desktop license configuration requires the desktop profile")
+	}
+	publicConfig, err := os.ReadFile(fromRoot(root, o.desktopLicensePath))
+	if err != nil {
+		return "", err
+	}
+	if _, err := license.ParseDesktopBuildConfig(publicConfig); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(publicConfig), nil
+}
+
 func buildBinaries(o options, goTool string, m *manifest) error {
 	if o.targetOS == "android" {
 		return buildAndroidProbe(o, goTool, m)
@@ -244,7 +273,16 @@ func buildBinaries(o options, goTool string, m *manifest) error {
 		targetFlags := ldflags
 		if target.pkg == "./cmd/app-cleanup" || target.pkg == "./cmd/app-relay" {
 			targetFlags = "-s -w"
-		} // CLI stays usable; Hub hides optional children explicitly.
+		} // Strip symbols from standalone child binaries.
+		if target.pkg == "./cmd/connect-hub" && o.desktopLicenseData != "" {
+			targetFlags += " -X github.com/ehzyil/connect-hub/internal/desktop.desktopLicenseBuild=" + o.desktopLicenseData
+		}
+		if target.pkg == "./cmd/connect-hub-worker" && o.desktopLicenseData != "" {
+			targetFlags += " -X main.desktopLicenseBuild=" + o.desktopLicenseData
+		}
+		if (target.pkg == "./cmd/app-helper" || target.pkg == "./cmd/app-relay" || target.pkg == "./cmd/app-cleanup") && o.desktopLicenseData != "" {
+			targetFlags += " -X main.desktopLicenseBuild=" + o.desktopLicenseData
+		}
 		if m.ComponentFlags == nil {
 			m.ComponentFlags = make(map[string][]string)
 		}

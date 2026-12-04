@@ -109,7 +109,7 @@ func (p *Process) Err() error            { p.mu.Lock(); defer p.mu.Unlock(); ret
 
 func (p *Process) finish(err error) {
 	p.once.Do(func() {
-		p.client.conn.Close()
+		p.client.close()
 		p.mu.Lock()
 		p.err = err
 		p.mu.Unlock()
@@ -176,7 +176,7 @@ func launch(ctx context.Context, program Program, upstream Upstream, socket stri
 	succeeded := false
 	defer func() {
 		if !succeeded {
-			client.conn.Close()
+			client.close()
 		}
 	}()
 	id := randomID()

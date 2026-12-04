@@ -21,7 +21,8 @@ import (
 // dialer and the callback that must persist attribution before a snapshot may be
 // published.
 type Options struct {
-	Dial relay.Dialer
+	Dial        relay.Dialer
+	PeerLicense *relay.PeerLicenseOptions
 	// SaveSnapshot runs before the first online announcement and before every
 	// session.SessionUpdate. Returning an error refuses the snapshot.
 	SaveSnapshot func(pointID string, source relaycontract.RelaySnapshotSource, resources *workeripc.ResourceSnapshot) error
@@ -56,7 +57,7 @@ func connectRelay(ctx context.Context, opts Options, point model.AccessPoint, cr
 		Fingerprint: point.Relay.CertificateSHA256,
 		Name:        point.Name,
 	}
-	client, err := relay.NewClient(relay.ClientOptions{Code: code, Dial: opts.Dial})
+	client, err := relay.NewClient(relay.ClientOptions{Code: code, Dial: opts.Dial, PeerLicense: opts.PeerLicense})
 	if err != nil {
 		return nil, err
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/bytemare/opaque"
 	"github.com/ehzyil/connect-hub/internal/relay/contract"
 	"github.com/gorilla/websocket"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
 
 const pairExporterLabel = "EXPORTER-connect-hub-pair-v2"
@@ -29,6 +30,7 @@ type pairStart struct {
 	Name      string
 	KE1       []byte
 	Signature []byte
+	License   *hublicense.Proof `json:",omitempty"`
 }
 type pairFrame struct {
 	Sequence uint64
@@ -167,10 +169,15 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
+	peer := requestPeer(r)
+	if peer != nil {
+		stopPeer := context.AfterFunc(peer.ctx, func() { _ = ws.Close() })
+		defer stopPeer()
+	}
 	// Hijacked sockets are otherwise outside http.Server.Close's ownership.
 	stop := context.AfterFunc(s.root, func() { _ = ws.Close() })
 	defer stop()
-	ws.SetReadLimit(8 << 10)
+	ws.SetReadLimit(12 << 10)
 	deadline := time.Now().Add(contract.PairHandshakeLifetime)
 	_ = ws.SetReadDeadline(deadline)
 	_ = ws.SetWriteDeadline(deadline)
@@ -180,6 +187,9 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	}
 	var start pairStart
 	if ws.ReadJSON(&start) != nil || len(start.PublicKey) != ed25519.PublicKeySize || len(start.Name) > 160 {
+		return
+	}
+	if peer != nil && !s.verifyPeerJoinProof(peer, r.TLS, PeerOperationPair, hello.InviteID, start.License) {
 		return
 	}
 	start.Name = sanitizeClientName(start.Name)
@@ -227,6 +237,13 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec := &pairRecord{view: contract.PairRequest{ID: id, DeviceID: deviceID(start.PublicKey), Name: start.Name, Source: clientIP(r), Verification: pairVerification(output.SessionSecret), State: "pending", ExpiresAt: p.now().Add(contract.PairRequestLifetime)}, pub: append([]byte(nil), start.PublicKey...), key: output.SessionSecret, invite: inv}
+	if peer != nil {
+		rec.peer, rec.active = peer, s.peerLicense.Active
+		if !rec.acceptsApproval() {
+			p.mu.Unlock()
+			return
+		}
+	}
 	// A duplicate authenticated key cannot take another device's request or
 	// spend another invitation slot. The fresh transcript has its own SAS.
 	if p.devices[rec.view.DeviceID].ID != "" {
@@ -287,6 +304,7 @@ type PairConnection struct {
 	code     ShareCode
 	view     contract.PairRequest
 	sequence uint64
+	peer     *peerLicenseLink
 }
 
 func StartPair(ctx context.Context, target contract.PairTarget, pin string) (*PairConnection, error) {
@@ -297,6 +315,10 @@ func StartPair(ctx context.Context, target contract.PairTarget, pin string) (*Pa
 // host pin BEFORE KE3 can create a request. Losing any later response or ack
 // therefore leaves a credential with which the client can reclaim its grant.
 func StartPairWithCheckpoint(ctx context.Context, target contract.PairTarget, pin string, checkpoint func(ShareCode) error) (*PairConnection, error) {
+	return StartPairWithLicense(ctx, target, pin, checkpoint, nil)
+}
+
+func StartPairWithLicense(ctx context.Context, target contract.PairTarget, pin string, checkpoint func(ShareCode) error, options *PeerLicenseOptions) (*PairConnection, error) {
 	if len(pin) != contract.InviteDigits {
 		return nil, errors.New("invalid_pin: 请输入 8 位数字邀请码")
 	}
@@ -326,7 +348,26 @@ func StartPairWithCheckpoint(ctx context.Context, target contract.PairTarget, pi
 	}}
 	d := websocket.Dialer{TLSClientConfig: tlsCfg, HandshakeTimeout: TLSHandshakeTimeout, Proxy: nil}
 	address := net.JoinHostPort(target.Host, strconv.Itoa(target.Port))
-	ws, response, err := d.DialContext(ctx, "wss://"+address+"/v2/pair/start", nil)
+	var peer *peerLicenseLink
+	success := false
+	headers := http.Header{}
+	if options != nil {
+		peer = newPeerLicenseLink()
+		defer func() {
+			if !success {
+				peer.cancel()
+			}
+		}()
+		if err := peer.connect(ctx, address, target.ShareID, &d, options); err != nil {
+			return nil, err
+		}
+		d.TLSClientConfig, err = ClientTLSConfig(fingerprint, target.Host)
+		if err != nil {
+			return nil, err
+		}
+		headers.Set(peerLicenseHeader, peer.current())
+	}
+	ws, response, err := d.DialContext(ctx, "wss://"+address+"/v2/pair/start", headers)
 	if err != nil {
 		if response != nil {
 			switch response.StatusCode {
@@ -340,7 +381,14 @@ func StartPairWithCheckpoint(ctx context.Context, target contract.PairTarget, pi
 	}
 	stopHandshake := context.AfterFunc(ctx, func() { _ = ws.Close() })
 	defer stopHandshake()
-	success := false
+	if peer != nil {
+		activePeer := peer.activePeer()
+		if activePeer == nil {
+			_ = ws.Close()
+			return nil, errors.New("配对所需的桌面授权已失效")
+		}
+		context.AfterFunc(activePeer.ctx, func() { _ = ws.Close() })
+	}
 	defer func() {
 		if !success {
 			ws.Close()
@@ -357,6 +405,13 @@ func StartPairWithCheckpoint(ctx context.Context, target contract.PairTarget, pi
 	}
 	state := ws.UnderlyingConn().(*tls.Conn).ConnectionState()
 	start := pairStart{PublicKey: pub, Name: sanitizeClientName(target.Name)}
+	if options != nil {
+		proof, err := peerJoinProof(ctx, options, &state, target.ShareID, PeerOperationPair, hello.InviteID)
+		if err != nil {
+			return nil, err
+		}
+		start.License = &proof
+	}
 	binding, err := pairingBinding(&state, hello, start)
 	if err != nil {
 		return nil, err
@@ -405,7 +460,7 @@ func StartPairWithCheckpoint(ctx context.Context, target contract.PairTarget, pi
 	}
 	_ = ws.SetReadDeadline(view.ExpiresAt)
 	success = true
-	return &PairConnection{ws: ws, key: key, sequence: 1, view: view, code: code}, nil
+	return &PairConnection{ws: ws, key: key, sequence: 1, view: view, code: code, peer: peer}, nil
 }
 
 func (p *PairConnection) View() contract.PairRequest { return p.view }
@@ -439,4 +494,9 @@ func (p *PairConnection) Ack() error {
 	}
 	return nil
 }
-func (p *PairConnection) Close() error { return p.ws.Close() }
+func (p *PairConnection) Close() error {
+	if p.peer != nil {
+		p.peer.cancel()
+	}
+	return p.ws.Close()
+}

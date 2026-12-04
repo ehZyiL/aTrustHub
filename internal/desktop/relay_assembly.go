@@ -12,6 +12,7 @@ import (
 	relayprocess "github.com/ehzyil/connect-hub/internal/relay/process"
 	"github.com/ehzyil/connect-hub/internal/store"
 	"github.com/ehzyil/connect-hub/internal/vpn"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
 
 // setupLANShare is composition only. Pages retain the client interface.
@@ -31,24 +32,46 @@ func (a *app) setupLANShare() {
 				}
 			}, a.lanShareChanged,
 		)
-		if err := controller.SetServerFactory(relayprocess.Factory(executable)); err != nil {
+		if err := controller.SetServerFactory(relayprocess.FactoryWithLicense(executable, a.relayLicenseSource())); err != nil {
 			a.lanShare = relayclient.Unavailable(err.Error())
 		} else {
 			a.lanShare = relayclient.NewLocal(controller)
 		}
 	}
 	a.relayCheck = func(ctx context.Context, code relay.ShareCode) ([]string, error) {
-		return relay.FormatReport(relay.Diagnose(ctx, code, relay.DiagnoseOptions{})), nil
+		var options relay.DiagnoseOptions
+		if a.desktopAuth != nil {
+			run := a.desktopAuth.live.Load()
+			if run == nil || !a.desktopBusinessAllowed() {
+				return nil, vpn.ErrWorkAuthorization
+			}
+			options.PeerLicense = &relay.PeerLicenseOptions{Trust: a.desktopAuth.config.Trust, Active: a.desktopBusinessAllowed,
+				Sign: func(ctx context.Context, challenge hublicense.Challenge) (hublicense.Proof, error) {
+					if err := ctx.Err(); err != nil {
+						return hublicense.Proof{}, err
+					}
+					proof, _, err := run.SignComponent(challenge, "relay.join")
+					return proof, err
+				}}
+		}
+		return relay.FormatReport(relay.Diagnose(ctx, code, options)), nil
 	}
 	a.lanShareUI.results = make(chan lanShareResult, 4)
 	a.pairStart = func(ctx context.Context, target relaycontract.PairTarget, pin string) (relaycontract.PairAttempt, error) {
-		return relayprocess.StartPairing(ctx, executable, target, pin)
+		return relayprocess.StartPairingWithLicense(ctx, executable, target, pin, a.relayLicenseSource())
 	}
 	a.setupLANDiscovery()
 }
 
 func (a *app) relayConnector() vpn.Registration {
-	return vpn.Registration{Protocol: model.ProtocolLANRelay, Connect: relayprocess.NewConnector(a.relayComponentPath(), a.saveRelaySnapshot)}
+	return vpn.Registration{Protocol: model.ProtocolLANRelay, Connect: relayprocess.NewConnectorWithLicense(a.relayComponentPath(), a.saveRelaySnapshot, a.relayLicenseSource())}
+}
+
+func (a *app) relayLicenseSource() relayprocess.LicenseSource {
+	if a.desktopAuth == nil {
+		return nil
+	}
+	return a.desktopAuth.live.Load
 }
 
 // acquireRelaySource binds one access point for sharing. It must return an

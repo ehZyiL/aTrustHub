@@ -1,12 +1,16 @@
 package desktop
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/license"
+	"github.com/ehzyil/connect-hub/internal/vpn"
 	"log"
 	"runtime"
+	"slices"
 	"time"
 )
 
@@ -82,7 +86,9 @@ func (a *app) start(restoreEnvironment func()) {
 	a.mgr.Start()
 	// A share switched on before the restart resumes here; one that was
 	// switched off stays off, and an offline access point leaves it waiting.
-	a.resumeLANShare()
+	if a.desktopAuth == nil {
+		a.resumeLANShare()
+	}
 	// Recovery runs before the app decides whether it currently owns the system
 	// proxy, and it never depends on the aggregate listener: the recorded address
 	// is read from the record. Both recoveries are idempotent, so a clean start
@@ -101,6 +107,9 @@ func (a *app) start(restoreEnvironment func()) {
 			a.tunLogf("系统捕获代理恢复：%v", err)
 		}
 		a.sysProxyOn.Store(systemProxyOwned(a.systemProxyAddress()))
+	}
+	if a.desktopAuth != nil {
+		go a.desktopAuth.loop(a.applyDesktopRunState, a.invalidateCoalesced)
 	}
 
 	// 状态机独立于重绘：每秒推进一次 TUN / 代理保活与流量计时，
@@ -123,6 +132,10 @@ func (a *app) start(restoreEnvironment func()) {
 			default:
 			}
 			a.reconcileLocalApps()
+			if !a.desktopBusinessAllowed() {
+				a.captureRestored = false
+				continue
+			}
 			a.maybeRefreshTUN()
 			a.checkTunnels()
 			a.guardSystemProxy()
@@ -234,6 +247,13 @@ func (a *app) createWindow() {
 
 func (a *app) shutdown() {
 	a.shutdownOnce.Do(func() {
+		if a.desktopAuth != nil {
+			a.desktopAuth.cancel()
+			select {
+			case <-a.desktopAuth.done:
+			case <-time.After(3 * time.Second):
+			}
+		}
 		// Stop the background loops first: they read the manager and the data
 		// directory that the rest of this function is about to dismantle.
 		if a.tickersStop != nil {
@@ -268,7 +288,9 @@ func (a *app) shutdown() {
 		// Stop the share before the VPN sessions it borrows go away, keeping
 		// the enable intent so the next start resumes it.
 		a.shutdownLANShare()
+		a.tunSeq.Lock()
 		a.teardownTUNOnExit()
+		a.tunSeq.Unlock()
 		a.disableSystemProxyOnExit()
 		if a.local != nil {
 			_ = a.local.Close()
@@ -280,4 +302,89 @@ func (a *app) shutdown() {
 			_ = a.logFile.Close()
 		}
 	})
+}
+
+func (a *app) desktopBusinessAllowed() bool {
+	if a.desktopAuth == nil {
+		return true
+	}
+	run := a.desktopAuth.live.Load()
+	return run != nil && a.desktopAuth.view.Load().state == license.DesktopRunActive &&
+		desktopRunAllows(run.View(), "desktop.use")
+}
+
+func (a *app) desktopFeatureAllowed(feature string) bool {
+	if a.desktopAuth == nil {
+		return true
+	}
+	if a.desktopAuth.config.Trust == nil || !a.desktopBusinessAllowed() {
+		return false
+	}
+	run := a.desktopAuth.live.Load()
+	return run != nil && desktopRunAllows(run.View(), feature)
+}
+
+func desktopRunAllows(view license.DesktopRunView, feature string) bool {
+	return view.State == license.DesktopRunActive && slices.Contains(view.Features, feature)
+}
+
+func (a *app) desktopComponentContext(ctx context.Context) (context.Context, error) {
+	if a.desktopAuth == nil {
+		return ctx, nil
+	}
+	if run := a.desktopAuth.live.Load(); run != nil && a.desktopBusinessAllowed() {
+		return license.WithComponentRun(ctx, run), nil
+	}
+	return nil, vpn.ErrWorkAuthorization
+}
+
+func (a *app) applyDesktopRunState(state license.DesktopRunState) {
+	switch state {
+	case license.DesktopRunActive:
+		if !a.desktopBusinessAllowed() {
+			a.mgr.SetWorkAuthorized(false)
+			if a.lanShare != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = a.lanShare.Suspend(ctx)
+				cancel()
+			}
+			a.disableSystemProxyOnExit()
+			return
+		}
+		a.mgr.SetWorkAuthorized(true)
+		if a.lanShare != nil && a.desktopFeatureAllowed("relay.share") {
+			ctx, cancel := context.WithTimeout(a.desktopAuth.ctx, 2*time.Second)
+			_ = a.lanShare.Restore(ctx)
+			cancel()
+			a.resumeLANDiscovery()
+		} else if a.lanShare != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = a.lanShare.Suspend(ctx)
+			cancel()
+			a.resumeLANDiscovery()
+		}
+	case license.DesktopRunDegraded:
+		a.mgr.PauseNewWork()
+		if !a.resourceTUNActive() {
+			a.disableSystemProxyOnExit()
+		}
+	case license.DesktopRunLocked, license.DesktopRunRevoking:
+		a.mgr.SetWorkAuthorized(false)
+		if a.lanShare != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = a.lanShare.Suspend(ctx)
+			cancel()
+			a.resumeLANDiscovery()
+		}
+		if a.resourceTUN != nil && a.resourceTUNActive() {
+			if err := a.resourceTUN.StopAndWait(); err != nil {
+				a.tunLogf("授权失效后未能完成系统捕获清理：%v", err)
+			}
+		}
+		a.tunSeq.Lock()
+		a.teardownTUNOnExit()
+		a.tunPending.Store(false)
+		a.tunSeq.Unlock()
+		a.disableSystemProxyOnExit()
+	}
 }

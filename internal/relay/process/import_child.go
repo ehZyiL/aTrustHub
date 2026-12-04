@@ -1,7 +1,6 @@
 package process
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -25,8 +24,8 @@ type versionedSession interface {
 	ResourceVersion() (uint64, string)
 }
 
-func runImportedChild(cfg startup, scanner *bufio.Scanner, out io.Writer) (runErr error) {
-	write := json.NewEncoder(out).Encode
+func runImportedChild(cfg startup, control *relayChildControl) (runErr error) {
+	write := control.write
 	ready := false
 	defer func() {
 		if !ready && runErr != nil {
@@ -38,9 +37,9 @@ func runImportedChild(cfg startup, scanner *bufio.Scanner, out io.Writer) (runEr
 	if cfg.Point.Protocol != "lan_relay" || cfg.Point.Relay == nil || cfg.Token == "" {
 		return errors.New("导入分享配置缺少协议身份或口令")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(control.ctx)
 	defer cancel()
-	connector := adapter.NewConnector(adapter.Options{Dial: relay.DirectDialer})
+	connector := adapter.NewConnector(adapter.Options{Dial: relay.DirectDialer, PeerLicense: control.peerLicense()})
 	session, err := connector(ctx, cfg.Point, vpncontract.Credentials{Login: cfg.Token})
 	if err != nil {
 		return err
@@ -73,31 +72,25 @@ func runImportedChild(cfg startup, scanner *bufio.Scanner, out io.Writer) (runEr
 		return err
 	}
 	brokerToken := base64.RawURLEncoding.EncodeToString(secret)
-	broker := newImportBroker(listener, brokerToken, strict, session, versioned)
+	broker := newImportBroker(listener, brokerToken, strict, session, versioned, control.acceptsWork)
 	defer broker.Close()
+	stopOnCancel := context.AfterFunc(ctx, broker.Close)
+	defer stopOnCancel()
 	if err := write(event{Kind: "ready", Address: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
 		Token: brokerToken, Epoch: epoch, Revision: revision, Info: &info}); err != nil {
 		return err
 	}
 	ready = true
-	stop := make(chan command, 4)
-	go func() {
-		for scanner.Scan() {
-			var c command
-			if json.Unmarshal(scanner.Bytes(), &c) == nil {
-				stop <- c
-			}
-		}
-		stop <- command{Operation: "stop"}
-	}()
 	var updates <-chan vpncontract.SessionUpdate
 	if updater, ok := session.(vpncontract.SessionUpdater); ok {
 		updates = updater.Updates()
 	}
 	for {
 		select {
-		case c := <-stop:
-			if c.Operation == "stop" {
+		case <-ctx.Done():
+			return nil
+		case item := <-control.commands:
+			if item.err == nil && item.value.Operation == "stop" {
 				cancel()
 				_ = session.Close()
 				return nil
@@ -137,7 +130,7 @@ type importBroker struct {
 	closeOnce sync.Once
 }
 
-func newImportBroker(listener net.Listener, token string, strict vpncontract.StrictSession, session vpncontract.Session, versioned versionedSession) *importBroker {
+func newImportBroker(listener net.Listener, token string, strict vpncontract.StrictSession, session vpncontract.Session, versioned versionedSession, admit func() bool) *importBroker {
 	b := &importBroker{token: token, strict: strict, session: session, versioned: versioned,
 		streams: newStreamGroup(), closed: make(chan struct{})}
 	_, b.revision = versioned.ResourceVersion()
@@ -146,7 +139,13 @@ func newImportBroker(listener net.Listener, token string, strict vpncontract.Str
 	mux.HandleFunc("/dial", b.dial)
 	mux.HandleFunc("/dns", b.dns)
 	mux.HandleFunc("/dns/mapped", b.mappedDNS)
-	b.server = &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second, MaxHeaderBytes: 8 << 10}
+	b.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if admit != nil && !admit() && r.URL.Path != "/health" {
+			http.Error(w, "runtime license unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}), ReadHeaderTimeout: 2 * time.Second, MaxHeaderBytes: 8 << 10}
 	go func() { _ = b.server.Serve(listener) }()
 	go func() {
 		select {

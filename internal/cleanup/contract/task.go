@@ -8,10 +8,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/ehzyil/connect-hub/internal/components"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
 
 const (
-	Capability     = "cleanup-task-v1"
+	Capability     = "cleanup-task-v2"
 	MaxFindings    = 500
 	MaxBackups     = 100
 	MaxLogs        = 128
@@ -31,10 +32,11 @@ const (
 
 type Request struct {
 	components.Request
-	ScanDir    string   `json:"scanDir,omitempty"`
-	Selected   []string `json:"selected,omitempty"`
-	BackupRoot string   `json:"backupRoot"`
-	BackupID   string   `json:"backupId,omitempty"`
+	LicenseProof *hublicense.Proof `json:"licenseProof,omitempty"`
+	ScanDir      string            `json:"scanDir,omitempty"`
+	Selected     []string          `json:"selected,omitempty"`
+	BackupRoot   string            `json:"backupRoot"`
+	BackupID     string            `json:"backupId,omitempty"`
 }
 
 func (r Request) Check(now time.Time) error {

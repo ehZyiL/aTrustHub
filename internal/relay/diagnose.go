@@ -51,7 +51,8 @@ func (r Report) Failed() bool {
 
 // DiagnoseOptions configures a layered check.
 type DiagnoseOptions struct {
-	Dial Dialer
+	Dial        Dialer
+	PeerLicense *PeerLicenseOptions
 	// Target optionally probes one business target through the share.
 	Target string
 	// Timeout bounds each network step; zero means 5 seconds.
@@ -118,7 +119,7 @@ func Diagnose(ctx context.Context, code ShareCode, opts DiagnoseOptions) Report 
 	_ = tlsConn.Close()
 
 	// Auth and resources need the protocol client.
-	client, err := NewClient(ClientOptions{Code: code, Dial: dial})
+	client, err := NewClient(ClientOptions{Code: code, Dial: dial, PeerLicense: opts.PeerLicense})
 	if err != nil {
 		add(Step{Stage: StageAuth, Detail: err.Error()})
 		report.Conclusion = "无法创建分享客户端"

@@ -20,7 +20,7 @@ import (
 // buildWorker compiles the standalone worker once per test. GOWORK=off is
 // mandatory: all test and build paths must use the pinned submodule, regardless
 // of an unrelated workspace or target configured by the caller.
-func buildWorker(t *testing.T) string {
+func buildWorker(t *testing.T, flags ...string) string {
 	t.Helper()
 	src, err := filepath.Abs(filepath.Join("..", "..", "third_party", "zju-connect"))
 	if err != nil {
@@ -35,7 +35,10 @@ func buildWorker(t *testing.T) string {
 		name += ".exe"
 	}
 	out := filepath.Join(t.TempDir(), name)
-	cmd := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-o", out, "./"+workerCmd)
+	args := []string{"build", "-mod=readonly", "-trimpath", "-o", out}
+	args = append(args, flags...)
+	args = append(args, "./"+workerCmd)
+	cmd := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), args...)
 	cmd.Dir = src
 	cmd.Env = workerBuildEnv()
 	if build, err := cmd.CombinedOutput(); err != nil {

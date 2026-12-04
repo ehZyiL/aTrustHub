@@ -43,7 +43,7 @@ func (m *Manager) LocalAppConnection(id string) (AppConnection, error) {
 	var connection AppConnection
 	m.mu.RLock()
 	ep := m.points[id]
-	if ep == nil || ep.state != StateOnline || ep.sess == nil {
+	if !m.newWorkAllowedLocked() || ep == nil || ep.state != StateOnline || ep.sess == nil {
 		m.mu.RUnlock()
 		return connection, errors.New("请先登录所选 VPN 接入点")
 	}
@@ -57,7 +57,7 @@ func (m *Manager) LocalAppConnection(id string) (AppConnection, error) {
 		m.mu.RLock()
 		defer m.mu.RUnlock()
 		cur := m.points[id]
-		return !m.closed && cur == ep && cur.gen == gen && cur.state == StateOnline && cur.sess != nil
+		return m.existingWorkAllowedLocked() && cur == ep && cur.gen == gen && cur.state == StateOnline && cur.sess != nil
 	}
 	connection.Active = active
 	raw := cloneResources(sess.Info().Resources)
@@ -99,6 +99,11 @@ func (m *Manager) LocalAppConnection(id string) (AppConnection, error) {
 	}
 	if resolver, ok := sess.(MappedDNSExchanger); ok {
 		connection.MappedDNS = func(ctx context.Context, packet []byte, prefix string) (workeripc.Message, error) {
+			ctx, _, finishOperation, err := m.authorizedOperation(ctx)
+			if err != nil {
+				return workeripc.Message{}, err
+			}
+			defer finishOperation()
 			if !active() {
 				return workeripc.Message{}, net.ErrClosed
 			}
@@ -130,6 +135,11 @@ func (m *Manager) LocalAppConnection(id string) (AppConnection, error) {
 		ExchangeCaptureDNS(context.Context, []byte) ([]byte, error)
 	}); ok {
 		connection.DNS = func(ctx context.Context, packet []byte) ([]byte, error) {
+			ctx, _, finishOperation, err := m.authorizedOperation(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer finishOperation()
 			if !active() {
 				return nil, net.ErrClosed
 			}

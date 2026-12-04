@@ -3,6 +3,8 @@ package desktop
 import (
 	"errors"
 	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/store"
@@ -138,27 +140,22 @@ func (a *app) logoutView(c *ui.Context) {
 	}
 }
 
-// quitView asks before closing the app: quitting drops every tunnel and, with
-// the global TUN on, restores the system DNS.
+// quitView asks before closing the app. The confirmation only claims what this
+// quit will actually interrupt: with the licence gate locked or nothing running,
+// "退出会断开所有隧道" would be describing tunnels that do not exist.
 func (a *app) quitView(c *ui.Context) {
 	if !a.quitAsk {
 		return
 	}
 	t := c.Theme()
+	line, hint := a.quitImpact()
 	open := a.quitAsk
 	ui.Modal(c, &open, func() {
 		ui.Column(c).Width(dialogNarrow).Gap(10).Children(func() {
-			online, _, _ := a.mgr.Counts()
-			line := "退出会断开所有隧道。"
-			if a.tunOn.Load() {
-				line += "全局 TUN 会关闭，系统 DNS 与代理恢复原状。"
-			}
-			if online > 0 {
-				line += fmt.Sprintf("当前有 %d 个接入点在线。", online)
-			}
 			dialogHeader(c, "退出 "+appName+"？", line)
-			ui.Text(c, "正在运行的转发和接管会停止，已打开的软件窗口会保留。").
-				FontSize(11).TextColor(t.TextMuted).Wrap()
+			if hint != "" {
+				ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted).Wrap()
+			}
 			dialogFooter(c, func() {
 				ui.Row(c).Grow(1)
 				if ui.Button(c, "取消").FontSize(11).Clicked() {
@@ -175,6 +172,62 @@ func (a *app) quitView(c *ui.Context) {
 	if !open {
 		a.quitAsk = false
 	}
+}
+
+// quitImpact 汇总这次退出真正会打断的东西。未授权（门禁锁定）时任何业务都还没
+// 启动，正常的空闲状态也不该被描述成"正在断开隧道"。
+func (a *app) quitImpact() (string, string) {
+	if a.desktopAuth != nil && !a.desktopBusinessAllowed() {
+		return "退出后需要重新登录并取得授权才能使用。", a.savedPointsHint()
+	}
+	online, connecting, _ := a.mgr.Counts()
+	agg := a.mgr.Aggregate()
+	listening := agg.Running && agg.Addr != ""
+	locals := 0
+	for _, project := range a.cfg.LocalApps {
+		if a.localView(project.ID).Running {
+			locals++
+		}
+	}
+	sharing := a.lanShare != nil && a.lanShare.View().Enabled
+	tun := a.tunOn.Load()
+
+	var parts []string
+	if online > 0 {
+		parts = append(parts, fmt.Sprintf("%d 个接入点在线", online))
+	}
+	if connecting > 0 {
+		parts = append(parts, fmt.Sprintf("%d 个正在连接", connecting))
+	}
+	if tun {
+		parts = append(parts, "全局 TUN 接管中")
+	}
+	if listening {
+		parts = append(parts, "统一入口在监听")
+	}
+	if sharing {
+		parts = append(parts, "局域网分享已开启")
+	}
+	if locals > 0 {
+		parts = append(parts, fmt.Sprintf("%d 个本机项目运行中", locals))
+	}
+	if len(parts) == 0 {
+		return "当前没有正在运行的连接。", a.savedPointsHint()
+	}
+	line := "退出会断开：" + strings.Join(parts, "、") + "。"
+	if tun {
+		line += "系统 DNS 与代理恢复原状。"
+	}
+	return line, "正在运行的转发和接管会停止，已打开的软件窗口会保留。"
+}
+
+// savedPointsHint 只在真的有东西被保存时才安慰用户。全新安装说"已保存的接入点
+// 不会丢失"是在描述不存在的东西。
+func (a *app) savedPointsHint() string {
+	if saved := len(a.cfg.Points); saved > 0 {
+		return fmt.Sprintf("已保存的 %d 个接入点与配置不会丢失。", saved)
+	}
+	return ""
 }
 
 // logoutClearsBrowser reports whether discarding a login must also wipe the

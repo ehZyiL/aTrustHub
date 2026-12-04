@@ -330,8 +330,7 @@ func TestLocalLicenseFailureIsNotReportedAsNetworkProblem(t *testing.T) {
 func TestAuthFailureLogsOncePerDistinctError(t *testing.T) {
 	var lines []string
 	auth := &desktopAuthorization{logger: func(format string, args ...any) {
-		lines = append(lines, format)
-		_ = args
+		lines = append(lines, fmt.Sprintf(format, args...))
 	}}
 	auth.logFailure("运行许可检查失败", license.ErrDesktopLicense)
 	auth.logFailure("运行许可检查失败", license.ErrDesktopLicense)
@@ -378,5 +377,23 @@ func TestDesktopAuthLoggingHelpers(t *testing.T) {
 
 	if shortDeviceID("") != "-" || shortDeviceID("12345678") != "12345678" || shortDeviceID("123456789abc") != "12345678" {
 		t.Fatalf("shortDeviceID: %q %q %q", shortDeviceID(""), shortDeviceID("12345678"), shortDeviceID("123456789abc"))
+	}
+}
+
+// 冷启动没有凭据是预期状态：日志不该把它写成「设备授权检查失败」，
+// 但真正的问题仍然要按失败记录。
+func TestPreLoginStateIsNotLoggedAsFailure(t *testing.T) {
+	var lines []string
+	auth := &desktopAuthorization{logger: func(format string, args ...any) {
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}}
+	auth.logOnce("pre-login", "尚未登录：等待在浏览器中完成授权")
+	auth.logOnce("pre-login", "尚未登录：等待在浏览器中完成授权")
+	if len(lines) != 1 {
+		t.Fatalf("pre-login line should be deduped, got %d", len(lines))
+	}
+	auth.logFailure("设备授权检查失败", license.ErrDesktopDevice)
+	if len(lines) != 2 || !strings.Contains(lines[1], "设备授权检查失败") {
+		t.Fatalf("real failure must still be logged: %v", lines)
 	}
 }

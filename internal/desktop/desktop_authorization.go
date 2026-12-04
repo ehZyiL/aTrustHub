@@ -166,6 +166,21 @@ func (auth *desktopAuthorization) logf(format string, args ...any) {
 	auth.logger(format, args...)
 }
 
+// logOnce 按 key 去重落盘：同一条信息反复写会把真正有用的那几行埋掉。
+func (auth *desktopAuthorization) logOnce(key, line string) {
+	if auth.logger == nil || line == "" {
+		return
+	}
+	auth.logMu.Lock()
+	if auth.lastLogKey == key {
+		auth.logMu.Unlock()
+		return
+	}
+	auth.lastLogKey = key
+	auth.logMu.Unlock()
+	auth.logf("%s", line)
+}
+
 // logFailure 只在失败内容变化时落盘：运行会话每 10 秒重试一次，同样的失败写满
 // 日志反而淹没真正有用的那一条。去重只看「阶段 + 原因」，运行身份（run/op）只
 // 附在日志行里——每次重试都可能换 operation id，不能让它把去重打破。
@@ -183,15 +198,7 @@ func (auth *desktopAuthorization) logFailure(stage string, err error, runContext
 			line += "（" + joined + "）"
 		}
 	}
-	key := stage + "|" + detail
-	auth.logMu.Lock()
-	if auth.lastLogKey == key {
-		auth.logMu.Unlock()
-		return
-	}
-	auth.lastLogKey = key
-	auth.logMu.Unlock()
-	auth.logf("%s", line)
+	auth.logOnce(stage+"|"+detail, line)
 }
 
 type desktopAuthResult struct {
@@ -460,7 +467,12 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				}
 			} else {
 				if result.err != nil {
-					auth.logFailure("设备授权检查失败", result.err)
+					if errors.Is(result.err, license.ErrOAuthRefresh) || errors.Is(result.err, license.ErrOAuthIdentity) {
+						// 冷启动本来就没有凭据：这是预期状态，记成「失败」会误导排查。
+						auth.logOnce("pre-login", "尚未登录：等待在浏览器中完成授权")
+					} else {
+						auth.logFailure("设备授权检查失败", result.err)
+					}
 				}
 				view = desktopDeviceView(result, view.canSignOut)
 				next = time.Time{}

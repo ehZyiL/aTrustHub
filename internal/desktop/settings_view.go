@@ -1,10 +1,12 @@
 package desktop
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/license"
 	"github.com/ehzyil/connect-hub/internal/model"
-	"strings"
 )
 
 type settingsDraft struct {
@@ -103,6 +105,12 @@ func (a *app) generalSection(c *ui.Context) {
 		settingsGroup(c, "桌面授权", func() {
 			view := *a.desktopAuth.view.Load()
 			ui.Text(c, view.message).FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+			if run := a.desktopAuth.live.Load(); run != nil {
+				licenseView := run.View()
+				if licenseView.State == license.DesktopRunActive {
+					ui.Text(c, desktopOptionalFeatures(licenseView, supportsCleanup())).FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+				}
+			}
 			a.desktopAuthActions(c, view)
 		})
 	}

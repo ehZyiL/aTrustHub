@@ -192,6 +192,20 @@ func TestDesktopRunDefinitiveDenialAndRunReplacement(t *testing.T) {
 	}
 }
 
+func TestDesktopManualRefreshPreservesCurrentLease(t *testing.T) {
+	run, now := desktopRunFixture(t)
+	claims := DesktopLeaseClaims{Sequence: 1, Expires: now.Add(time.Hour).Unix(), Features: []string{"desktop.use"}}
+	if err := run.applyLease(0, "signed-lease", claims, nil); err != nil {
+		t.Fatal(err)
+	}
+	before := run.View()
+	run.RequestRefresh()
+	after := run.View()
+	if after.State != DesktopRunActive || after.Sequence != before.Sequence || !after.Deadline.Equal(before.Deadline) || !after.NextAttempt.Equal(*now) {
+		t.Fatalf("manual check changed admission before a reply: %+v", after)
+	}
+}
+
 func TestRevokeStopsWorkUntilLockFinishes(t *testing.T) {
 	run, now := desktopRunFixture(t)
 	claims := DesktopLeaseClaims{Sequence: 4, Expires: now.Add(time.Hour).Unix(), Features: []string{"desktop.use"}}
@@ -235,7 +249,7 @@ func TestDesktopRunDescribeForLogs(t *testing.T) {
 		t.Fatalf("nil run describe: %q", got)
 	}
 	run := &DesktopRun{
-		request:   DesktopLeaseRequest{RunID: "0123456789abcdef", Takeover: true},
+		request:   DesktopLeaseRequest{RunID: "0123456789abcdef", TakeoverRunID: "previous"},
 		operation: "fedcba9876543210",
 		claims:    DesktopLeaseClaims{Sequence: 3},
 	}

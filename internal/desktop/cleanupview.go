@@ -13,10 +13,15 @@ import (
 func (a *app) maintenanceSection(c *ui.Context) {
 	s := &a.cleanup
 	t := c.Theme()
+	canClean := a.desktopFeatureAllowed("cleanup.run") && !s.recoveryOpen
 	settingsGroup(c, "深信服组件与网络驱动残留", func() {
-		ui.Text(c, "扫描和清理按任务运行。先卸载官方客户端，再检查残留；深度项默认不选。").FontSize(12).TextColor(t.TextMuted).Wrap()
+		if canClean {
+			ui.Text(c, "扫描和清理按任务运行。先卸载官方客户端，再检查残留；深度项默认不选。").FontSize(12).TextColor(t.TextMuted).Wrap()
+		} else {
+			ui.Text(c, "可以查询和恢复此电脑上的清理备份。扫描和清理需要另行开通权限。").FontSize(12).TextColor(t.TextMuted).Wrap()
+		}
 		ui.Row(c).Gap(10).Children(func() {
-			if ui.Button(c, "扫描残留").Disabled(s.busy).Clicked() {
+			if canClean && ui.Button(c, "扫描残留").Disabled(s.busy).Clicked() {
 				a.startCleanup(contract.Request{Request: components.Request{Operation: contract.Scan}})
 			}
 			if ui.Button(c, "查询备份").Disabled(s.busy).Clicked() {
@@ -47,7 +52,7 @@ func (a *app) maintenanceSection(c *ui.Context) {
 		if s.view.Result.Truncated {
 			ui.Text(c, "结果较多，本页仅显示有限条目；完整扫描保留在本次任务记录中。").FontSize(12).TextColor(t.Warning).Wrap()
 		}
-		if len(s.view.Findings) > 0 {
+		if canClean && len(s.view.Findings) > 0 {
 			ui.Scroll(c).MaxHeight(260).Children(func() {
 				ui.Column(c).Gap(6).Children(func() {
 					for _, f := range s.view.Findings {
@@ -91,7 +96,7 @@ func (a *app) maintenanceSection(c *ui.Context) {
 			}
 		})
 	}
-	if s.confirm != "" && !s.busy {
+	if (s.confirm == contract.Restore || canClean && s.confirm == contract.Apply) && !s.busy {
 		settingsGroup(c, "确认操作", func() {
 			ui.Text(c, "清理会修改所选系统组件；备份可恢复已保存的文件、注册表和证书，驱动或程序可能仍需重新安装。取消会等待当前单项操作完成。").FontSize(12).Wrap()
 			ui.Row(c).Gap(10).Children(func() {
@@ -117,4 +122,23 @@ func (a *app) maintenanceSection(c *ui.Context) {
 			})
 		})
 	}
+}
+
+func (a *app) cleanupRecoveryView(c *ui.Context) {
+	if !a.cleanup.recoveryOpen {
+		return
+	}
+	ui.Modal(c, &a.cleanup.recoveryOpen, func() {
+		ui.Column(c).Width(dialogWide).Gap(10).Children(func() {
+			dialogHeader(c, "恢复清理备份", "查询此电脑上的备份，选择需要恢复的记录。")
+			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() {
+				a.maintenanceSection(c)
+			})
+			dialogFooter(c, func() {
+				if ui.Button(c, "关闭").Clicked() {
+					a.cleanup.recoveryOpen = false
+				}
+			})
+		})
+	})
 }

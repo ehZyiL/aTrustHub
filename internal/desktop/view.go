@@ -53,10 +53,12 @@ func (a *app) view(c *ui.Context) {
 	}
 	if !a.desktopBusinessAllowed() {
 		a.desktopAuthPage(c)
+		a.cleanupRecoveryView(c)
 		a.quitView(c)
 		return
 	}
 	root := ui.Column(c).Fill().Padding(16).Gap(10).Background(t.Background)
+	a.cleanupRecoveryView(c)
 	if b := root.Bounds(); b.H > 0 {
 		a.windowH = b.H
 	}

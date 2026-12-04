@@ -69,6 +69,10 @@ func CreateBackup(plan *Plan, backupRootDir string) (*BackupManifest, error) {
 }
 
 func CreateBackupContext(ctx context.Context, plan *Plan, backupRootDir string) (*BackupManifest, error) {
+	return createBackup(ctx, plan, backupRootDir, false)
+}
+
+func createBackup(ctx context.Context, plan *Plan, backupRootDir string, trusted bool) (*BackupManifest, error) {
 	if backupRootDir == "" {
 		backupRootDir = DefaultBackupRootDir()
 	}
@@ -79,6 +83,14 @@ func CreateBackupContext(ctx context.Context, plan *Plan, backupRootDir string) 
 	}
 	backupID := time.Now().Format("20060102-150405") + "-" + id
 	backupDir := filepath.Join(backupRootDir, backupID)
+	if trusted {
+		staging, removeStaging, err := newRecoveryStaging()
+		if err != nil {
+			return nil, err
+		}
+		defer removeStaging()
+		backupDir = filepath.Join(staging, backupID)
+	}
 
 	regDir := filepath.Join(backupDir, "registry")
 	fileDir := filepath.Join(backupDir, "files")
@@ -203,8 +215,10 @@ func CreateBackupContext(ctx context.Context, plan *Plan, backupRootDir string) 
 	if err := taskio.WriteBytes(filepath.Dir(manifestPath), filepath.Base(manifestPath), data); err != nil {
 		return nil, fmt.Errorf("保存 manifest 失败: %w", err)
 	}
-	if err := writeRecoverySeal(backupDir); err != nil {
-		return nil, fmt.Errorf("保存可信恢复记录失败: %w", err)
+	if trusted {
+		if err := publishRecoveryBackup(ctx, backupDir, filepath.Join(backupRootDir, backupID)); err != nil {
+			return nil, fmt.Errorf("保存可信恢复记录失败: %w", err)
+		}
 	}
 
 	return manifest, nil

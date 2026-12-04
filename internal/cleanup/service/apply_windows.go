@@ -96,7 +96,7 @@ func Apply(opts ApplyOptions) (int, error) {
 	}
 
 	// 4. 执行全量快照备份（零数据损失安全保障）
-	manifest, err := CreateBackupContext(ctx, opts.Plan, opts.BackupRootDir)
+	manifest, err := createBackup(ctx, opts.Plan, opts.BackupRootDir, true)
 	if err != nil {
 		if rw != nil {
 			_ = rw.WriteEvent(ReportEvent{

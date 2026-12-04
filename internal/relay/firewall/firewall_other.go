@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"runtime"
+
+	"github.com/ehzyil/connect-hub/internal/license"
 )
 
 // FirewallInfo gives platform guidance without pretending one button fixes every
@@ -40,7 +42,7 @@ type UnsupportedFirewall struct{}
 
 // NewElevatedFirewall returns an executor that explains the platform instead of
 // pretending to have changed anything.
-func NewElevatedFirewall() FirewallExecutor { return UnsupportedFirewall{} }
+func NewElevatedFirewall(func() *license.DesktopRun) FirewallExecutor { return UnsupportedFirewall{} }
 
 // Run refuses every operation.
 func (UnsupportedFirewall) Run(context.Context, FirewallOperation) (FirewallResult, error) {

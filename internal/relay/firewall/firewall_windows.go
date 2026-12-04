@@ -16,6 +16,9 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ehzyil/connect-hub/internal/cleanup/taskio"
+	"github.com/ehzyil/connect-hub/internal/license"
+	"github.com/mythologyli/zju-connect/hublicense"
 	"golang.org/x/sys/windows"
 )
 
@@ -48,11 +51,12 @@ type ElevatedFirewall struct {
 	helper string
 	// resultTimeout bounds the wait for the helper after the prompt returns.
 	resultTimeout time.Duration
+	licenseSource func() *license.DesktopRun
 }
 
 // NewElevatedFirewall returns the production executor.
-func NewElevatedFirewall() FirewallExecutor {
-	return &ElevatedFirewall{resultTimeout: FirewallOpBudget}
+func NewElevatedFirewall(source func() *license.DesktopRun) FirewallExecutor {
+	return &ElevatedFirewall{resultTimeout: FirewallOpBudget, licenseSource: source}
 }
 
 // Run performs one firewall operation.
@@ -121,29 +125,57 @@ func (e *ElevatedFirewall) Run(ctx context.Context, op FirewallOperation) (Firew
 		}
 		return FirewallResult{Outcome: FirewallDenied, Detail: "无法请求系统授权：" + lastErr.Error()}, nil
 	}
-	if exeInfo.hProcess != 0 {
-		defer windows.CloseHandle(exeInfo.hProcess)
+	if exeInfo.hProcess == 0 {
+		err := errors.New("无法等待防火墙助手")
+		return FirewallResult{Outcome: FirewallFailed, Detail: err.Error()}, err
 	}
+	helperExited := false
+	defer func() {
+		if !helperExited {
+			_ = windows.TerminateProcess(exeInfo.hProcess, 1)
+		}
+		_ = windows.CloseHandle(exeInfo.hProcess)
+	}()
 
 	// Wait for the helper, but never longer than the budget: an unanswered UAC
 	// prompt must not hang the share lifecycle.
 	deadline := time.Now().Add(e.resultTimeout)
+	proofSent := false
 	for {
 		state, err := windows.WaitForSingleObject(exeInfo.hProcess, 250)
 		if err != nil {
 			return FirewallResult{Outcome: FirewallFailed, Detail: "等待系统授权失败：" + err.Error()}, err
 		}
 		if state == windows.WAIT_OBJECT_0 {
+			helperExited = true
 			break
+		}
+		if !proofSent && e.licenseSource != nil && op.Op == FirewallOpApply {
+			var challenge hublicense.Challenge
+			if err := taskio.Read(dir, "firewall-challenge.json", &challenge); err == nil {
+				if challenge.Component != firewallLicenseComponent || challenge.Operation != FirewallOpApply || challenge.Identity != firewallLicenseIdentity(data) {
+					return FirewallResult{}, hublicense.ErrLicense
+				}
+				run := e.licenseSource()
+				if run == nil {
+					return FirewallResult{}, hublicense.ErrLicense
+				}
+				proof, _, err := run.SignComponent(challenge, "relay.share")
+				if err != nil {
+					return FirewallResult{}, err
+				}
+				if err := taskio.Write(dir, "firewall-proof.json", proof); err != nil {
+					return FirewallResult{}, err
+				}
+				proofSent = true
+			}
 		}
 		select {
 		case <-ctx.Done():
-			_ = windows.TerminateProcess(exeInfo.hProcess, 1)
 			return FirewallResult{Outcome: FirewallCanceled, Detail: "操作已取消"}, ctx.Err()
 		default:
 		}
 		if time.Now().After(deadline) {
-			_ = windows.TerminateProcess(exeInfo.hProcess, 1)
 			return FirewallResult{Outcome: FirewallTimeout, Detail: "系统授权超时"}, nil
 		}
 	}
@@ -343,7 +375,7 @@ var (
 //
 // It refuses to run unelevated (it is launched with runas) and refuses any rule
 // name this app did not create, so it cannot be used as a general firewall tool.
-func FirewallHelperMain(opPath, resultPath string) error {
+func FirewallHelperMain(opPath, resultPath string, trust *hublicense.Trust, required bool) error {
 	token := windows.GetCurrentProcessToken()
 	if !token.IsElevated() {
 		return errors.New("防火墙操作需要管理员权限")
@@ -354,6 +386,7 @@ func FirewallHelperMain(opPath, resultPath string) error {
 	if err := ValidateHelperPaths(opPath, resultPath); err != nil {
 		return err
 	}
+	dir := filepath.Dir(opPath)
 	data, err := os.ReadFile(opPath)
 	if err != nil {
 		return err
@@ -364,6 +397,32 @@ func FirewallHelperMain(opPath, resultPath string) error {
 	}
 	if err := ValidateHelperOperation(op, desktopProgramPath()); err != nil {
 		return err
+	}
+	if required && op.Op == FirewallOpApply {
+		if trust == nil {
+			return hublicense.ErrLicense
+		}
+		challenge, err := hublicense.NewChallenge(firewallLicenseComponent, firewallLicenseIdentity(data), FirewallOpApply)
+		if err != nil {
+			return err
+		}
+		if err := taskio.Write(dir, "firewall-challenge.json", challenge); err != nil {
+			return err
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var proof hublicense.Proof
+			if err = taskio.Read(dir, "firewall-proof.json", &proof); err == nil {
+				if _, err = trust.VerifyProof(challenge, proof, time.Now(), "relay.share"); err != nil {
+					return err
+				}
+				break
+			}
+			if !os.IsNotExist(err) || !time.Now().Before(deadline) {
+				return hublicense.ErrLicense
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 	result := executeFirewallOperation(op)
 	out, err := json.Marshal(result)

@@ -133,6 +133,9 @@ func (r *systemRuntime) startOriginal() error {
 }
 
 func (r *systemRuntime) originalDial(ctx context.Context, network, address string) (net.Conn, error) {
+	if !captureAllowsWork(r.ctx) {
+		return nil, errors.New("capture: runtime authorization unavailable")
+	}
 	target, err := netip.ParseAddrPort(address)
 	if err != nil || !target.Addr().Is4() || (network != "tcp" && network != "tcp4") {
 		return nil, errors.New("capture: invalid original egress target")

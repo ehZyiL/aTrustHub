@@ -30,6 +30,10 @@ const (
 	Restore = "restore"
 )
 
+func RequiresLicense(operation string) bool {
+	return operation != List && operation != Restore
+}
+
 type Request struct {
 	components.Request
 	LicenseProof *hublicense.Proof `json:"licenseProof,omitempty"`

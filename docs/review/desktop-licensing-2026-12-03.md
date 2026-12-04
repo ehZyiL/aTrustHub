@@ -63,3 +63,38 @@
 第三轮复跑结果（全部通过）：`go build`/`vet`、`gofmt`、`protogen -check`、`GOWORK=off go test ./...`、内核模块测试、`-race`（`license`、`workeripc`、`vpn`、`relay/process`）、`tests/e2e` 的许可与对端用例、`build.sh -development -action check`（Worker `de9d833`），以及 cf-auth `npm test`（323 + 24）。跨仓 `TestCFAuthDesktopLifecycle` 在回退内核修复时会以 `invalid Connect Hub runtime license` 失败，可作为该 P0 的回归证据。
 
 **待办（外部动作）**：内核分支 `feat/desktop-licensing` 需要推到 fork（`origin` = `github.com/ehZyiL/zju-connect`），否则 CI 的 `submodules: recursive` 检不到 `de9d833`；推送后再复跑一次打包收据。
+
+## 6. 易用性与权限复核（2026-12-04）
+
+首次激活比原流程多一次 cf-auth 浏览器登录，网关仍需自己的认证。人工审批会等待，换机可能需要网页近期认证和释放名额。有效账号启用自动审批且有空余名额时，首次登录后即可进入。日常续期在后台执行，管理员开通权限、用户释放名额或恢复暂停设备后，可在桌面点「检查授权」。设置页分别显示开启分享、加入分享和 Windows 清理权限，加入失败会保留口令或 PIN 输入。相关实现位于 [桌面授权控制器](../../internal/desktop/desktop_authorization.go)、[授权界面](../../internal/desktop/desktop_authorization_view.go)和[导入预检](../../internal/desktop/import_relay.go)。
+
+| 权限或边界 | 复核与处理 |
+|---|---|
+| `desktop.use` | cf-auth 在登记、审批、换绑和签发核对当前有效授权，含用户组继承，写入时复核。服务绑定被撤回返回 403。旧绑定停止续期，后台查询不会替用户重新占用名额 |
+| `relay.share`、`relay.join` | 权限分别校验。分享和加入先在客户端判断，两端 Relay 验各自权限及持有证明。Windows 新增防火墙规则另由提权助手检查 `relay.share`，查询和删除保留 |
+| `cleanup.run` | 新扫描和清理需要许可。许可失效后在安全检查点停止，备份查询和可信恢复仍可用。恢复要求本机管理员回执和受保护副本，拒绝经目录重解析点写入。原用户级 seal 的旧备份需管理员核对 |
+| 账号撤销与设备名额 | 有尚未解除的撤销时，新设备自动审批和网页换绑转为管理员审批，其他已绑定设备可续期。此项是本轮为防止重置设备身份后自动拿回名额所选的规则。判定按账号生效：管理员「解除撤销」会把记录置为 `unbound`，撤销标记消失后该账号的自助通道立即恢复，并不只影响那一台设备 |
+
+跨仓用例已覆盖绑定代次变化、旧运行拒绝续期、后台查询保持解绑、用户重试和重新批准后获取新许可。进程测试覆盖正式桌面授权 Relay 的配对、重连和撤销。当前 Android 未配置桌面许可，无法与正式授权桌面相互分享。Android 原有流程仍待锁定工具链与实机验证。
+
+Worker 到期会取消上下文，Hub 在关闭超时后终止子进程。Worker 独立执行时，阻塞的 IPC 输出仍可能延迟进程退出。修复需通过内核 fork 和锁定提交更新。Windows 的 UAC、HKLM 回执与防火墙、三平台正式包及双机验收仍待实机。
+
+## 7. 评审问题修复（2026-12-04）
+
+第六节遗留的问题按以下方式处理，改动同时落在 cf-auth 与 Connect Hub：
+
+| 问题 | 处理 |
+|---|---|
+| 权限与名额判定散落在多处，绑定参数靠手数 | cf-auth 把 `desktop.use`、自助审批判定改成 `{sql, args}` 成对返回的片段（`desktopUseClause` / `desktopSelfApprovalClause` / `desktopSelfApprovalGate`），调用方按 SQL 顺序展开 |
+| 授权过期边界两套写法 | 统一为 `unixepoch(expires_at) >= nowSeconds`，与签发许可时的 `leaseChallengeConsumeStatement` 一致 |
+| 自动审批与并发批准撞车时报过期状态 | 「已不在 pending」判断提前；并发批准成功直接算成功，不再回 409 或错误的 pending |
+| 登记失败误报 `desktop_challenge_replayed` | 改为 `desktop_challenge_stale`，并补上权限/策略/名额三个具体原因 |
+| 服务绑定撤回与缺少 scope 混在一起 | cf-auth 返回 `desktop_service_denied`，客户端文案区分「未绑定服务」与「缺少 desktop.use」 |
+| 任意 5xx 都可沿用缓存许可 | 只放行 502/503/504；服务端 500 不再被静默续命，缓存保留但不采用 |
+| 清理备份发布失败留下无回执的半成品 | 复制或写 HKLM 回执失败时经 pin 过的父句柄回收，已存在的备份不删 |
+| 可信恢复丢失「清单 BackupID == 目录名」不变量 | 在 `RestoreBackupContext` 补回 |
+| 恢复路径报错无法定位 | 报错带出具体目录；`internal/relay/process/command_windows_test.go` 的 `ensure(ctx)` 签名不同步导致 Windows 测试包无法编译，一并修掉 |
+| 恢复路径经过重解析点 | 保持 fail closed。提权恢复的目标目录在进程外可被普通用户替换，解析并跟随 junction 会让它往受保护目录写文件；清理只还原机器级路径，不需要跟随用户级挂载点。已改为可定位报错并在开发文档与 Windows 快速上手写明 |
+| 解除撤销的实际影响范围 | 判定按账号生效：解除撤销后该账号的自助换绑与自动审批立即恢复。已写进方案与本节表格 |
+
+复跑：cf-auth `npm test`（349 + 24）、`GOWORK=off go test ./...`、`GOOS=windows go vet ./...`、`gofmt`，以及带 `CF_AUTH_TEST_CHECKOUT` 的跨仓 `TestCFAuthDesktopLifecycle`。Windows 侧的 HKLM 回执、重解析点拒绝与防火墙握手仍待实机。

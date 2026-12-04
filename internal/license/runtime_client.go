@@ -34,7 +34,7 @@ type DesktopLeaseRequest struct {
 	RunKey            *ecdsa.PrivateKey
 	// Takeover 表示用户已确认「在这台机器上继续」，允许覆盖同设备上的旧会话。
 	// 服务端默认拒绝新 run_id（desktop_run_occupied）。
-	Takeover bool
+	TakeoverRunID string
 }
 
 func validBindingGeneration(generation int64) bool { return generation > 0 && generation <= (1<<53)-1 }
@@ -47,6 +47,7 @@ type desktopLeaseInput struct {
 	Build           int64           `json:"build"`
 	RunPublicJWK    devicePublicJWK `json:"runPublicJwk"`
 	Takeover        bool            `json:"takeover,omitempty"`
+	TakeoverRunID   string          `json:"takeoverRunId,omitempty"`
 }
 
 func (client *OAuthClient) IssueDesktopLease(ctx context.Context, credentials OAuthCredentials, lease DesktopLeaseRequest) (string, error) {
@@ -90,20 +91,30 @@ func (client *OAuthClient) desktopLeaseOperation(ctx context.Context, credential
 		return ErrDesktopRuntime
 	}
 	input := desktopLeaseInput{DeviceID: lease.DeviceID, RunID: lease.RunID, OperationID: lease.OperationID,
-		ProtocolVersion: desktopLicenseProtocol, Build: lease.Build, RunPublicJWK: runPublicJWK,
-		Takeover: lease.Takeover}
+		ProtocolVersion: desktopLicenseProtocol, Build: lease.Build, RunPublicJWK: runPublicJWK}
+	if action == issueLeaseAction && lease.TakeoverRunID != "" {
+		if !desktopIDPattern.MatchString(lease.TakeoverRunID) || lease.TakeoverRunID == lease.RunID {
+			return ErrDesktopRuntime
+		}
+		input.Takeover, input.TakeoverRunID = true, lease.TakeoverRunID
+	}
 	// 挑战 + 签发是两次往返，共用一个预算，别用单次请求的 10 秒。
 	ctx, cancel := context.WithTimeout(ctx, oauthFlowBudget)
 	defer cancel()
 	var challenge desktopChallenge
 	_, err = client.desktopJSON(ctx, credentials.AccessToken, http.MethodPost, "/api/desktop/challenges", struct {
 		desktopLeaseInput
-		Action string `json:"action"`
-	}{input, action}, &challenge, http.StatusCreated)
+		Action            string `json:"action"`
+		BindingGeneration int64  `json:"bindingGeneration"`
+	}{input, action, lease.BindingGeneration}, &challenge, http.StatusCreated)
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal([]any{lease.DeviceID, lease.RunID, lease.OperationID, desktopLicenseProtocol, lease.Build})
+	fields := []any{lease.DeviceID, lease.RunID, lease.OperationID, desktopLicenseProtocol, lease.Build}
+	if input.TakeoverRunID != "" {
+		fields = append(fields, input.TakeoverRunID)
+	}
+	body, err := json.Marshal(fields)
 	if err != nil {
 		return ErrDesktopRuntime
 	}

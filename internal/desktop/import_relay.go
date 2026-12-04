@@ -242,6 +242,11 @@ func (a *app) submitRelayImport() {
 	if !d.parsed {
 		return
 	}
+	if hint := a.relayJoinLicenseHint(); hint != "" {
+		d.err = hint
+		a.invalidate()
+		return
+	}
 	// A candidate narrows which code is acceptable. The address always comes
 	// from the code, never from the announcement, so a forged announ cement
 	// cannot redirect an authorization to another host.

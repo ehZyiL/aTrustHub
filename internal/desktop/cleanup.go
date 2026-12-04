@@ -12,14 +12,15 @@ import (
 )
 
 type cleanupState struct {
-	task     *cleanupclient.TaskController
-	view     cleanupclient.Snapshot // Below this line: UI-thread owned.
-	busy     bool
-	selected map[string]bool
-	scanDir  string
-	confirm  string
-	backupID string
-	visible  bool
+	task         *cleanupclient.TaskController
+	view         cleanupclient.Snapshot // Below this line: UI-thread owned.
+	busy         bool
+	selected     map[string]bool
+	scanDir      string
+	confirm      string
+	backupID     string
+	visible      bool
+	recoveryOpen bool
 }
 
 func supportsCleanup() bool { return runtime.GOOS == "windows" }
@@ -29,13 +30,13 @@ func (a *app) startCleanup(request contract.Request) {
 	if s.busy || a.quitRequested.Load() {
 		return
 	}
-	licensedCleanup := a.desktopFeatureAllowed("cleanup.run")
-	if !licensedCleanup && request.Operation != contract.Restore {
-		s.view.Component.Detail = "当前许可不包含清理功能"
+	requiresLicense := contract.RequiresLicense(request.Operation)
+	if requiresLicense && !a.desktopFeatureAllowed("cleanup.run") {
+		s.view.Component.Detail = "当前许可无法扫描或清理残留。请联系管理员开通，再到「桌面授权」点「检查授权」。"
 		return
 	}
 	taskContext := context.Background()
-	if a.desktopAuth != nil && licensedCleanup {
+	if a.desktopAuth != nil && requiresLicense {
 		var err error
 		taskContext, err = a.desktopComponentContext(taskContext)
 		if err != nil {
@@ -49,13 +50,17 @@ func (a *app) startCleanup(request contract.Request) {
 	}
 	if s.task == nil {
 		options := cleanupclient.Options{DataDir: a.dir}
-		if a.desktopAuth != nil && licensedCleanup {
+		// 注意两层条件不要合并：client.Run 用 SignLicense != nil 判断「这个任务需要许可」，
+		// LicenseAllowed 只负责在任务进行中决定还能不能续租。
+		// desktopAuth == nil 是开发/未嵌入授权配置的构建，此时任务按无许可运行。
+		if a.desktopAuth != nil {
+			options.LicenseAllowed = func() bool { return a.desktopFeatureAllowed("cleanup.run") }
 			options.SignLicense = func(ctx context.Context, challenge hublicense.Challenge, feature string) (hublicense.Proof, error) {
 				if err := ctx.Err(); err != nil {
 					return hublicense.Proof{}, err
 				}
 				run := a.desktopAuth.live.Load()
-				if run == nil || !a.desktopBusinessAllowed() {
+				if run == nil || !options.LicenseAllowed() {
 					return hublicense.Proof{}, errors.New("桌面许可当前不可用")
 				}
 				proof, _, err := run.SignComponent(challenge, feature)
@@ -111,7 +116,7 @@ func (a *app) drainCleanup() {
 			}
 		}
 	}
-	visible := a.settings.open && a.settings.section == settingMaintenance
+	visible := s.recoveryOpen || a.settings.open && a.settings.section == settingMaintenance
 	if !visible {
 		if s.busy && (s.view.Operation == contract.Scan || s.view.Operation == contract.List) {
 			a.cancelCleanup()

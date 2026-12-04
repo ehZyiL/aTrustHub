@@ -59,7 +59,12 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		if err := relayfirewall.FirewallHelperMain(*firewallOp, *firewallResult); err != nil {
+		trust, trustErr := embeddedTrust()
+		if trustErr != nil && desktopLicenseBuild != "" {
+			// 配置损坏与许可过期在助手侧都表现为 ErrLicense，至少留一行能区分。
+			fmt.Fprintln(os.Stderr, "embedded license trust config:", trustErr)
+		}
+		if err := relayfirewall.FirewallHelperMain(*firewallOp, *firewallResult, trust, desktopLicenseBuild != ""); err != nil {
 			fmt.Fprintln(os.Stderr, "firewall helper stopped")
 			os.Exit(1)
 		}

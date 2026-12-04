@@ -1,12 +1,21 @@
 package firewall
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+const firewallLicenseComponent = "windows-firewall"
+
+func firewallLicenseIdentity(operation []byte) string {
+	digest := sha256.Sum256(operation)
+	return hex.EncodeToString(digest[:])
+}
 
 // FirewallOpDirPrefix is the name prefix of the per-invocation directory the
 // desktop creates for one privileged operation.

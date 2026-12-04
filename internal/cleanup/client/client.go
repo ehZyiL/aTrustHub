@@ -24,11 +24,12 @@ type Process interface {
 }
 type Launcher func(string, []string, bool) (Process, error)
 type Options struct {
-	Executable  string
-	DataDir     string
-	Launch      Launcher // Test seam. Production uses a hidden process or UAC.
-	Probe       func(context.Context, string) error
-	SignLicense func(context.Context, hublicense.Challenge, string) (hublicense.Proof, error)
+	Executable     string
+	DataDir        string
+	Launch         Launcher // Test seam. Production uses a hidden process or UAC.
+	Probe          func(context.Context, string) error
+	SignLicense    func(context.Context, hublicense.Challenge, string) (hublicense.Proof, error)
+	LicenseAllowed func() bool
 }
 type Client struct{ options Options }
 
@@ -72,6 +73,7 @@ func FindExecutable() string {
 // not CommandContext's hard kill. Read-only tasks may be killed after a grace
 // period; apply/restore always finish their current recoverable checkpoint.
 func (c *Client) Run(ctx context.Context, request contract.Request, publish func(Snapshot)) Snapshot {
+	licensedTask := contract.RequiresLicense(request.Operation) && c.options.SignLicense != nil
 	s := Snapshot{Operation: request.Operation, Component: components.Snapshot{Availability: components.Ready, State: components.Starting}}
 	changed := true
 	push := func() {
@@ -256,7 +258,8 @@ func (c *Client) Run(ctx context.Context, request contract.Request, publish func
 			push()
 			return s
 		case <-ticker.C:
-			if time.Since(lastLease) > time.Second {
+			authorized := !licensedTask || c.options.LicenseAllowed == nil || c.options.LicenseAllowed()
+			if authorized && time.Since(lastLease) > time.Second {
 				if e := taskio.WriteBytes(dir, "lease", nil); e != nil && transportErr == nil {
 					transportErr = e
 				}
@@ -274,16 +277,13 @@ func (c *Client) Run(ctx context.Context, request contract.Request, publish func
 						request.InstanceID = hello.InstanceID
 						cursor = components.Cursor{InstanceID: hello.InstanceID, RequestID: request.RequestID}
 						s.Component.InstanceID = hello.InstanceID
-						if c.options.SignLicense != nil {
+						if licensedTask {
 							if hello.Challenge == nil {
 								e = errors.New("清理组件未提供许可挑战")
 							} else {
 								var proof hublicense.Proof
 								proof, e = c.options.SignLicense(ctx, *hello.Challenge, "cleanup.run")
-								if e != nil && ctx.Err() == nil && request.Operation == contract.Restore {
-									request.LicenseProof = nil
-									e = nil
-								} else if e == nil {
+								if e == nil {
 									request.LicenseProof = &proof
 								}
 							}
@@ -307,7 +307,7 @@ func (c *Client) Run(ctx context.Context, request contract.Request, publish func
 					transportErr = e
 				}
 			}
-			if (ctx.Err() != nil || transportErr != nil || time.Now().After(request.Deadline)) && cancelAt.IsZero() {
+			if (!authorized || ctx.Err() != nil || transportErr != nil || time.Now().After(request.Deadline)) && cancelAt.IsZero() {
 				cancelAt = time.Now()
 			}
 			if !cancelAt.IsZero() && !cursor.Final {

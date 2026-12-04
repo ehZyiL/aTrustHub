@@ -95,7 +95,7 @@ func TestEnsureDeviceReRegistersReleasedDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	device, _, _, err := identity.EnsureDevice(context.Background(), "test")
+	device, _, _, err := identity.EnsureDevice(context.Background(), "test", false)
 	if err != nil || device.State != "pending" || registrations.Load() != 1 {
 		t.Fatalf("first registration = %q, %d registrations, err %v", device.State, registrations.Load(), err)
 	}
@@ -103,17 +103,20 @@ func TestEnsureDeviceReRegistersReleasedDevice(t *testing.T) {
 	for _, scenario := range []struct {
 		name         string
 		state        string
+		reapply      bool
 		wantState    string
 		wantRegister int32
 	}{
-		{"unbound device is resubmitted", "unbound", "pending", 2},
-		{"pending device is polled, not resubmitted", "pending", "pending", 2},
-		{"revoked device is not resubmitted", "revoked", "revoked", 2},
-		{"approved device is not resubmitted", "approved", "approved", 2},
+		{"unbound old device cannot reclaim a slot in background", "unbound", false, "unbound", 1},
+		{"unbound device can reapply explicitly", "unbound", true, "pending", 2},
+		{"pending device is only polled in background", "pending", false, "pending", 2},
+		{"pending device can reapply after freeing quota", "pending", true, "pending", 3},
+		{"revoked device is not resubmitted", "revoked", true, "revoked", 3},
+		{"approved device is not resubmitted", "approved", true, "approved", 3},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			state.Store(scenario.state)
-			device, _, _, err := identity.EnsureDevice(context.Background(), "test")
+			device, _, _, err := identity.EnsureDevice(context.Background(), "test", scenario.reapply)
 			if err != nil || device.State != scenario.wantState || registrations.Load() != scenario.wantRegister {
 				t.Fatalf("got state %q, %d registrations, err %v", device.State, registrations.Load(), err)
 			}

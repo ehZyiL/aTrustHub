@@ -2,6 +2,11 @@
 
 package service
 
-func writeRecoverySeal(string) error { return nil }
+import (
+	"context"
+	"errors"
+)
 
-func TrustedRecovery(string) bool { return false }
+func RestoreTrustedBackup(context.Context, string, *ReportWriter) error {
+	return errors.New("trusted cleanup recovery is only supported on Windows")
+}

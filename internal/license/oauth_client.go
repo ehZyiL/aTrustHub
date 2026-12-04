@@ -8,8 +8,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -40,6 +42,7 @@ func requestTimeoutError(ctx context.Context, method, path string) error {
 var (
 	ErrOAuthExchange         = errors.New("desktop authorization exchange failed")
 	ErrOAuthRefresh          = errors.New("desktop credentials require a new login")
+	ErrOAuthNotSent          = errors.New("desktop authorization request could not connect")
 	errOAuthUnavailable      = errors.New("desktop authorization server unavailable")
 	ErrOAuthRefreshUncertain = errors.New("desktop credential rotation could not be confirmed")
 )
@@ -162,6 +165,9 @@ func (client *OAuthClient) refresh(ctx context.Context, previous OAuthCredential
 }
 
 func classifyOAuthRefreshError(err error) error {
+	if errors.Is(err, ErrOAuthNotSent) {
+		return err
+	}
 	if errors.Is(err, errOAuthUnavailable) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return ErrOAuthRefreshUncertain
 	}
@@ -181,8 +187,20 @@ func (client *OAuthClient) readJSON(ctx context.Context, method, path string, fo
 	if form != nil {
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
+	var connected atomic.Bool
+	if method == http.MethodPost {
+		request = request.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+		}))
+	}
 	response, err := client.http.Do(request)
 	if err != nil {
+		if method == http.MethodPost && !connected.Load() {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return ctx.Err()
+			}
+			return ErrOAuthNotSent
+		}
 		if timeout := requestTimeoutError(ctx, method, path); timeout != nil {
 			return timeout
 		}

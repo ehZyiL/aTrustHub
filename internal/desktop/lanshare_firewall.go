@@ -24,7 +24,7 @@ func (a *app) firewallRules() *relayfirewall.Rules {
 	a.fwOnce.Do(func() {
 		exec := a.fwExec
 		if exec == nil {
-			exec = relayfirewall.NewElevatedFirewall()
+			exec = relayfirewall.NewElevatedFirewall(a.relayLicenseSource())
 		}
 		a.fwRules = relayfirewall.NewRules(a.dir, exec, func(format string, args ...any) {
 			if a.bus != nil {
@@ -340,6 +340,10 @@ func (a *app) lanShareFirewallView(c *ui.Context, view relay.View) {
 // neighbouring network or lock out colleagues on a /16 office LAN.
 func (a *app) allowLanShareFirewall(view relay.View) {
 	if a.firewallBusy {
+		return
+	}
+	if hint := a.lanShareLicenseHint(); hint != "" {
+		a.firewallErr = hint
 		return
 	}
 	exe, err := os.Executable()

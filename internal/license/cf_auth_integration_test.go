@@ -49,7 +49,7 @@ func TestCFAuthDesktopLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { cancel(); _ = fixture.Wait() }()
-	var session struct{ Address, Subject, AccessToken, AdminToken, PublicKey string }
+	var session struct{ Address, Subject, AccessToken, AdminToken, UserToken, PublicKey string }
 	if err := json.NewDecoder(stdout).Decode(&session); err != nil {
 		t.Fatal("cannot start cf-auth fixture:", err)
 	}
@@ -82,25 +82,29 @@ func TestCFAuthDesktopLifecycle(t *testing.T) {
 	if err := identity.Remember(credentials); err != nil {
 		t.Fatal(err)
 	}
-	device, deviceKey, _, err := identity.EnsureDevice(ctx, "Cross-repo test desktop")
+	device, deviceKey, _, err := identity.EnsureDevice(ctx, "Cross-repo test desktop", false)
 	if err != nil || device.State != "pending" {
 		t.Fatalf("device registration: state %q, error %v", device.State, err)
 	}
-	approve, err := http.NewRequestWithContext(ctx, http.MethodPost, testIssuer+"/api/admin/desktop/"+device.ID+"/approve", bytes.NewBufferString("{}"))
-	if err != nil {
-		t.Fatal(err)
+	approve := func() {
+		t.Helper()
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, testIssuer+"/api/admin/desktop/"+device.ID+"/approve", bytes.NewBufferString("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+session.AdminToken)
+		request.Header.Set("Origin", testIssuer)
+		request.Header.Set("Content-Type", "application/json")
+		response, err := client.http.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("device approval: HTTP %d", response.StatusCode)
+		}
 	}
-	approve.Header.Set("Authorization", "Bearer "+session.AdminToken)
-	approve.Header.Set("Origin", testIssuer)
-	approve.Header.Set("Content-Type", "application/json")
-	response, err := client.http.Do(approve)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("device approval: HTTP %d", response.StatusCode)
-	}
+	approve()
 	devices, _, err := client.DesktopDevices(ctx, credentials.AccessToken)
 	if err != nil || len(devices) != 1 || devices[0].ID != device.ID || devices[0].State != "approved" {
 		t.Fatalf("approved device lookup failed: %v", err)
@@ -161,7 +165,25 @@ func TestCFAuthDesktopLifecycle(t *testing.T) {
 	if !errors.As(err, &apiError) || apiError.Code != "desktop_run_stale" {
 		t.Fatalf("released runtime reuse: %v", err)
 	}
-	approved, _, _, err := identity.EnsureDevice(ctx, "Cross-repo test desktop")
+	lease.RunID = "00000000-0000-4000-a000-000000000007"
+	lease.RunKey = newKey()
+	lease.OperationID = "00000000-0000-4000-a000-000000000008"
+	issue(4)
+	occupied := lease.RunID
+	lease.RunID = "00000000-0000-4000-a000-000000000009"
+	lease.RunKey = newKey()
+	lease.OperationID = "00000000-0000-4000-a000-000000000010"
+	_, err = client.IssueDesktopLease(ctx, credentials, lease)
+	if !errors.As(err, &apiError) || apiError.Code != "desktop_run_occupied" {
+		t.Fatalf("expected runtime conflict: %v", err)
+	}
+	lease.TakeoverRunID = occupied
+	issue(5)
+	lease.OperationID = "00000000-0000-4000-a000-000000000011"
+	if err := client.ReleaseDesktopLease(ctx, credentials, lease); err != nil {
+		t.Fatal(err)
+	}
+	approved, _, _, err := identity.EnsureDevice(ctx, "Cross-repo test desktop", false)
 	if err != nil || approved != devices[0] {
 		t.Fatalf("active device lookup: %v", err)
 	}
@@ -181,7 +203,7 @@ func TestCFAuthDesktopLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	proof, sequence, err := run.SignComponent(challenge, "desktop.use")
-	if err != nil || sequence != 4 {
+	if err != nil || sequence != 6 {
 		t.Fatalf("component signature at sequence %d: %v", sequence, err)
 	}
 	if _, err := config.Trust.VerifyProof(challenge, proof, time.Now(), "desktop.use"); err != nil {
@@ -190,7 +212,54 @@ func TestCFAuthDesktopLifecycle(t *testing.T) {
 	if _, _, err := run.SignComponent(challenge, "relay.share"); !errors.Is(err, ErrDesktopLicense) {
 		t.Fatalf("run signed for missing feature: %v", err)
 	}
-	if err := run.Close(ctx); err != nil || run.View().State != DesktopRunLocked {
+	unbind, err := http.NewRequestWithContext(ctx, http.MethodPost, testIssuer+"/api/session/desktop/devices/"+device.ID+"/unbind",
+		bytes.NewBufferString(`{"bindingGeneration":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unbind.AddCookie(&http.Cookie{Name: "__Host-cf_auth_session", Value: session.UserToken})
+	unbind.Header.Set("Origin", testIssuer)
+	unbind.Header.Set("Content-Type", "application/json")
+	unboundResponse, err := client.http.Do(unbind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unboundResponse.Body.Close()
+	if unboundResponse.StatusCode != http.StatusOK {
+		t.Fatalf("unbind: HTTP %d", unboundResponse.StatusCode)
+	}
+	run.RequestRefresh()
+	err = run.Update(ctx)
+	if !errors.As(err, &apiError) || apiError.Code != "desktop_device_unapproved" || run.View().State != DesktopRunLocked {
+		t.Fatalf("old run kept its licence after unbind: %v", err)
+	}
+	unbound, _, _, err := identity.EnsureDevice(ctx, "Cross-repo test desktop", false)
+	if err != nil || unbound.State != "unbound" || unbound.BindingGeneration <= approved.BindingGeneration {
+		t.Fatalf("background device check did not preserve unbound state: %+v, %v", unbound, err)
+	}
+	reapplied, _, _, err := identity.EnsureDevice(ctx, "Cross-repo test desktop", true)
+	if err != nil || reapplied.ID != device.ID || reapplied.State != "pending" || reapplied.BindingGeneration < unbound.BindingGeneration {
+		t.Fatalf("explicit retry did not reapply for the same device: %+v, %v", reapplied, err)
+	}
+	approve()
+	run.RequestRefresh()
+	err = run.Update(ctx)
+	if !errors.As(err, &apiError) || apiError.Code != "desktop_binding_stale" || run.View().State != DesktopRunLocked {
+		t.Fatalf("old run reused a new binding: %v", err)
+	}
+	rebound, _, _, err := identity.EnsureDevice(ctx, "Cross-repo test desktop", false)
+	if err != nil || rebound.State != "approved" || rebound.BindingGeneration <= approved.BindingGeneration {
+		t.Fatalf("device check did not pick up the new binding: %+v, %v", rebound, err)
+	}
+	newRun, err := NewDesktopRun(identity, config.Trust, rebound, deviceKey, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newRun.Lock()
+	if err := newRun.Update(ctx); err != nil || newRun.View().State != DesktopRunActive {
+		t.Fatalf("new binding cannot obtain a licence: %v", err)
+	}
+	if err := newRun.Close(ctx); err != nil || newRun.View().State != DesktopRunLocked {
 		t.Fatalf("run did not close and lock: %v", err)
 	}
 }

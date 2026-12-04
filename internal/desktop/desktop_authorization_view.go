@@ -1,8 +1,11 @@
 package desktop
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/license"
 )
 
 const desktopCredentialWarning = "登录凭据尚未保存到系统凭据库。请解锁凭据库，以免重启后需要重新登录。"
@@ -10,11 +13,28 @@ const desktopCredentialWarning = "登录凭据尚未保存到系统凭据库。�
 // shieldIcon 是授权页的插图：一面盾，表示「先取得许可再运行」。
 var shieldIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 19 6v6c0 4.2-2.9 7.2-7 8.8-4.1-1.6-7-4.6-7-8.8V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg>`))
 
+func desktopOptionalFeatures(view license.DesktopRunView, windows bool) string {
+	featureLabel := func(label, scope string) string {
+		if desktopRunAllows(view, scope) {
+			return label + "已开通"
+		}
+		return label + "未开通"
+	}
+	labels := []string{featureLabel("开启分享", "relay.share"), featureLabel("加入分享", "relay.join")}
+	if windows {
+		labels = append(labels, featureLabel("清理残留", "cleanup.run"))
+	}
+	return strings.Join(labels, " · ")
+}
+
 func (a *app) desktopAuthPage(c *ui.Context) {
 	theme := c.Theme()
 	view := *a.desktopAuth.view.Load()
 	ui.Column(c).Fill().Padding(24).Gap(12).Background(theme.Background).Children(func() {
 		pageBar(c, "桌面授权", "", func() {
+			if supportsCleanup() && ui.Button(c, "恢复清理备份").FontSize(12).Clicked() {
+				a.cleanup.recoveryOpen = true
+			}
 			if ui.Button(c, "退出应用").FontSize(12).Clicked() {
 				a.askQuit()
 			}
@@ -79,8 +99,8 @@ func (a *app) desktopResetView(c *ui.Context) {
 		ui.Column(c).Width(dialogNarrow).Gap(10).Children(func() {
 			dialogHeader(c, "重置此设备身份？",
 				"本机会删除当前的设备密钥并重新提交申请，服务端会把它当成一台新设备。")
-			ui.Text(c, "旧的设备记录仍留在服务端：如果它占着名额，请到网页「我的设备」解绑；"+
-				"名额未满时会自动批准，否则需要管理员审批。").
+			ui.Text(c, "旧设备记录会保留。如果它占着名额，请先在网页「我的设备」解绑。"+
+				"新申请按管理员设置审批。").
 				FontSize(11).TextColor(t.TextMuted).Wrap()
 			dialogFooter(c, func() {
 				ui.Row(c).Grow(1)

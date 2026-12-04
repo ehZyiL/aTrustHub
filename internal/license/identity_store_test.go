@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -17,6 +18,35 @@ import (
 
 	"github.com/ehzyil/connect-hub/internal/store"
 )
+
+func TestDesktopIdentityKeepsRefreshTokenWhenDialFails(t *testing.T) {
+	keychain := store.NewMemorySecrets()
+	client, err := NewOAuthClient(testIssuer, "desktop-client", func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("offline")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := OpenDesktopIdentity(client, keychain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := OAuthCredentials{Subject: "account", RefreshToken: "refresh"}
+	if err := identity.Remember(OAuthCredentials{Subject: previous.Subject, RefreshToken: previous.RefreshToken, AccessToken: "access"}); err != nil {
+		t.Fatal(err)
+	}
+	identity, err = OpenDesktopIdentity(client, keychain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := identity.Refresh(context.Background(), previous); !errors.Is(err, ErrOAuthNotSent) {
+		t.Fatalf("refresh during dial failure: %v", err)
+	}
+	reopened, err := OpenDesktopIdentity(client, keychain)
+	if err != nil || reopened.Current() != previous {
+		t.Fatalf("offline refresh lost the stored credentials: %v", err)
+	}
+}
 
 func TestDesktopIdentityStoresOnlyRefreshAndStableAccountDeviceKey(t *testing.T) {
 	keychain := store.NewMemorySecrets()

@@ -243,6 +243,11 @@ func (a *app) stopPairImport() {
 
 func (a *app) beginPairImport() {
 	d := &a.relayImport
+	if hint := a.relayJoinLicenseHint(); hint != "" {
+		d.err = hint
+		a.invalidate()
+		return
+	}
 	if a.pairStart == nil {
 		d.err = "配对组件不可用"
 		return

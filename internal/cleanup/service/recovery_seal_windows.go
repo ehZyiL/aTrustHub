@@ -3,101 +3,209 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"github.com/ehzyil/connect-hub/internal/cleanup/taskio"
+	"github.com/ehzyil/connect-hub/internal/components"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
-const recoverySealFile = "recovery.seal"
+const recoveryReceiptKey = `SOFTWARE\ConnectHub-Cleanup\Recovery`
 
-type recoverySeal struct {
-	Version    int    `json:"version"`
-	UserSID    string `json:"userSid"`
-	BackupDir  string `json:"backupDir"`
-	BackupID   string `json:"backupId"`
-	PayloadSHA string `json:"payloadSha256"`
+func newRecoveryStaging() (string, func(), error) {
+	if !IsElevated() {
+		return "", nil, errors.New("备份与恢复需要管理员授权")
+	}
+	parent, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		return "", nil, err
+	}
+	id, err := components.NewID()
+	if err != nil {
+		return "", nil, err
+	}
+	path := filepath.Join(parent, "ConnectHub-Cleanup-"+id)
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", nil, err
+	}
+	// The owner and inheritable ACL keep the staged bytes writable only by
+	// administrators and SYSTEM, including during validation and restoration.
+	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	if err != nil {
+		return "", nil, err
+	}
+	sa := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
+	if err := windows.CreateDirectory(name, &sa); err != nil {
+		return "", nil, err
+	}
+	return path, func() { _ = os.RemoveAll(path) }, nil
 }
 
-func writeRecoverySeal(backupDir string) error {
+func recoveryReceiptName(backupDir string) (string, error) {
 	userSID, err := taskio.CurrentUserSID()
 	if err != nil {
-		return err
+		return "", err
 	}
 	absolute, err := filepath.Abs(backupDir)
 	if err != nil {
-		return err
+		return "", err
 	}
-	var manifest BackupManifest
-	if err := readManifest(filepath.Join(backupDir, "manifest.json"), &manifest); err != nil || manifest.BackupID != filepath.Base(backupDir) {
-		return errors.New("恢复备份标识不匹配")
-	}
-	digest, err := recoveryPayloadDigest(backupDir)
-	if err != nil {
-		return err
-	}
-	record, err := json.Marshal(recoverySeal{Version: 1, UserSID: userSID, BackupDir: filepath.Clean(absolute), BackupID: manifest.BackupID, PayloadSHA: hex.EncodeToString(digest)})
-	if err != nil {
-		return err
-	}
-	sealed, err := taskio.ProtectCurrentUser(record)
-	if err != nil {
-		return err
-	}
-	return taskio.WriteBytes(backupDir, recoverySealFile, sealed)
+	name := sha256.Sum256([]byte(userSID + "\x00" + strings.ToLower(filepath.Clean(absolute))))
+	return hex.EncodeToString(name[:]), nil
 }
 
-func TrustedRecovery(manifestPath string) bool {
-	if filepath.Base(manifestPath) != "manifest.json" {
-		return false
+func publishRecoveryBackup(ctx context.Context, source, destination string) error {
+	digest, err := recoveryPayloadDigest(source)
+	if err != nil {
+		return err
+	}
+	name, err := recoveryReceiptName(destination)
+	if err != nil {
+		return err
+	}
+	// 发布失败时要回收半成品，但绝不能删掉一个已存在的备份（例如备份 ID 撞车）。
+	// 这里只是保护已有数据，真正的写入仍然走下面 pin 过的目录句柄。
+	exists := true
+	if _, err := os.Stat(destination); err != nil {
+		if !os.IsNotExist(err) {
+			return err
+		}
+		exists = false
+	}
+	discard := func() {
+		if !exists {
+			discardRecoveryBackup(destination)
+		}
+	}
+	// The digest is taken from the protected copy before any bytes are published.
+	if err := copyRecoveryFiles(ctx, source, destination); err != nil {
+		discard()
+		return err
+	}
+	key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, recoveryReceiptKey, registry.SET_VALUE|registry.WOW64_64KEY)
+	if err != nil {
+		discard()
+		return err
+	}
+	defer key.Close()
+	if err := key.SetBinaryValue(name, digest); err != nil {
+		discard()
+		return err
+	}
+	return nil
+}
+
+// discardRecoveryBackup 回收发布失败留下的半成品。没有回执的备份既不能走可信
+// 恢复，也不该无限堆积，所以失败时连同已复制的字节一起删掉；删除同样经过
+// pin 过的父目录句柄，避免把中途被换成重解析点的目录当成要删的树。
+func discardRecoveryBackup(destination string) {
+	parent, err := openRecoveryDirectory(filepath.Dir(destination), false)
+	if err != nil {
+		return
+	}
+	defer parent.Close()
+	_ = parent.RemoveAll(filepath.Base(destination))
+}
+
+func copyRecoveryFiles(ctx context.Context, source, destination string) error {
+	root, err := openRecoveryDirectory(source, false)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	parent, err := openRecoveryDirectory(filepath.Dir(destination), true)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	name := filepath.Base(destination)
+	if err := parent.Mkdir(name, 0700); err != nil {
+		return err
+	}
+	target, err := openRecoveryChild(parent, name, false)
+	if err != nil {
+		return err
+	}
+	defer target.Close()
+	return fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if path == "." {
+			return nil
+		}
+		if entry.IsDir() {
+			return target.Mkdir(path, 0700)
+		}
+		if !entry.Type().IsRegular() {
+			return errors.New("恢复备份必须只包含普通文件和目录")
+		}
+		input, err := root.Open(path)
+		if err != nil {
+			return err
+		}
+		defer input.Close()
+		info, err := input.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("恢复备份必须只包含普通文件和目录")
+		}
+		output, err := target.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(output, input)
+		return errors.Join(copyErr, output.Close())
+	})
+}
+
+func RestoreTrustedBackup(ctx context.Context, manifestPath string, report *ReportWriter) error {
+	if !IsElevated() || filepath.Base(manifestPath) != "manifest.json" || !components.ValidID(filepath.Base(filepath.Dir(manifestPath))) {
+		return errors.New("无效的本机恢复路径或管理员权限不足")
 	}
 	backupDir := filepath.Dir(manifestPath)
-	sealPath := filepath.Join(backupDir, recoverySealFile)
-	sealInfo, err := os.Lstat(sealPath)
-	if err != nil || !sealInfo.Mode().IsRegular() || sealInfo.Size() <= 0 || sealInfo.Size() > 64<<10 {
-		return false
-	}
-	sealed, err := os.ReadFile(sealPath)
+	name, err := recoveryReceiptName(backupDir)
 	if err != nil {
-		return false
+		return err
 	}
-	plain, err := taskio.UnprotectCurrentUser(sealed)
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, recoveryReceiptKey, registry.QUERY_VALUE|registry.WOW64_64KEY)
 	if err != nil {
-		return false
+		return errors.New("找不到由本机清理组件保存的恢复记录")
 	}
-	var record recoverySeal
-	if json.Unmarshal(plain, &record) != nil || record.Version != 1 {
-		return false
+	defer key.Close()
+	want, _, err := key.GetBinaryValue(name)
+	if err != nil || len(want) != sha256.Size {
+		return errors.New("找不到由本机清理组件保存的恢复记录")
 	}
-	userSID, err := taskio.CurrentUserSID()
-	if err != nil || record.UserSID != userSID {
-		return false
-	}
-	absolute, err := filepath.Abs(backupDir)
-	if err != nil || filepath.Clean(absolute) != record.BackupDir {
-		return false
-	}
-	digest, err := recoveryPayloadDigest(backupDir)
+	stage, remove, err := newRecoveryStaging()
 	if err != nil {
-		return false
+		return err
 	}
-	storedDigest, err := hex.DecodeString(record.PayloadSHA)
-	if err != nil || len(storedDigest) != sha256.Size || subtle.ConstantTimeCompare(storedDigest, digest) != 1 {
-		return false
+	defer remove()
+	stagedBackup := filepath.Join(stage, filepath.Base(backupDir))
+	if err := copyRecoveryFiles(ctx, backupDir, stagedBackup); err != nil {
+		return err
 	}
-	var parsed BackupManifest
-	if readManifest(manifestPath, &parsed) != nil || parsed.BackupID != record.BackupID || parsed.BackupID != filepath.Base(backupDir) || validateRestore(backupDir, &parsed) != nil {
-		return false
+	digest, err := recoveryPayloadDigest(stagedBackup)
+	if err != nil || subtle.ConstantTimeCompare(want, digest) != 1 {
+		return errors.New("备份内容与本机恢复记录不符")
 	}
-	return true
+	return RestoreBackupContext(ctx, filepath.Join(stagedBackup, "manifest.json"), report)
 }
 
 func recoveryPayloadDigest(root string) ([]byte, error) {
@@ -114,9 +222,6 @@ func recoveryPayloadDigest(root string) ([]byte, error) {
 			return errors.New("恢复备份不能包含链接")
 		}
 		if entry.IsDir() {
-			return nil
-		}
-		if filepath.Clean(path) == filepath.Join(filepath.Clean(root), recoverySealFile) {
 			return nil
 		}
 		info, err := entry.Info()

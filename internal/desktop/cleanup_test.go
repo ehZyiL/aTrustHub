@@ -158,6 +158,27 @@ func TestCleanupMutationBlockedWhileNetworkActive(t *testing.T) {
 	}
 }
 
+func TestLockedDesktopCanQueryBackupsWithoutScanning(t *testing.T) {
+	a := testApp(t)
+	a.desktopAuth = newDesktopAuthorization("invalid-embedded-config", nil)
+	a.cleanup.recoveryOpen = true
+	stub := &cleanupStub{}
+	a.cleanup.task = cleanupclient.NewTaskController(stub, nil)
+	a.startCleanup(contract.Request{Request: components.Request{Operation: contract.Scan}})
+	if a.cleanup.busy {
+		t.Fatal("locked desktop started a scan")
+	}
+	a.startCleanup(contract.Request{Request: components.Request{Operation: contract.List}})
+	if !a.cleanup.busy || a.cleanup.view.Operation != contract.List {
+		t.Fatal("locked desktop did not allow backup lookup")
+	}
+	view := ui.NewTester(a.cleanupRecoveryView, 1120, 800)
+	if !view.HasText("查询备份") || view.HasText("扫描残留") {
+		t.Fatal("recovery view should expose backup lookup and omit scanning")
+	}
+	a.shutdownCleanup()
+}
+
 func TestCleanupCannotStartAfterShutdownWithoutPreviousTask(t *testing.T) {
 	a := testApp(t)
 	a.shutdownCleanup()

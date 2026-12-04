@@ -35,6 +35,7 @@ await createApp(db, {
 });
 const user = await createUser(db, { email: "desktop-user@example.test" });
 await bindUserToService(db, user.id, serviceId, "user", ["desktop.use"]);
+const userToken = await createSessionToken(env, await getUserById(db, user.id), { amr: ["pwd"] });
 const admin = await createUser(db, { email: "desktop-admin@example.test" });
 await applyBootstrapIfNeeded(db, {}, admin.id);
 const adminToken = await createSessionToken(env, await getUserById(db, admin.id), { amr: ["pwd"] });
@@ -55,6 +56,6 @@ const server = createServer(async (incoming, outgoing) => {
 server.listen(0, "127.0.0.1", async () => {
   console.log(JSON.stringify({
     address: `http://127.0.0.1:${server.address().port}`, subject: user.id,
-    accessToken, adminToken, publicKey: await exportSPKI(signer.publicKey)
+    accessToken, adminToken, userToken, publicKey: await exportSPKI(signer.publicKey)
   }));
 });

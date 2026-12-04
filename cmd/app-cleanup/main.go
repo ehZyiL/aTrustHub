@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -174,11 +175,6 @@ func main() {
 			}
 			os.Exit(code)
 		}
-		if !sangforclean.TrustedRecovery(*restoreFlag) {
-			fmt.Fprintln(os.Stderr, "恢复失败：备份缺少有效的本机可信恢复记录")
-			os.Exit(4)
-		}
-
 		var rw *sangforclean.ReportWriter
 		if *reportFlag != "" {
 			var err error
@@ -191,7 +187,7 @@ func main() {
 		}
 
 		fmt.Println("正在从备份清单执行还原...")
-		if err := sangforclean.RestoreBackup(*restoreFlag, rw); err != nil {
+		if err := sangforclean.RestoreTrustedBackup(context.Background(), *restoreFlag, rw); err != nil {
 			fmt.Fprintf(os.Stderr, "还原失败: %v\n", err)
 			os.Exit(1)
 		}

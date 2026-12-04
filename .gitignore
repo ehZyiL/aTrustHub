@@ -24,3 +24,6 @@ __pycache__/
 # TUN 辅助程序（由 third_party/zju-connect 编译产出，见 make helpers）
 resources/*/zju-connect-multitun
 resources/*/zju-connect-multitun.exe
+
+# unipi 本地工作区配置
+.unipi/

@@ -55,7 +55,7 @@ func TestDiscoveryProcessDoesNotCreateConsole(t *testing.T) {
 		_ = r.Publisher().Close(ctx)
 		_ = r.Browser().Shutdown()
 	})
-	if err := r.ensure(); err != nil {
+	if err := r.ensure(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	r.mu.Lock()

@@ -73,6 +73,9 @@ func (e *engine) startOriginalExit() error {
 	password := hex.EncodeToString(secret[:])
 	e.original = proxy.New(proxy.Options{Addr: "127.0.0.1:0", Auth: &proxy.Auth{Username: "original", Credential: password}, Context: e.ctx, SOCKSOnly: true,
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if !windowsAllowsWork(e.ctx) {
+				return nil, errors.New("原出口暂时不可用：桌面许可未生效")
+			}
 			if network != "tcp" && network != "tcp4" {
 				return nil, errors.New("原出口仅支持 TCP")
 			}

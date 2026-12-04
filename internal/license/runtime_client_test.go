@@ -60,7 +60,7 @@ func TestDesktopRuntimeProof(t *testing.T) {
 				}
 				if request.Header.Get("Authorization") != "Bearer desktop-access" || json.NewDecoder(request.Body).Decode(&data) != nil ||
 					data.desktopLeaseInput != (desktopLeaseInput{DeviceID: lease.DeviceID, RunID: lease.RunID, OperationID: lease.OperationID,
-						ProtocolVersion: 1, Build: lease.Build, RunPublicJWK: runJWK, Takeover: lease.Takeover}) {
+						ProtocolVersion: 1, Build: lease.Build, RunPublicJWK: runJWK}) {
 					t.Error("invalid desktop runtime request")
 					writer.WriteHeader(http.StatusBadRequest)
 					return
@@ -127,12 +127,13 @@ func TestAllowTakeoverSchedulesImmediateRetry(t *testing.T) {
 	run.mu.Lock()
 	run.nextAttempt = now.Add(time.Hour)
 	run.mu.Unlock()
-	run.AllowTakeover()
+	const occupied = "00000000-0000-4000-8000-00000000000a"
+	run.AllowTakeover(occupied)
 	run.mu.Lock()
-	takeover := run.request.Takeover
+	takeover := run.request.TakeoverRunID
 	next := run.nextAttempt
 	run.mu.Unlock()
-	if !takeover {
+	if takeover != occupied {
 		t.Fatal("takeover flag was not set")
 	}
 	if next.After(*now) {

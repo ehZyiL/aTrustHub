@@ -23,7 +23,7 @@ import (
 var desktopLicenseBuild string
 
 const (
-	// 待审批设备每 60 秒查一次即可：15 秒会让每次检查都重新登记一次设备。
+	// 等待人工审批时后台每 60 秒读取一次设备状态。
 	desktopApprovalPoll = 60 * time.Second
 	desktopAuthTick     = 250 * time.Millisecond
 )
@@ -51,9 +51,7 @@ type desktopAuthView struct {
 	canLogin    bool
 	canRetry    bool
 	canSignOut  bool
-	// autoRetry 决定后台是否每 15 秒自动重试。名额已满、策略停用、设备暂停这类
-	// 错误不会自己恢复，必须等用户去网页处理，自动重试只会空转（每次都要重新
-	// 登记设备）。手动「检查授权」按钮仍然可用。
+	// autoRetry controls background checks while waiting for a device.
 	autoRetry bool
 	// canResetDevice 只在服务端永久拒绝本机设备密钥时出现：撤销（revoked）与
 	// 密钥属于其他账号（desktop_device_owned）。重置会换一把新密钥重新申请。
@@ -208,7 +206,7 @@ type desktopAuthResult struct {
 	err      error
 }
 
-func (auth *desktopAuthorization) check(ctx context.Context, identity *license.DesktopIdentity, login bool) desktopAuthResult {
+func (auth *desktopAuthorization) check(ctx context.Context, identity *license.DesktopIdentity, login, reapply bool) desktopAuthResult {
 	result := desktopAuthResult{identity: identity}
 	if result.identity == nil {
 		result.identity, result.err = license.OpenDesktopIdentity(auth.client, auth.keychain)
@@ -221,11 +219,12 @@ func (auth *desktopAuthorization) check(ctx context.Context, identity *license.D
 		if err == nil && ctx.Err() == nil {
 			err = result.identity.Remember(credentials)
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, store.ErrSecretNotPersisted) {
 			result.err = err
 			return result
 		}
-	} else if result.err = result.identity.RetryPersistence(); result.err != nil {
+	} else if err := result.identity.RetryPersistence(); err != nil && !errors.Is(err, store.ErrSecretNotPersisted) {
+		result.err = err
 		return result
 	}
 	name, _ := os.Hostname()
@@ -233,9 +232,12 @@ func (auth *desktopAuthorization) check(ctx context.Context, identity *license.D
 	if len(name) == 0 || len(name) > 80 || strings.ContainsFunc(name, func(character rune) bool { return character < 0x20 || character == 0x7f }) {
 		name = appName
 	}
-	device, key, retry, err := result.identity.EnsureDevice(ctx, name)
+	device, key, retry, err := result.identity.EnsureDevice(ctx, name, reapply)
 	result.device, result.retry, result.err = device, retry, err
-	if err == nil && device.State == "approved" && ctx.Err() == nil {
+	if err != nil && !login && !reapply && ctx.Err() == nil {
+		result.run, result.err = license.RestoreDesktopRun(result.identity, auth.config, err)
+	}
+	if err == nil && device.State == "approved" && !device.Paused && ctx.Err() == nil {
 		result.run, result.err = license.NewDesktopRun(result.identity, auth.config.Trust, device, key, auth.config.Build)
 	}
 	return result
@@ -258,6 +260,8 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 	var cancelJob context.CancelFunc
 	var next time.Time
 	var retryAfter time.Time
+	var pollRun bool
+	var occupiedRun string
 	var signOut bool
 	var observedFeatures []string
 	view := *auth.view.Load()
@@ -278,12 +282,15 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 		}
 		redraw()
 	}
-	start := func(login, update bool) {
+	start := func(login, update, reapply bool) {
 		job, cancel := context.WithCancel(auth.ctx)
 		cancelJob = cancel
 		result := make(chan desktopAuthResult, 1)
 		pending = result
-		if !update {
+		if update {
+			view.canRetry = false
+			publish()
+		} else {
 			view.busy, view.canLogin, view.canRetry = true, false, false
 			if login {
 				view.message, view.requestCode = "请在浏览器中完成登录。", ""
@@ -296,7 +303,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				result <- desktopAuthResult{identity: account, run: current, err: current.Update(job)}
 				return
 			}
-			result <- auth.check(job, account, login)
+			result <- auth.check(job, account, login, reapply)
 		}(run, identity)
 	}
 	logout := func() {
@@ -320,7 +327,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 		runView := run.View()
 		stateChanged := runView.State != view.state
 		featuresChanged := !slices.Equal(runView.Features, observedFeatures)
-		if !stateChanged && !featuresChanged {
+		if !stateChanged && !featuresChanged && runView.Deadline.Equal(view.deadline) {
 			return
 		}
 		observedFeatures = slices.Clone(runView.Features)
@@ -348,7 +355,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			transition(state)
 		}
 	}
-	start(false, false)
+	start(false, false, false)
 	for {
 		select {
 		case <-auth.ctx.Done():
@@ -378,26 +385,32 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				if pending == nil && view.canLogin {
 					auth.logf("用户动作：在浏览器中登录")
 					auth.autoTakeoverTried = false
-					start(true, false)
+					start(true, false, true)
 				}
 			case desktopAuthRetry:
-				if pending == nil && view.canRetry && run == nil && !time.Now().Before(retryAfter) {
-					auth.logf("用户动作：检查授权")
-					start(false, false)
+				if pending != nil || !view.canRetry || time.Now().Before(retryAfter) {
+					continue
+				}
+				auth.logf("用户动作：检查授权")
+				if run != nil {
+					run.RequestRefresh()
+					start(false, true, false)
+				} else {
+					start(false, false, true)
 				}
 			case desktopAuthTakeover:
-				if pending != nil || run == nil {
+				if pending != nil || run == nil || !view.canTakeover || time.Now().Before(retryAfter) {
 					continue
 				}
 				// 先设标志再记录：Describe() 读的是 request.Takeover，日志里
 				// 出现 takeover=false 会让人以为这次点击没生效。
-				run.AllowTakeover()
+				run.AllowTakeover(occupiedRun)
 				auth.logf("用户动作：在这台机器上继续（接管残留会话）%s", run.Describe())
 				view.canTakeover, view.message = false, "正在接管这台设备的运行会话…"
 				publish()
-				start(false, true)
+				start(false, true, false)
 			case desktopAuthResetDevice:
-				if pending != nil || identity == nil || run != nil {
+				if pending != nil || identity == nil || run != nil || !view.canResetDevice {
 					continue
 				}
 				if err := identity.ForgetDevice(); err != nil {
@@ -410,7 +423,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				view.message, view.requestCode = "正在用新的设备身份重新提交申请…", ""
 				view.canResetDevice = false
 				publish()
-				start(false, false)
+				start(false, false, true)
 			case desktopAuthSignOut:
 				if !view.canSignOut {
 					continue
@@ -452,9 +465,17 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			}
 			view.busy = false
 			view.canSignOut = identity != nil && identity.Current().Subject != ""
+			retryAfter = time.Now().Add(result.retry)
+			var response *license.DesktopAPIError
+			if errors.As(result.err, &response) && response.RetryAfter > result.retry {
+				retryAfter = time.Now().Add(response.RetryAfter)
+			}
 			autoTook := false
 			if run != nil {
 				observe()
+				pollRun = retryableDesktopError(result.err)
+				view.canTakeover = false
+				occupiedRun = occupiedRunID(result.err)
 				if view.state == license.DesktopRunLocked && result.err != nil {
 					auth.logFailure("运行许可检查失败", result.err, run.Describe())
 					autoTook = auth.tryAutoTakeover(run, result.err)
@@ -473,8 +494,18 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 					run = nil
 					auth.live.Store(nil)
 					view.canLogin, view.canRetry = true, false
+				} else if response != nil && (response.Code == "desktop_device_revoked" || response.Code == "desktop_device_unapproved" || response.Code == "desktop_binding_stale") {
+					// 运行许可已经失效：丢掉当前 run 并立即重查设备状态。
+					// 这里没有真实设备信息（update 任务的 result.device 是零值），
+					// 所以只给错误文案，设备视图交给紧接着的补查填。
+					run.Lock()
+					run = nil
+					auth.live.Store(nil)
+					view.message = desktopAuthError(result.err)
+					view.canTakeover, view.canRetry = false, false
+					next = time.Now()
 				} else {
-					view.canRetry = false
+					view.canRetry = !autoTook
 				}
 			} else {
 				if result.err != nil {
@@ -487,7 +518,6 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				}
 				view = desktopDeviceView(result, view.canSignOut)
 				next = time.Time{}
-				retryAfter = time.Now().Add(result.retry)
 				if !view.canLogin && view.canRetry && view.autoRetry {
 					next = time.Now().Add(max(desktopApprovalPoll, result.retry))
 				}
@@ -495,16 +525,16 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			view.pendingSave = identity != nil && identity.PersistencePending()
 			publish()
 			if autoTook {
-				run.AllowTakeover()
-				start(false, true)
+				run.AllowTakeover(occupiedRun)
+				start(false, true, false)
 			}
 		case now := <-ticker.C:
 			observe()
-			if pending == nil {
-				if run != nil && !now.Before(run.View().NextAttempt) {
-					start(false, true)
+			if pending == nil && !now.Before(retryAfter) {
+				if run != nil && pollRun && !now.Before(run.View().NextAttempt) {
+					start(false, true, false)
 				} else if run == nil && !next.IsZero() && !now.Before(next) {
-					start(false, false)
+					start(false, false, false)
 				}
 			}
 		}
@@ -537,14 +567,22 @@ func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView 
 			view.message = "此设备的密钥已属于另一个账号。可点『重置此设备身份』重新申请，或换回原账号登录。"
 			view.canResetDevice = true
 		}
+		if response != nil && response.Code == "desktop_device_revoked" {
+			view.canResetDevice = true
+		}
 		view.canLogin = !signedIn || errors.Is(result.err, license.ErrOAuthRefresh) || errors.Is(result.err, license.ErrOAuthRefreshUncertain)
 	case result.device.State == "pending":
 		view.message = "此设备等待审批。到网页个人中心用申请码换绑，或等管理员批准后自动继续。"
 	case result.device.State == "unbound":
-		view.message = "此设备已解绑。点『检查授权』重新提交申请，然后到网页个人中心用申请码确认。"
+		view.message = "此设备已解绑。如需继续使用，请点『检查授权』重新申请。"
+		view.autoRetry = false
 	case result.device.State == "revoked":
-		view.message = "此设备的授权已被撤销。可点『重置此设备身份』用新的设备身份重新申请，或联系管理员解除撤销。"
+		view.message = desktopDeviceRevokedMessage
 		view.canResetDevice = true
+		view.autoRetry = false
+	case result.device.Paused:
+		view.message = desktopDevicePausedMessage
+		view.autoRetry = false
 	default:
 		view.message = "正在检查运行许可…"
 	}
@@ -588,7 +626,7 @@ func (auth *desktopAuthorization) tryAutoTakeover(run *license.DesktopRun, err e
 // 报告同设备上已有运行会话时才有意义。
 func takeoverOffered(err error) bool {
 	var response *license.DesktopAPIError
-	return errors.As(err, &response) && response.Code == "desktop_run_occupied"
+	return errors.As(err, &response) && response.Code == "desktop_run_occupied" && occupiedRunID(err) != ""
 }
 
 // retryableDesktopError 判断后台是否值得自动重试。名额已满、策略停用、设备暂停、
@@ -600,11 +638,15 @@ func retryableDesktopError(err error) bool {
 	}
 	switch response.Code {
 	case "desktop_device_limit", "desktop_policy_disabled", "desktop_device_paused",
-		"desktop_feature_denied", "desktop_build_unsupported":
+		"desktop_feature_denied", "desktop_service_denied", "desktop_build_unsupported", "desktop_run_occupied",
+		"desktop_device_owned", "desktop_device_revoked", "desktop_device_unapproved", "desktop_pending_limit":
 		return false
 	}
 	return true
 }
+
+const desktopDeviceRevokedMessage = "此设备的授权已被撤销。请联系管理员解除撤销，或重置设备身份后重新申请。"
+const desktopDevicePausedMessage = "此设备已暂停。请打开『管理我的设备』，验证身份并恢复设备，然后点『检查授权』。"
 
 func desktopAuthError(err error) string {
 	var response *license.DesktopAPIError
@@ -631,7 +673,15 @@ func desktopAuthError(err error) string {
 	case errors.As(err, &response):
 		switch response.Code {
 		case "desktop_device_paused":
-			return "此设备的运行权限已被暂停。可点『恢复此设备』重新启用，或到网页个人中心恢复。"
+			return desktopDevicePausedMessage
+		case "desktop_device_revoked":
+			return desktopDeviceRevokedMessage
+		case "desktop_device_unapproved", "desktop_binding_stale":
+			return "此设备的绑定状态已变化。点『检查授权』查看当前状态或重新申请。"
+		case "desktop_feature_denied", "desktop_service_denied":
+			return "此账号没有桌面使用权限。请联系管理员开通，然后点『检查授权』。"
+		case "desktop_build_unsupported":
+			return "此版本已停止授权。请安装新版 Connect Hub。"
 		case "desktop_pending_limit":
 			return "待审批的设备申请过多。请先在网页「我的设备」处理已有申请，或联系管理员。"
 		case "desktop_run_occupied":
@@ -641,7 +691,7 @@ func desktopAuthError(err error) string {
 				"。若那是上次异常退出的实例，可以点『在这台机器上继续』接管。"
 		case "desktop_device_limit":
 			return "此账号的桌面设备名额已满" + desktopDeviceLimitDetail(response) +
-				"。请到网页个人中心解绑一台旧设备，或联系管理员提高额度。"
+				"。请在『管理我的设备』解绑一台旧设备，或联系管理员提高额度，再点『检查授权』。"
 		case "desktop_policy_disabled":
 			return "此账号的桌面设备策略已停用。请联系管理员。"
 		}

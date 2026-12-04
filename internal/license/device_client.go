@@ -29,6 +29,7 @@ const (
 )
 
 var ErrDesktopDevice = errors.New("desktop device request failed")
+var errDesktopTransport = fmt.Errorf("desktop authorization connection failed: %w", ErrDesktopDevice)
 
 type DesktopDevice struct {
 	ID                string `json:"id"`
@@ -37,6 +38,7 @@ type DesktopDevice struct {
 	DeviceJKT         string `json:"deviceJkt"`
 	RequestCode       string `json:"requestCode"`
 	BindingGeneration int64  `json:"bindingGeneration"`
+	Paused            bool   `json:"paused"`
 }
 
 type DesktopAPIError struct {
@@ -223,7 +225,7 @@ func (client *OAuthClient) desktopJSON(ctx context.Context, token, method, path 
 		if timeout := requestTimeoutError(ctx, method, path); timeout != nil {
 			return 0, timeout
 		}
-		return 0, ErrDesktopDevice
+		return 0, errDesktopTransport
 	}
 	defer response.Body.Close()
 	seconds, _ := strconv.ParseUint(response.Header.Get("Retry-After"), 10, 31)

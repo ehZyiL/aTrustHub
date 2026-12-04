@@ -107,6 +107,10 @@ func (identity *DesktopIdentity) Refresh(ctx context.Context, previous OAuthCred
 	}
 	refreshed, err := identity.client.refresh(ctx, current)
 	if err != nil {
+		// When no connection was acquired, the server cannot have rotated the token.
+		if errors.Is(err, ErrOAuthNotSent) {
+			_ = identity.saveLocked(current)
+		}
 		return OAuthCredentials{}, err
 	}
 	return refreshed, identity.saveLocked(refreshed)
@@ -115,6 +119,7 @@ func (identity *DesktopIdentity) Refresh(ctx context.Context, previous OAuthCred
 func (identity *DesktopIdentity) Forget() error {
 	identity.mu.Lock()
 	defer identity.mu.Unlock()
+	identity.clearLease()
 	return identity.forgetLocked()
 }
 
@@ -155,6 +160,7 @@ func (identity *DesktopIdentity) ForgetDevice() error {
 	if err := identity.backend.Delete(keyID); err != nil && !errors.Is(err, store.ErrSecretNotFound) {
 		return ErrDesktopIdentityStore
 	}
+	identity.clearLease()
 	return nil
 }
 

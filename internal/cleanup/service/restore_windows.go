@@ -5,12 +5,17 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
+
+	"github.com/ehzyil/connect-hub/internal/components"
+	"golang.org/x/sys/windows"
 )
 
 // RestoreBackup 从指定的 manifest.json 执行一键还原
@@ -24,6 +29,11 @@ func RestoreBackupContext(ctx context.Context, manifestPath string, rw *ReportWr
 		return err
 	}
 	backupDir := filepath.Dir(manifestPath)
+	// 备份目录名就是 BackupID。这条不变量在旧的可信恢复校验里存在，重构时丢了，
+	// 现在补回：即使有回执绑定整包摘要，也不应该允许清单自称的 ID 与目录不符。
+	if manifest.BackupID == "" || manifest.BackupID != filepath.Base(backupDir) {
+		return errors.New("备份标识与所在目录不一致")
+	}
 	if err := validateRestore(backupDir, &manifest); err != nil {
 		return err
 	}
@@ -183,15 +193,22 @@ func restoreSingleFile(src, dst string) error {
 	}
 	defer in.Close()
 
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-		return err
-	}
-
-	out, err := os.CreateTemp(filepath.Dir(dst), ".connect-hub-restore-")
+	parent, err := openRecoveryDirectory(filepath.Dir(dst), true)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(out.Name())
+	defer parent.Close()
+
+	id, err := components.NewID()
+	if err != nil {
+		return err
+	}
+	temp := ".connect-hub-restore-" + id
+	out, err := parent.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer parent.Remove(temp)
 
 	_, err = io.Copy(out, in)
 	if err == nil {
@@ -204,7 +221,68 @@ func restoreSingleFile(src, dst string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(out.Name(), dst)
+	return parent.Rename(temp, filepath.Base(dst))
+}
+
+// Open each directory relative to a pinned parent. Comparing the opened
+// directory with Lstat also detects redirection between the check and open.
+//
+// 路径中任何一级目录是重解析点（junction / 符号链接 / 卷挂载点）都直接拒绝。
+// 这里不能「先解析再写」：恢复的目标路径来自备份清单，但目录本身在提权进程
+// 之外可被普通用户替换——把 C:\Users\x\Documents 换成指向 System32 的
+// junction，就能让提权恢复往受保护目录写文件。清理只还原深信服组件与网络驱动
+// 这类机器级路径，正常不会经过用户级挂载点，所以这里选择 fail closed。
+func openRecoveryDirectory(path string, create bool) (*os.Root, error) {
+	path = filepath.Clean(path)
+	volume := filepath.VolumeName(path)
+	if !filepath.IsAbs(path) || len(volume) != 2 || volume[1] != ':' {
+		return nil, errors.New("恢复路径必须位于本地盘符（不支持 UNC 或相对路径）")
+	}
+	root, err := os.OpenRoot(volume + `\`)
+	if err != nil {
+		return nil, err
+	}
+	prefix := volume + `\`
+	for name := range strings.SplitSeq(strings.TrimPrefix(path[len(volume):], `\`), `\`) {
+		if name == "" {
+			continue
+		}
+		prefix = filepath.Join(prefix, name)
+		next, err := openRecoveryChild(root, name, create)
+		_ = root.Close()
+		if err != nil {
+			return nil, fmt.Errorf("恢复路径 %s 不可用：%w", prefix, err)
+		}
+		root = next
+	}
+	return root, nil
+}
+
+func openRecoveryChild(parent *os.Root, name string, create bool) (*os.Root, error) {
+	info, err := parent.Lstat(name)
+	if create && os.IsNotExist(err) {
+		if err := parent.Mkdir(name, 0755); err != nil && !os.IsExist(err) {
+			return nil, err
+		}
+		info, err = parent.Lstat(name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	attrs, ok := info.Sys().(*syscall.Win32FileAttributeData)
+	if !ok || !info.IsDir() || attrs.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return nil, errors.New("恢复路径不能经过重解析点（junction / 符号链接 / 卷挂载点），请先手动核对目标目录")
+	}
+	root, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		_ = root.Close()
+		return nil, errors.New("恢复目录在操作期间发生变化")
+	}
+	return root, nil
 }
 
 // ListBackups 列出指定根目录下所有可用的备份点

@@ -82,17 +82,11 @@ func serveTask(dir string, trust *hublicense.Trust, recoveryOnly bool, handle Ta
 	if req.InstanceID != id {
 		return errors.New("清理实例不匹配")
 	}
-	if recoveryOnly && (req.Operation != contract.Restore || !filepath.IsAbs(req.BackupRoot) ||
-		!TrustedRecovery(filepath.Join(req.BackupRoot, req.BackupID, "manifest.json"))) {
+	if recoveryOnly && contract.RequiresLicense(req.Operation) {
 		return hublicense.ErrLicense
 	}
-	if guard != nil {
-		if req.LicenseProof != nil {
-			if guard.Accept(*req.LicenseProof) != nil {
-				return hublicense.ErrLicense
-			}
-		} else if req.Operation != contract.Restore || !filepath.IsAbs(req.BackupRoot) ||
-			!TrustedRecovery(filepath.Join(req.BackupRoot, req.BackupID, "manifest.json")) {
+	if guard != nil && contract.RequiresLicense(req.Operation) {
+		if req.LicenseProof == nil || guard.Accept(*req.LicenseProof) != nil {
 			return hublicense.ErrLicense
 		}
 	}
@@ -140,7 +134,7 @@ func serveTask(dir string, trust *hublicense.Trust, recoveryOnly bool, handle Ta
 		return nil
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), req.Deadline)
-	if guard != nil {
+	if guard != nil && contract.RequiresLicense(req.Operation) {
 		go guard.Monitor(ctx, cancel)
 	}
 	done := make(chan struct{})
@@ -291,7 +285,7 @@ func HandleTask(ctx context.Context, dir string, req contract.Request, emit Emit
 		}
 		defer rw.Close()
 		rw.onEvent = reportEmitter(emit, &result)
-		err = RestoreBackupContext(ctx, filepath.Join(req.BackupRoot, req.BackupID, "manifest.json"), rw)
+		err = RestoreTrustedBackup(ctx, filepath.Join(req.BackupRoot, req.BackupID, "manifest.json"), rw)
 		return result, err
 	default:
 		return contract.Result{}, errors.New("未知清理操作")

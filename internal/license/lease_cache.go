@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"net/http"
 	"time"
 )
 
@@ -14,7 +15,7 @@ import (
 // 网络不可用的情况下复用，直到许可自身的 exp（最长 70 分钟）。
 //
 // 边界：
-//   - 只在“拿不到服务端答复”（网络/超时/响应损坏）时启用；任何明确的 4xx 拒绝都会
+//   - 只在网络/服务暂时不可用时启用；明确的 4xx 拒绝（限流除外）会
 //     清掉缓存并锁定，撤销不会因为离线缓存被绕过。
 //   - 缓存里的许可必须能通过内置公钥验签、未过期、设备指纹与当前设备一致、
 //     运行密钥与 cnf.jkt 一致，才会被采用。
@@ -23,11 +24,12 @@ import (
 const leaseCacheKeySuffix = "/lease"
 
 type cachedLease struct {
-	License   string `json:"license"`
-	RunID     string `json:"runId"`
-	RunKey    string `json:"runKey"`
-	DeviceJKT string `json:"deviceJkt"`
-	Expires   int64  `json:"expires"`
+	License           string `json:"license"`
+	RunID             string `json:"runId"`
+	RunKey            string `json:"runKey"`
+	DeviceJKT         string `json:"deviceJkt"`
+	Expires           int64  `json:"expires"`
+	BindingGeneration int64  `json:"bindingGeneration"`
 }
 
 func (identity *DesktopIdentity) leaseCacheKey() string {
@@ -75,8 +77,7 @@ func (run *DesktopRun) adoptCachedLease(now time.Time) error {
 	if !ok || cached.License == "" || cached.RunID == "" || cached.RunKey == "" || cached.Expires <= 0 {
 		return ErrDesktopLicense
 	}
-	// 留出余量：只剩几十秒的许可不值得让用户以为还能用。
-	if cached.Expires <= now.Add(2*time.Minute).Unix() {
+	if cached.Expires <= now.Unix() {
 		run.identity.clearLease()
 		return ErrDesktopLicense
 	}
@@ -127,30 +128,63 @@ func claimsAllows(claims DesktopLeaseClaims, feature string) bool {
 	return false
 }
 
-// restoreableTransportError 判断这次失败是否属于“够不着服务端”，而不是明确的
-// 拒绝或本地错误。只有前者才允许使用缓存许可：
-//   - 服务端明确拒绝（*DesktopAPIError）一律不采用，撤销不能被离线绕过；
-//   - 本地校验失败、凭据库不可用、身份不符同样不采用，否则会把真正的故障藏起来；
-//   - 用户取消（context.Canceled）不采用。
+// Local validation errors and definitive denials cannot fall back to cache.
 //
-// 允许的典型情况：拨号失败/超时（ErrDesktopDevice、DeadlineExceeded）、刷新令牌
-// 时的网络失败（ErrOAuthRefresh）。
+// 只把「服务暂时不可用」当成可以沿用缓存许可：5xx 里只放行 502/503/504。
+// 服务端自己的 500 是 bug，静默把旧许可续到 exp（最长 70 分钟）只会把故障
+// 藏起来；这类错误应该直接暴露给用户和日志。
 func restoreableTransportError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) {
-		return false
-	}
 	var response *DesktopAPIError
 	if errors.As(err, &response) {
+		switch response.Status {
+		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		}
 		return false
 	}
-	switch {
-	case errors.Is(err, ErrDesktopLicense),
-		errors.Is(err, ErrDesktopIdentityStore),
-		errors.Is(err, ErrDesktopRuntime),
-		errors.Is(err, ErrOAuthDenied):
-		return false
+	return errors.Is(err, errDesktopTransport) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrOAuthNotSent)
+}
+
+func definitiveDesktopDenial(err error) bool {
+	var response *DesktopAPIError
+	return errors.Is(err, ErrOAuthRefresh) || errors.Is(err, ErrOAuthIdentity) ||
+		errors.As(err, &response) && response.Status >= 400 && response.Status < 500 && response.Status != http.StatusTooManyRequests
+}
+
+// RestoreDesktopRun revalidates a previously issued lease after device lookup
+// fails at startup. DeviceID comes from the signed lease and the device key must
+// still match the identity stored for the current account.
+func RestoreDesktopRun(identity *DesktopIdentity, config DesktopBuildConfig, failure error) (*DesktopRun, error) {
+	if !restoreableTransportError(failure) {
+		if definitiveDesktopDenial(failure) {
+			identity.clearLease()
+		}
+		return nil, failure
 	}
-	return true
+	cached, ok := identity.loadLease()
+	if !ok || config.Trust == nil {
+		return nil, failure
+	}
+	claims, err := config.Trust.Verify(cached.License, time.Now())
+	if err != nil {
+		identity.clearLease()
+		return nil, failure
+	}
+	key, err := identity.DeviceKey(identity.Current().Subject)
+	if err != nil {
+		return nil, failure
+	}
+	run, err := NewDesktopRun(identity, config.Trust, DesktopDevice{ID: claims.DeviceID, State: "approved",
+		DeviceJKT: claims.DeviceJKT, BindingGeneration: cached.BindingGeneration}, key, config.Build)
+	if err != nil {
+		return nil, failure
+	}
+	if err = run.adoptCachedLease(run.now()); err != nil {
+		run.cancel()
+		return nil, failure
+	}
+	return run, nil
 }
 
 // persistLeaseCache 把当前许可与运行密钥写入缓存，供下次启动在离线时复用。
@@ -175,10 +209,11 @@ func (run *DesktopRun) leaseSnapshotLocked() (cachedLease, bool) {
 		return cachedLease{}, false
 	}
 	return cachedLease{
-		License:   run.token,
-		RunID:     run.request.RunID,
-		RunKey:    string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded})),
-		DeviceJKT: run.claims.DeviceJKT,
-		Expires:   run.claims.Expires,
+		License:           run.token,
+		RunID:             run.request.RunID,
+		RunKey:            string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded})),
+		DeviceJKT:         run.claims.DeviceJKT,
+		Expires:           run.claims.Expires,
+		BindingGeneration: run.request.BindingGeneration,
 	}, true
 }

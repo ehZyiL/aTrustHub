@@ -297,26 +297,38 @@ func (a *app) stopLANSharePause() {
 // hublicense 的英文错误（invalid Connect Hub runtime license），用户看不出该做什么。
 // 与「扫描残留 / 查询备份」同一套做法：点下去先查前置条件，直接给可执行的提示。
 func (a *app) lanShareLicenseHint() string {
+	return a.relayLicenseHint("relay.share", "开启局域网分享")
+}
+
+func (a *app) relayJoinLicenseHint() string {
+	return a.relayLicenseHint("relay.join", "加入局域网分享")
+}
+
+func (a *app) relayLicenseHint(feature, action string) string {
 	if a.desktopAuth == nil {
 		return ""
 	}
 	if a.desktopAuth.config.Trust == nil {
-		return "此安装包没有授权配置，无法开启局域网分享；请联系管理员获取正式安装包"
+		return "此安装包的授权配置无效，无法" + action + "。请联系管理员获取正式安装包。"
 	}
-	const unavailable = "桌面许可当前不可用：请先在「桌面授权」页完成登录与设备授权，再开启共享"
+	unavailable := "桌面许可当前不可用。请先在「桌面授权」完成登录与设备授权。"
 	run := a.desktopAuth.live.Load()
 	if run == nil {
 		return unavailable
 	}
-	switch run.View().State {
+	view := run.View()
+	switch view.State {
 	case license.DesktopRunActive:
 	case license.DesktopRunDegraded:
-		return "许可暂时无法续期（网络或服务端不可达）：恢复后即可开启共享，现有连接不受影响"
+		return "许可暂时无法续期。网络恢复后会自动重试，也可以在「桌面授权」点「检查授权」。"
 	default:
 		return unavailable
 	}
-	if !desktopRunAllows(run.View(), "relay.share") {
-		return "当前许可不包含「局域网分享」（relay.share）：请让管理员在业务系统里为该账号开通，再重新点「检查授权」刷新许可"
+	if !desktopRunAllows(view, "desktop.use") {
+		return unavailable
+	}
+	if !desktopRunAllows(view, feature) {
+		return "当前许可无法" + action + "。请联系管理员开通，再到「桌面授权」点「检查授权」。"
 	}
 	return ""
 }

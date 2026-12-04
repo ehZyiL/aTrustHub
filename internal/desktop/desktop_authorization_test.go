@@ -288,7 +288,7 @@ func TestDesktopDeviceLimitDetail(t *testing.T) {
 // 同设备已有运行会话时默认不接管：只在服务端明确报告 desktop_run_occupied 时
 // 才给出「在这台机器上继续」的入口。
 func TestTakeoverOfferedOnlyForOccupiedSession(t *testing.T) {
-	if !takeoverOffered(&license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied"}) {
+	if !takeoverOffered(&license.DesktopAPIError{Status: 409, Code: "desktop_run_occupied", Details: json.RawMessage(`{"runId":"00000000-0000-4000-8000-00000000000a"}`)}) {
 		t.Fatal("occupied session did not offer takeover")
 	}
 	for _, err := range []error{
@@ -511,5 +511,28 @@ func TestLANShareLicenseHintExplainsWhatToDo(t *testing.T) {
 	licensed := &app{desktopAuth: newDesktopAuthorization(base64.RawURLEncoding.EncodeToString(raw), store.NewMemorySecrets())}
 	if hint := licensed.lanShareLicenseHint(); !strings.Contains(hint, "桌面授权") {
 		t.Fatalf("unlicensed hint = %q", hint)
+	}
+}
+
+func TestJoinRequiresPermissionBeforeStoringCredentials(t *testing.T) {
+	a := &app{desktopAuth: newDesktopAuthorization("invalid-embedded-config", nil)}
+	a.relayImport = relayImportDraft{parsed: true, pin: "123456"}
+	a.beginPairImport()
+	if a.relayImport.pin != "123456" || !strings.Contains(a.relayImport.err, "加入局域网分享") {
+		t.Fatalf("denied pairing discarded the PIN or hid the reason: %+v", a.relayImport)
+	}
+	a.submitRelayImport()
+	if !strings.Contains(a.relayImport.err, "加入局域网分享") || a.relayImport.busy {
+		t.Fatalf("denied import reached the storage path: %+v", a.relayImport)
+	}
+}
+
+func TestDesktopOptionalFeatureSummary(t *testing.T) {
+	view := license.DesktopRunView{State: license.DesktopRunActive, Features: []string{"desktop.use", "relay.join"}}
+	if got := desktopOptionalFeatures(view, true); got != "开启分享未开通 · 加入分享已开通 · 清理残留未开通" {
+		t.Fatalf("Windows permission summary: %q", got)
+	}
+	if got := desktopOptionalFeatures(view, false); strings.Contains(got, "清理") {
+		t.Fatalf("non-Windows permission summary: %q", got)
 	}
 }

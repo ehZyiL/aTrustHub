@@ -155,7 +155,7 @@ func (run *DesktopRun) Describe() string {
 		return value
 	}
 	return fmt.Sprintf("run=%s op=%s seq=%d takeover=%v",
-		short(run.request.RunID), short(run.operation), run.claims.Sequence, run.request.Takeover)
+		short(run.request.RunID), short(run.operation), run.claims.Sequence, run.request.TakeoverRunID != "")
 }
 
 func (run *DesktopRun) SignComponent(challenge hublicense.Challenge, feature string) (hublicense.Proof, int64, error) {
@@ -205,12 +205,19 @@ func (run *DesktopRun) lock() {
 
 // AllowTakeover 让下一次请求带上 takeover 标志：用户在界面上确认「在这台机器上
 // 继续」后，用它覆盖同设备上残留的运行会话。锁顺序与 Update 一致（先 network）。
-func (run *DesktopRun) AllowTakeover() {
+func (run *DesktopRun) AllowTakeover(occupiedRunID string) {
 	run.network.Lock()
 	defer run.network.Unlock()
 	run.mu.Lock()
 	defer run.mu.Unlock()
-	run.request.Takeover = true
+	run.request.TakeoverRunID = occupiedRunID
+	run.nextAttempt = run.now()
+}
+
+// RequestRefresh makes the next Update check the current run immediately.
+func (run *DesktopRun) RequestRefresh() {
+	run.mu.Lock()
+	defer run.mu.Unlock()
 	run.nextAttempt = run.now()
 }
 
@@ -315,6 +322,7 @@ func (run *DesktopRun) applyLease(clockEpoch uint64, token string, claims Deskto
 				claims.Sequence, run.claims.Sequence)
 		default:
 			run.operation = ""
+			run.request.TakeoverRunID = ""
 			run.claims = claims
 			run.token = token
 			run.phase = DesktopRunActive
@@ -347,6 +355,9 @@ func (run *DesktopRun) applyLease(clockEpoch uint64, token string, claims Deskto
 		}
 		if response.Code == "desktop_operation_stale" {
 			run.operation = ""
+		}
+		if response.Status >= 400 && response.Status < 500 && response.Status != http.StatusTooManyRequests {
+			run.request.TakeoverRunID = ""
 		}
 		if response.Code == "desktop_run_expired" || response.Code == "desktop_run_stale" {
 			run.lock()

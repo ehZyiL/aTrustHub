@@ -6,9 +6,11 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/ehzyil/connect-hub/internal/store"
 )
 
-func (identity *DesktopIdentity) EnsureDevice(ctx context.Context, name string) (DesktopDevice, *ecdsa.PrivateKey, time.Duration, error) {
+func (identity *DesktopIdentity) EnsureDevice(ctx context.Context, name string, reapply bool) (DesktopDevice, *ecdsa.PrivateKey, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, oauthFlowBudget)
 	defer cancel()
 	credentials := identity.Current()
@@ -32,15 +34,19 @@ func (identity *DesktopIdentity) EnsureDevice(ctx context.Context, name string) 
 			if device.DeviceJKT != thumbprint {
 				continue
 			}
-			// unbound：所有者解绑过，需要重新提交申请（服务端会把它转回 pending，
-			// 或按策略直接自动批准）。
-			if device.State == "unbound" {
+			if device.State != "approved" || device.Paused {
+				identity.clearLease()
+			}
+			// 只有用户明确重试时才重新提交。后台轮询不能让已解绑的旧机取回名额。
+			// 待审批设备也可以重试登记，让自动审批在腾出名额后重新评估。
+			if reapply && (device.State == "unbound" || device.State == "pending") {
 				break
 			}
 			// pending 直接返回：申请码不会变，状态由这次 GET 轮询；每轮都重新登记
 			// 只会白写一次挑战和设备行。revoked 也不能自动复活，交给界面处理。
 			return device, retry, nil
 		}
+		identity.clearLease()
 		return identity.client.RegisterDevice(ctx, credentials, name, key)
 	}
 	if credentials.AccessToken != "" {
@@ -51,7 +57,7 @@ func (identity *DesktopIdentity) EnsureDevice(ctx context.Context, name string) 
 		}
 	}
 	credentials, err = identity.Refresh(ctx, credentials)
-	if err != nil {
+	if err != nil && !errors.Is(err, store.ErrSecretNotPersisted) {
 		return DesktopDevice{}, nil, 0, err
 	}
 	device, retry, err := fetch(credentials)

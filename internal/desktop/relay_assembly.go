@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/ehzyil/connect-hub/internal/model"
@@ -41,11 +42,15 @@ func (a *app) setupLANShare() {
 	a.relayCheck = func(ctx context.Context, code relay.ShareCode) ([]string, error) {
 		var options relay.DiagnoseOptions
 		if a.desktopAuth != nil {
+			if hint := a.relayJoinLicenseHint(); hint != "" {
+				return nil, errors.New(hint)
+			}
 			run := a.desktopAuth.live.Load()
 			if run == nil || !a.desktopBusinessAllowed() {
 				return nil, vpn.ErrWorkAuthorization
 			}
-			options.PeerLicense = &relay.PeerLicenseOptions{Trust: a.desktopAuth.config.Trust, Active: a.desktopBusinessAllowed,
+			options.PeerLicense = &relay.PeerLicenseOptions{Trust: a.desktopAuth.config.Trust,
+				Active: func() bool { return a.desktopFeatureAllowed("relay.join") },
 				Sign: func(ctx context.Context, challenge hublicense.Challenge) (hublicense.Proof, error) {
 					if err := ctx.Err(); err != nil {
 						return hublicense.Proof{}, err

@@ -70,15 +70,14 @@ func TestOfflineLeaseCacheAdoptsUnexpiredLease(t *testing.T) {
 func TestOfflineLeaseCacheRejectsExpiredAndClears(t *testing.T) {
 	fixture := newLeaseCacheFixture(t)
 	now := *fixture.now
-	// 只剩一分钟的许可不值得采用。
 	fixture.identity.saveLease(cachedLease{License: fixture.sign(now, time.Minute, nil),
-		RunID: "00000000-0000-4000-8000-0000000000aa", RunKey: pemKey(t, fixture.runKey),
+		RunID: fixture.run.request.RunID, RunKey: pemKey(t, fixture.run.request.RunKey),
 		Expires: now.Add(time.Minute).Unix()})
-	if err := fixture.newRun().adoptCachedLease(now); err == nil {
-		t.Fatal("near-expiry cache was adopted")
+	if err := fixture.newRun().adoptCachedLease(now.Add(time.Minute)); err == nil {
+		t.Fatal("expired cache was adopted")
 	}
 	if _, ok := fixture.identity.loadLease(); ok {
-		t.Fatal("near-expiry cache was not cleared")
+		t.Fatal("expired cache was not cleared")
 	}
 }
 
@@ -92,7 +91,8 @@ func TestOfflineLeaseCacheClearedOnLock(t *testing.T) {
 }
 
 func TestTransportErrorsOnly(t *testing.T) {
-	adoptable := []error{ErrDesktopDevice, context.DeadlineExceeded, ErrOAuthRefresh}
+	adoptable := []error{errDesktopTransport, context.DeadlineExceeded, ErrOAuthNotSent,
+		&DesktopAPIError{Status: 502}, &DesktopAPIError{Status: 503}, &DesktopAPIError{Status: 504}}
 	for _, err := range adoptable {
 		if !restoreableTransportError(err) {
 			t.Fatalf("%v should allow the offline cache", err)
@@ -101,17 +101,58 @@ func TestTransportErrorsOnly(t *testing.T) {
 	blocked := []error{
 		nil,
 		context.Canceled,
+		// 服务端自己的 500 是 bug，不能当成「服务暂时不可用」拿旧许可续命。
+		&DesktopAPIError{Status: 500},
+		&DesktopAPIError{Status: 501},
 		&DesktopAPIError{Status: 403, Code: "desktop_device_paused"},
 		&DesktopAPIError{Status: 409, Code: "desktop_run_stale"},
 		ErrDesktopLicense,
 		ErrDesktopIdentityStore,
 		ErrDesktopRuntime,
 		ErrOAuthDenied,
+		ErrOAuthRefresh,
+		ErrOAuthRefreshUncertain,
+		ErrDesktopDevice,
 	}
 	for _, err := range blocked {
 		if restoreableTransportError(err) {
 			t.Fatalf("%v must not be masked by the offline cache", err)
 		}
+	}
+}
+
+func TestRestoreDesktopRunWhenDeviceLookupUnavailable(t *testing.T) {
+	fixture := newLeaseCacheFixture(t)
+	*fixture.now = time.Now()
+	key, err := fixture.identity.DeviceKey("account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.run.request.DeviceKey = key
+	_, jkt, err := desktopDeviceKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := fixture.now.Add(time.Minute).Unix()
+	fixture.run.request.BindingGeneration = 3
+	fixture.run.token = fixture.sign(*fixture.now, time.Minute, func(claims map[string]any) { claims["device_jkt"] = jkt })
+	fixture.run.claims = DesktopLeaseClaims{Expires: deadline, DeviceJKT: jkt}
+	fixture.run.persistLeaseCache()
+	config := DesktopBuildConfig{Trust: fixture.trust, Build: 1}
+	restored, err := RestoreDesktopRun(fixture.identity, config, ErrOAuthNotSent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.cancel()
+	if view := restored.View(); view.State != DesktopRunActive || view.Deadline.Unix() != deadline || restored.request.BindingGeneration != 3 {
+		t.Fatalf("restored run does not match the cached lease: %+v", view)
+	}
+	denied := &DesktopAPIError{Status: 403, Code: "desktop_service_denied"}
+	if restored, err := RestoreDesktopRun(fixture.identity, config, denied); restored != nil || err != denied {
+		t.Fatalf("restored after explicit denial: %v", err)
+	}
+	if _, ok := fixture.identity.loadLease(); ok {
+		t.Fatal("denied startup left the cached lease intact")
 	}
 }
 

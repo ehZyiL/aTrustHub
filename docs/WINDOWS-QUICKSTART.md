@@ -44,8 +44,8 @@ Connect Hub 在 Windows 平台提供两种分发形式：
    ├── core/
    │   ├── connect-hub-worker.exe   # VPN 协议处理引擎（IPC v7）
    │   ├── connect-hub-capture.exe  # 提权网络与抓包助手（协议 v7）
-   │   ├── connect-hub-relay.exe    # 局域网分享 / 导入 / DNS-SD 边车（relay-process-v2）
-   │   └── connect-hub-cleanup.exe   # 清理任务 CLI（协议 v2，仅 Windows）
+   │   ├── connect-hub-relay.exe    # 局域网分享 / 导入 / DNS-SD 边车（relay-process-v3）
+   │   └── connect-hub-cleanup.exe   # 清理任务 CLI（协议 v3，仅 Windows）
    ├── resources/                   # 图标与界面资源
    ├── LICENSES/                    # 开源许可说明
    └── README.md                    # 本手册
@@ -126,6 +126,8 @@ flowchart TD
 ---
 
 ## 5. 局域网分享与自动发现（可选）
+
+启用桌面产品授权的安装包将普通 SOCKS/HTTP 代理固定在 `127.0.0.1`。启动时会提示并迁移旧局域网监听地址，保留网关配置和端口。配置无法写入时，当次运行仍限定在本机。
 
 在某个接入点上开启「局域网分享」后，本机会把**该接入点已授权的资源**转发给同网段同事；
 公网流量仍走同事自己的网络。分享由随包的 `core/connect-hub-relay.exe` 承担，Hub 按需拉起、空闲后自行退出。

@@ -106,7 +106,7 @@ go run ./internal/workeripc/cmd/protogen -check \
   （当前 `go1.27.4`）。发行版重编译的 Go 会带后缀（如 Fedora 的 `go1.27.4-X:nodwarf5`）而被拒；
   正解是装官方工具链并 `GO=/abs/path/to/go1.27.4/bin/go`，不要放宽门禁。
 - 组件协议失配会直接拒绝运行，排查时先确认版本：worker IPC **7**、Windows 助手 **7**、
-  Linux 助手 **11**、清理 CLI **2** + 能力 `cleanup-task-v1`、relay 边车 `relay-process-v2`。
+  Linux 助手 **11**、清理 CLI **3** + 能力 `cleanup-task-v2`、relay 边车 `relay-process-v3`。
 - 本地未跟踪的 `.unipi/`（工具状态）会让门禁判脏；用 `-development`，不要把它提交进去。
 
 ## 6. 三处不能不同步的"锁"

@@ -1,8 +1,8 @@
 # aTrustHub 使用授权方案与实施计划
 
-初稿 2026-11-27，修订于 2026-12-03。状态为**方案待实施**。
+初稿 2026-11-27，修订于 2026-12-03。P0–P4 的代码位于两仓待评审工作树；尚未闭环的是 P3 的 Android 锁定工具链矩阵（`./scripts/android.sh test --variant all`）、P4 的 Android 导入/分享回归和 P5 三平台与双机验收。验证记录与同事评审步骤见 [review/desktop-licensing-2026-12-03.md](../review/desktop-licensing-2026-12-03.md)。
 
-产品范围为 `easy-connect/aTrustHub` 桌面版。Windows、Linux、macOS 纳入首发验收。认证与授权复用 `cf-auth`，本次审阅使用 Windows 本地仓库 `D:\Programming\Projects\Others\cf\cf-auth`。本文交付接口、改动位置、实施顺序和验收标准。
+产品范围为 `easy-connect/aTrustHub` 桌面版。Windows、Linux、macOS 纳入首发验收。认证与授权复用 `cf-auth`，仓库版本与验证命令见同一份验证记录。
 
 ## 1. 结论与源码依据
 
@@ -13,20 +13,21 @@
 核查基线：
 
 - aTrustHub 核查基线为 `780fa70513c77743c646443cbbc095ccecbec281`。
-- gitlink 与 [构建锁](../../packaging/build-inputs.json#L4) 均指定 `ad9e76b9f8088b11e763e2bbdf192f5446cec9f0`。本机子模块实际检出 `5929e30fd988f7e3efd3fbbbfffc7a7087e26f44`，构建门禁已确认拒绝该组合。实施及验收使用与锁一致的检出。
+- 当前 gitlink、内核检出与构建锁均为 `de9d8333e0777d99c4f87b20dea915342deadbb4`（`65aa31b` 加两次许可校验修复，见验证记录 §5）。Go 1.27.4 下 `bash scripts/build.sh -development -action check` 通过。[构建锁](../../packaging/build-inputs.json#L4)
 - `cf-auth` OAuth/D1 审阅基线为 `84e0c52e707d97728cf7e8f6d4de945b7b679568`。跨仓库代码位置以下用 `cf-auth/` 标注。
+- 下文行号以本节基线提交为准（aTrustHub `780fa70`、cf-auth `84e0c52`）。候选工作树改过同一文件后行号会漂移，核对时按符号名检索。
 
-| 已核实的现状 | 代码依据 | 接入要求 |
+| 原始行为与当前兼容边界 | 代码依据 | 授权版要求 |
 |---|---|---|
 | 主程序直接进入桌面 | [main.go](../../cmd/connect-hub/main.go)、[app.go](../../internal/desktop/app.go) | 构造授权管理器，默认锁定业务能力 |
-| 窗口就绪后调用 `mgr.Start()`、`resumeLANShare()` | [window_lifecycle.go:61](../../internal/desktop/window_lifecycle.go#L61) | 首次在线授权成功后才能启动或恢复 |
-| `Manager.Start()` 启动聚合代理并自动登录；`Apply()` 也可能重连和重启代理 | [manager.go:350](../../internal/vpn/manager.go#L350) | 覆盖初次启动和后续重连 |
-| 3 秒维护循环恢复接管、TUN 和本机软件 | [window_lifecycle.go](../../internal/desktop/window_lifecycle.go)、[state_ticker.go](../../internal/desktop/state_ticker.go) | 所有自动恢复路径共享授权状态 |
+| 窗口启动与分享恢复 | [window_lifecycle.go:86](../../internal/desktop/window_lifecycle.go#L86) | 首次在线授权成功后才能启动或恢复 |
+| `Manager.Start()` 启动聚合代理并自动登录，`Apply()` 可重连和重启代理 | [manager.go:361](../../internal/vpn/manager.go#L361) | 覆盖初次启动和后续重连 |
+| 状态 ticker 为 1 秒，另有 3 秒维护循环 | [state_ticker.go:17](../../internal/desktop/state_ticker.go#L17)、[window_lifecycle.go:126](../../internal/desktop/window_lifecycle.go#L126) | 所有自动恢复路径共享授权状态 |
 | aTrust 在 Hub 进程内，EasyConnect 由独立 Worker 执行 | [zju.go](../../internal/vpn/zju.go)、[easyconnect.go](../../internal/vpn/easyconnect.go) | 同时覆盖两条连接路径 |
-| 路由决策存在原出口直连分支 | [routing.go:77](../../internal/vpn/routing.go#L77) | 授权检查在路由选择前；失效不能退成直连代理 |
-| Worker 当前通过 stdin 的 `start` 配置运行，协议 v7 | `third_party/zju-connect/internal/desktop/run.go`、[protocol.go](../../internal/workeripc/protocol.go) | Worker 独立验许可，在网关认证和监听前拒绝无许可启动 |
+| 路由决策存在原出口直连分支，与网关分流共用 `dialRoute` 入口 | [routing.go:77](../../internal/vpn/routing.go#L77) | 授权检查在路由选择前；失效不能退成直连代理 |
+| Worker IPC 仍为 v7。授权版先发 `license_begin`，Worker 返回 `license_challenge`，Hub 发 `license_grant` 并收到 `license_ready` 后才发 `start` | [worker_license.go](../../internal/vpn/worker_license.go)、`third_party/zju-connect/internal/desktop/run_license.go` | 授权 Worker 拒绝直接发 `start` 的旧 Hub。授权 Hub 收不到旧 Worker 的有效许可应答时终止启动 |
 | 桌面包内含 Worker、Capture、Relay，Windows 还含 Cleanup | [buildtool/main.go 的 buildBinaries](../../scripts/buildtool/main.go) | 分发包内所有业务执行组件纳入校验 |
-| Relay 子进程有 share/import/pair/discovery 模式 | [process.go:350](../../internal/relay/process/process.go#L350) | 各模式都要限制，不能只限制分享按钮 |
+| Relay 子进程有 share/import/pair/discovery 模式 | [process.go](../../internal/relay/process/process.go) | 各模式都要限制 |
 | LAN 口令和配对设备认证均未检查 cf-auth 产品许可 | [server.go](../../internal/relay/server.go)、[device_auth.go](../../internal/relay/device_auth.go) | 分享接入方也必须获得产品授权 |
 | 普通代理可配置非回环监听，现有用户名密码只认证代理使用者 | [model.go](../../internal/model/model.go) | 授权版限定回环监听，LAN 分享走可核验产品许可的 Relay |
 | 系统凭据库已有“保存失败仅内存使用”的模式 | [secrets_mygo.go](../../internal/desktop/secrets_mygo.go)、[session_secrets.go](../../internal/store/session_secrets.go) | 复用模式保存授权凭据，不写入普通配置 |
@@ -41,7 +42,7 @@
 
 ## 2. 建议采用的授权策略
 
-以下是待实施的默认策略，不代表现有功能或已生效配置。
+以下是本方案采用的默认策略，P0–P4 的代码已按此实现；线上生效值仍以 cf-auth 环境配置为准（§4.1 与[评审方案](../review/desktop-licensing-2026-12-03.md) §3）。
 
 | 项目 | 默认决策 |
 |---|---|
@@ -51,7 +52,7 @@
 | OAuth scopes | `openid profile email offline_access`；按现有 consent 规则明确授予 |
 | 产品权限 | service scopes：`desktop.use`、`relay.share`、`relay.join`、`cleanup.run`；默认只发 `desktop.use` |
 | 授权期限 | 可配置永久或到期日；免费与是否可撤销无关 |
-| 设备 | 每账号最多 2 台已绑定设备。首次启用某个名额由管理员批准。以后每次在 cf-auth 网页端解绑，都释放该名额用于换绑一台设备 |
+| 设备 | 每账号最多 2 台已绑定设备（默认值来自 `cf-auth/src/routes/session-desktop.mjs` 的 `max_devices \|\| 2`，管理端可按用户覆盖）。首次启用某个名额由管理员批准。以后每次在 cf-auth 网页端解绑，都释放该名额用于换绑一台设备 |
 | 同时运行 | 每台设备最多 1 个 Hub 运行实例；同一 Hub 的多个网关 Worker 共用许可，不额外占设备名额 |
 | 首次及重启 | 必须在线取得本次运行许可；磁盘缓存不提供离线启动能力 |
 | 运行许可 | 签名许可最长 70 分钟，受本次各功能的授权截止点约束 |
@@ -64,6 +65,8 @@
 | 恢复操作 | 停止、撤回本软件的网络设置、故障恢复及卸载不依赖有效许可 |
 
 每小时发生的是后台许可校验。已有凭据有效时，客户端自动续期，不弹登录框。首次登录、凭据失效或轮换结果不确定时才进入浏览器授权。正常重启在线取新许可，优先使用已保存的 refresh token。
+
+术语：*运行许可（lease）* 是服务端签发的短期 JWT；*run* 指一次 Hub 进程内的一对运行密钥与 `run_id`；*device state* 是服务端设备记录状态（`pending`/`approved`/`unbound`/`revoked`），*run state* 是客户端运行状态（`locked`/`active`/`degraded`）；*绑定代次*（`binding_generation`）用于拒绝迟到的解绑、换绑与续期请求。
 
 朋友以 service 普通 `user` 身份使用。管理员邀请并授予 service 后，用户首次提交设备，管理员批准一个设备名额。之后用户可登录 cf-auth 的「我的设备」，经近期重新认证解绑旧设备，再确认待绑定的新设备，使用同一个名额。旧机器无需在线。管理员撤销设备、回收名额或禁用用户会终止相应自助换绑资格。默认采用直接用户绑定，产品权限同时受有效的用户组继承关系约束。
 
@@ -102,10 +105,10 @@ sequenceDiagram
 
 ### 3.1 原生桌面 OAuth
 
-1. Hub 先监听 `127.0.0.1:0`，得到随机端口，再打开系统浏览器。此处不复用 VPN 网关登录用的内嵌 WebView。
+1. Hub 先监听 `127.0.0.1:0`，得到随机端口，再打开系统浏览器。平台启动函数在浏览器启动请求完成后返回，并遵守取消信号。此处不复用 VPN 网关登录用的内嵌 WebView。
 2. 每次生成独立 `state`、OIDC `nonce` 和 PKCE verifier，校验回调 state、授权响应 issuer、ID Token 的签名/issuer/audience/nonce/有效期；access token 不可用 ID Token 替代。
 3. 回调限时、一次性消费，校验 HTTP 方法、路径、Host 和实际端口，不监听 `0.0.0.0`，不把 token 放到浏览器 URL、日志或剪贴板。
-4. cf-auth 给该客户端新增明确的原生回环策略，例如 `native_loopback_redirect=true`，默认 false。只有该 public client 的指定 `http://127.0.0.1/desktop/oauth/callback` 允许改变端口；scheme、IP 字面量、路径和注册查询参数仍须一致。其他客户端继续精确匹配，禁止通配域名、任意路径、任意 `127.*` 地址或一般 HTTP 地址。
+4. cf-auth 给该客户端新增明确的原生回环策略，例如 `native_loopback_redirect=true`，默认 false。只有该 public client 的指定 `http://127.0.0.1/desktop/oauth/callback` 允许改变端口，scheme、IP 字面量、路径和注册查询参数须一致。Hub 当前使用无查询串的注册地址。其他客户端继续精确匹配，禁止通配域名、任意路径、任意 `127.*` 地址或一般 HTTP 地址。
 5. 标准 `/oauth2/authorize` 与其授权码签发路径使用同一受限匹配函数。code 换 token 时仍要求与本次授权码记录的实际 redirect URI 完全一致。旧网页登录入口继续精确匹配，桌面发起的登录与 consent 全程走标准流程。
 6. refresh token 轮换必须串行化。收到新 token 后立即替换系统凭据库中的旧值；网络超时导致轮换结果不确定时不能反复使用旧 token，以免触发现有 family 撤销机制，应重新登录。
 
@@ -124,9 +127,9 @@ sequenceDiagram
 
 ### 4.1 权限检查顺序
 
-桌面接口复用 `verifyOAuthUserAccessToken()`，固定预期 desktop client audience，并补充固定 issuer 验证。随后使用**服务端当前读取到的**用户 enabled、OAuth client enabled、有效 service binding 及 service scopes，不能只相信 access token 内早先签发的 `services` 或 `scope` 快照。
+桌面接口复用 `verifyOAuthUserAccessToken()`，固定 issuer 与 `DESKTOP_OAUTH_CLIENT_ID` audience。客户端须属于 `connect-hub-desktop`、为 public、`tokenEndpointAuthMethod=none` 并开启 `nativeLoopbackRedirect`。签发使用实时用户、客户端、service binding 与 feature 授权状态。管理端 GET 要求 `applications:read`，写操作要求 `applications:write` 且按高危操作复核近期管理员认证。证据见 `cf-auth/src/routes/desktop.mjs`、`src/admin-access.mjs`、`src/routes/admin.mjs`。
 
-通过后继续检查设备批准状态、设备名额、运行会话状态、产品最低许可协议/构建版本，再签发许可。所有输入中的 user ID 以已验证 token 的 `sub` 为准。不得把通用 introspection 放宽成匿名接口，也不需要给桌面发 API key。
+通过后继续检查设备批准状态、设备名额、运行会话状态、产品最低许可协议/构建版本，再签发许可。最低构建由服务端环境变量 `DESKTOP_MIN_BUILD` 给出（`cf-auth/src/desktop-licenses.mjs` 的 `issueDesktopLease`），与设备额度/启停策略相互独立；调整它只影响新签发的许可，不改变已发许可的 `exp`。所有输入中的 user ID 以已验证 token 的 `sub` 为准。不得把通用 introspection 放宽成匿名接口，也不需要给桌面发 API key。
 
 需要补一个权限期限细节：现有 `listUserServices()` 把 scopes 合并为并集，service 的 expiresAt 则取最长有效期，存在永久来源时不返回期限。这不能直接代表每个 scope 的有效期。例如短期直接授权提供 `desktop.use`、永久用户组只提供 `relay.join`，不能把桌面权限也视为永久。许可模块需按授权来源计算每个 feature 的有效截止点（同 feature 多个来源取其有效并集），再把本次包含的所有 feature 的截止点取最早值限制 exp；不要为此改变其他业务现有的合并语义。
 
@@ -136,12 +139,10 @@ sequenceDiagram
 |---|---|
 | 退出 cf-auth 网页、撤销浏览器会话、撤回 OAuth consent | 保留现有 cf-auth 语义。它们与桌面解绑独立，网页提示使用「我的设备」停止旧设备 |
 | 撤销 OAuth access token / refresh family | access token 撤销后拒绝该 token 的许可请求。refresh family 撤销后不能再换取新 token，现有 access token 仍按其状态和有效期处理 |
-| 管理员踢出运行会话 | 撤销指定 `run_id`，并暂停该设备启动新运行。用户须在「我的设备」重新认证并显式恢复。后台刷新或重启不能清除暂停 |
+| 管理员踢出运行会话 | 按设备撤销当前运行会话并暂停新签发。用户须在「我的设备」重新认证并显式恢复。后台刷新或重启不能清除暂停 |
 | 用户解绑、管理员撤销设备、账号禁用或有效权限消失 | 立即拒绝受影响的新许可和续期。解绑保留可换绑名额，管理员撤销或回收不产生自助名额。旧签名许可的本地终止见 §5.1 |
 
-### 4.2 拟新增接口
-
-以下路径均为**新接口提案**，当前仓库不存在：
+### 4.2 已实现接口
 
 | 接口 | 认证及用途 |
 |---|---|
@@ -149,36 +150,37 @@ sequenceDiagram
 | `POST /api/desktop/devices` | token + 设备持有证明。幂等登记，返回 `pending`、`approved`、`unbound` 或 `revoked` |
 | `GET /api/desktop/devices` | desktop token 提供申请状态轮询，只返回本人设备信息 |
 | `POST /api/desktop/leases` | token + 新挑战证明。按 `operation_id` 幂等创建、续期或返回同次许可 |
-| `DELETE /api/desktop/leases/current` | token + 设备证明；注销当前运行会话；本地清理不等待网络成功 |
+| `DELETE /api/desktop/leases/current` | token、设备与运行密钥的持有证明及当前绑定代次。释放当前运行会话，本地清理独立执行 |
 | `GET /api/session/desktop/devices` | 浏览器会话，列出本人绑定、申请、可换绑名额、最后续期及已发许可最晚到期时间 |
 | `POST /api/session/desktop/devices/:id/unbind` | 浏览器会话与近期重新认证。解绑本人设备、撤销运行会话并释放名额 |
 | `POST /api/session/desktop/devices/:id/bind` | 浏览器会话与近期重新认证。用户确认新机器上显示的设备申请识别码，占用本人释放的一个名额 |
 | `POST /api/session/desktop/devices/:id/resume` | 浏览器会话与近期重新认证。显式恢复被踢出的已绑定设备 |
-| `/api/admin/desktop/devices` | 沿用管理端权限与敏感操作复核；列出、批准、撤销、调整设备额度 |
-| `/api/admin/desktop/sessions` | 沿用管理端权限；查看活跃运行会话并撤销 |
+| `GET /api/admin/desktop` | 桌面设备清单，包含 `runId`、`leasedUntil`、`leaseSequence` 和 `sessionRevokedAt` |
+| `POST /api/admin/desktop/:id/approve`、`POST /api/admin/desktop/:id/revoke`、`PUT /api/admin/desktop/:id/policy` | 批准、撤销及调整设备额度或策略 |
+| `POST /api/admin/desktop/:id/kick` | 暂停该设备并撤销其当前运行会话 |
 
-网页登录的写操作校验同源和防 CSRF 令牌，服务端按会话识别账号。换绑必须选中同一账号、已提交私钥持有证明的有效申请。设备申请识别码仅用于核对显示。待审批查询遵守 `Retry-After`，挑战、申请、换绑及续期按账号、设备和 IP 限流。解绑请求指定当前绑定代次，同一代次重试返回同一结果，迟到请求不得影响后来的绑定。
+网页设备写操作校验同源和近期认证，服务端按会话识别账号。换绑须提交本账号待审批设备的申请识别码。解绑请求须提交绑定代次，迟到请求拒绝并且不影响后来的绑定。
 
 ### 4.3 数据模型与并发
 
 复用 `users`、`services`、`user_services`、用户组绑定、OAuth 客户端与刷新令牌表，补充：
 
-| 新表（建议名） | 主要字段及约束 |
+| 新表 | 主要字段及约束 |
 |---|---|
 | `desktop_device_policies` | `(user_id, service_id)`、max_devices、enabled、revision；无配置采用固定默认策略 |
 | `desktop_device_slots` | 已批准名额，记录账号、service、当前设备和绑定代次。用户解绑后原名额可换绑，管理员可回收。名额归属和换绑资格由服务端状态决定 |
-| `desktop_devices` | id、user_id、service_id、public_key、key_thumbprint、name、state、approved_at、revoked_at、last_seen_at 及暂停运行标记。同一 service 的公钥指纹唯一。解绑和撤销均保留记录，旧身份不能自动重新获批 |
+| `desktop_devices` | `id`、`user_id`、`service_id`、`client_id`、`public_jwk`、`key_thumbprint`、`name`、`request_code`、`binding_generation`、`state` 和审批、暂停、撤销及最后访问时间。同一 service 的公钥指纹唯一。解绑和撤销保留记录 |
 | `desktop_runtime_sessions` | device_id、绑定代次、run_id、run_key_thumbprint、client_id、lease_seq、leased_until、revoked_at。同设备最多一个可续期的运行实例，过期、释放或撤销后才可替换 |
 | `desktop_auth_challenges` | nonce 的哈希、user/client/device、action、请求绑定、expires_at、consumed_at；短期保留并接入现有 retention |
-| `desktop_lease_operations` | 以账号、设备、`run_id` 和 `operation_id` 唯一标记签发请求，保存请求摘要、已提交的 `lease_seq`、许可声明与签名 `kid`。过期后按保留策略清理 |
+| `desktop_lease_operations` | 按设备、`run_id` 和 `operation_id` 唯一标记签发请求，保存账号、请求摘要、`lease_seq`、原始 `license_jwt` 和到期时间。过期后按保留策略清理 |
 
 设备额度以已发放且未回收的名额为准，已绑定设备数量单独展示。解绑、撤销旧运行会话与释放其名额在一个事务中完成。换绑在一个事务中重新检查账号、service、名额归属和待绑定设备，再占用该名额。两个并发申请争用一个名额时只允许一个成功，管理员回收名额也使用相同约束。
 
 许可写入、challenge 消费、操作记录和会话序号在同一事务提交。使用同一条受条件约束的写入及其触发器，或在 D1 `batch()` 中让后续语句依赖本次成功写入的唯一记录。条件更新命中零行须保证其余业务写入亦不生效，`batch()` 返回后检查行数仅用于判断响应。事务中检查当前设备、名额、会话、账号、应用和功能授权状态。若启用 D1 read replication，使用 `withSession('first-primary')` 读取签发依据，最终以事务内实时条件为准。
 
-客户端为一次逻辑签发保留同一个 `operation_id`。若服务端已提交但响应丢失，客户端使用新 challenge 证明持有同一设备和运行密钥，并提交同一操作摘要。服务端再次验证当前授权状态，只从原结果重签相同 `jti`、`lease_seq` 和 `exp`，不会增加截止时间或重复占名额。原结果已过期或被新序号替代时返回相应状态，客户端可按当前权限开启新的逻辑操作。并发互斥、撤销、签名错误和响应丢失均加入 D1 集成测试。
+客户端为一次逻辑签发保留同一个 `operation_id`。若服务端已提交但响应丢失，客户端使用新 challenge 证明持有同一设备和运行密钥，并提交同一操作摘要。服务端再次验证当前授权、绑定与会话序号，返回已保存的原始 `license_jwt`。原有 `jti`、`lease_seq`、`exp` 保持不变。原结果过期或被新序号替代时拒绝返回。
 
-新增迁移沿用现有编号序列；当前最后一个为 `migrations/0019_notification_global_settings.sql`，实施时重新确认下一个空号，避免与 cf-auth 既有工作冲突。
+`migrations/0020_delete_revoked_wecom_bindings.sql` 在先。`migrations/0021_desktop_licensing.sql` 增加回环选项、六张桌面授权表和 service seed。当前下一空号为 `0022`。
 
 审计记录包含设备申请、批准、解绑、换绑、撤销、暂停恢复及策略变化。正常续期更新 `last_seen_at`，不产生永久审计行。复用现有限流、错误映射、管理端复核和保留期限机制。
 
@@ -232,15 +234,15 @@ sequenceDiagram
 | Relay 远程接入 | `server.go`、`client.go`、`device_auth.go`、`pairing_wire.go`、契约 | 分享者和加入者均验产品许可，见下节 |
 | Cleanup | `internal/cleanup/client`、`cmd/app-cleanup`、任务协议 | 新扫描/清理需要 `cleanup.run`；撤销后不得启动下一变更步骤；当前步骤停在可恢复检查点 |
 | 网络恢复及卸载 | `window_lifecycle.go`、平台 recovery、Cleanup restore | 无有效许可时仍可基于来源和目标均已验证的本软件恢复记录执行回滚 |
-| 构建和更新 | `scripts/buildtool/main.go`、`packaging/build-inputs.json`、更新流程 | 所有组件带相同信任配置，拒绝未授权旧组件混装，不把用户更新至旧的无授权分发包 |
+| 构建和更新 | `scripts/buildtool/main.go`、`packaging/build-inputs.json`、`scripts/package-*.sh`、更新流程 | 所有组件带相同信任配置，拒绝未授权旧组件混装，不把用户更新至旧的无授权分发包。打包脚本用 `--authorization-required` 核验 relay（三平台）、cleanup（Windows）与提权助手（Linux/Windows）确实嵌入信任；Worker 暂无同类探针（需内核提交），缺信任时按旧协议放行，所以混装只能靠 §1 的四步握手互相否决，发布必须整包同源。开发构建（`EASYCONNECT_DEVELOPMENT_BUILD=1`，见 `docs/DEVELOPMENT.md`）不带信任配置，只用于本地调试，不进发布清单 |
 
 ### 5.1 状态、取消与恢复
 
-状态最少包括：`locked`、`authorizing`、`device_pending`、`active`、`degraded`、`revoking`。只有 active 能发起新业务；degraded 仅允许已有业务在原许可内收尾；revoking 不接受任何旧 active 回调。
+后端运行状态见 `internal/license/runtime.go`：`locked`、`active`、`degraded`，以及撤销过程中的 `revoking`。只有 active 能发起新业务；degraded 仅允许已有业务在原许可内收尾；revoking 立即停止签发证明与续期，组件侧（Worker、提权助手、Relay 与 `WatchComponent`）同步停止新增业务，本地释放完成后收敛到 locked。浏览器授权、设备待审批、退出授权等中间阶段仍由界面文案与 `busy` 标记表达（`internal/desktop/desktop_authorization.go`）。
 
 进入 `degraded` 时，经私有控制通道同步到 Worker、助手和 Relay。Relay 停止接收新会话和 CONNECT、DNS 等新请求，既有流按原许可到期结束。控制通道丢失时，组件自行停止接受新业务。成功续期并应用新许可后才恢复入口。若新许可减少功能，对应既有流也随即关闭。远端 Relay 按其收到的状态通知和已验证许可截止时间判定，协议心跳不能延长产品许可。
 
-新增可重入的业务停用路径，例如 `SuspendAuthorizedWork(ctx)`：先关闭门禁、提升运行代次并取消旧 context，再停止分享/代理/转发及在途连接，撤回本软件的接管路由、DNS、系统代理。对已建立连接维护关闭能力，不能只在下次 Dial 时检查。并发启动须在提交成功结果前再次核对代次和许可。
+桌面短暂降级调用 `PauseNewWork()` 暂停新增业务，已有流依当前许可截止点处理。锁定调用 `SetWorkAuthorized(false)`，撤销 Manager 的 `workContext`，通过该 context 上的 `context.AfterFunc` 关闭已建立连接。桌面生命周期同步停用分享和代理并触发系统网络恢复。并发结果提交时复核工作 context 与门禁状态。证据见 `internal/vpn/work_authorization.go`、`internal/vpn/routing.go`、`internal/desktop/window_lifecycle.go`。
 
 不能直接把 `app.shutdown()` 当作锁定流程：它通过 `shutdownOnce` 永久结束窗口和 ticker。`Manager.Close()` 也永久关闭 health/monitor channel；`DisconnectAll()` 则没有关闭聚合 listener。应增加可恢复的暂停/清空业务生命周期，或明确销毁重建整个运行域，避免重新登录后死锁或恢复不全。
 
@@ -250,7 +252,7 @@ sequenceDiagram
 
 解绑或撤销提交后，服务端立即拒绝旧设备或会话的后续签发。客户端在线且定时任务正常时，通常在下次后台续期发现撤销，预算约为 60 分钟加 5 秒。断网时，已签发许可最多有效到签发后 70 分钟或更早的授权期限。收到明确拒绝或达到截止点后，业务连接关闭目标为 5 秒内。系统设置恢复失败时保留恢复日志并重试。
 
-自助解绑成功即允许新机器换绑。旧机器和远端 Relay 手中的已签发许可可能在截止前仍然有效，网页显示该截止时间。这里的名额限制适用于服务端可签发和续期的绑定。正常退出时尽力释放运行会话。若异常退出且释放未送达，同一设备重启显示残留会话的截止时间并在释放或到期后重试，避免悄悄顶掉仍在运行的实例。
+自助解绑后可让新机器换绑。旧机器和远端 Relay 手中的已签发许可仍受原截止时间约束。正常退出尽力释放运行会话。若异常退出且释放未送达，桌面端提示用户在「我的设备」查看当前会话截止时间。确认旧进程已退出后，管理员可踢出该设备，设备所有者重新认证并显式恢复后即可申请新的运行许可。无人处理时等待原许可到期，最长为签发后 70 分钟。自动重启保留运行互斥。
 
 许可到期的判定和截止定时器存在于 Worker、Relay 及助手自身，不能只依赖 GUI 的 stop 命令。组件启动先发新的随机挑战，Hub 用本次运行私钥对组件身份/挑战/许可摘要/操作签名；组件验签及许可绑定后才放行。长期业务通过既有私有控制通道更新许可；只有存活 ping 而没有新有效许可不能续命。私钥及 refresh token 不发送给子组件，许可和证明不放命令行或环境变量。
 
@@ -265,25 +267,34 @@ Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由�
 1. 新版分享会话建立必须附加入者的短期许可，并用许可绑定的运行私钥对本次 TLS 会话挑战及 share ID 做签名，防止只复制许可文本；分享主机同时验证自己的 `relay.share` 和加入者的 `relay.join`。
 2. 对口令接入、已配对设备重连、首次配对完成后的会话创建全部执行检查；不把 LAN 口令、PIN 或设备配对批准当成产品授权。
 3. 加入者许可续期后通过受保护的控制请求更新。LAN 的 5 秒心跳与 15 秒连接租约不能延长产品许可；产品许可到期则关闭该客户端所有 CONNECT/DNS/TCP 流。分享者许可到期停止整个分享。
-4. 明确升级 LAN 协议主版本或要求不可降级的新能力；授权版服务端拒绝没有产品许可的旧端。旧版分享服务器无法提供该保证，授权版客户端也不自动回退旧协议。
+4. LAN 分享码和业务协议仍为 v1，桌面授权版额外要求 `/v3/runtime-license` 握手与 `Hub-Runtime-Channel`，会话建立另验持有证明。旧服务端缺少握手路由时返回 404，授权客户端报告协议不支持。授权服务端拒绝未建立许可通道的旧客户端。局域网分享边车 IPC 单独为 `relay-process-v3`。
 5. 普通 SOCKS/HTTP listener 仅允许回环，导入旧 LAN 监听配置时提示并迁移为回环，其他网关配置保留。LAN 转发必须经过上述 Relay 许可校验。
 
 如果朋友持有系统权限后自行搭建转发代理，软件无法可靠阻止；本方案关闭的是原版产品直接提供的无许可分发路径，不把客户端约束描述成对任意网络重分发的保证。
 
+### 5.3 单点依赖与故障影响
+
+授权校验是常驻依赖，不是一次性校验，影响面要写明：
+
+- cf-auth 或 D1 持续不可用超过续期窗口时，全部用户在各自 `exp` 到达后锁定，最坏是最后一次成功续期后 70 分钟。首次启动与重启始终要求在线，故障期间无法新增用户或设备。
+- 客户端不提供“服务端故障自动免授权”的回退（§6 兼容和回退），也没有用户可设的开关；恢复只能来自服务端重新签发。
+- 管理员应急手段都在服务端：延长 service/feature 期限、批准设备、解除暂停。已签发的许可无法在客户端续命，所以应急动作必须在下一次续期前生效。
+- 演练项并入[评审方案](../review/desktop-licensing-2026-12-03.md) §3：模拟 cf-auth 停机、D1 写入失败与恢复后重新续期，确认锁定与恢复都可预期，且系统网络恢复不受影响。
+
 ## 6. 分阶段实施计划
 
-以下均为未实施任务。每阶段单独提交涉及的产品、fork、cf-auth 改动及验证记录。人日为开发工作量估算，三平台设备及双机联调另计。
+下表列出完整交付范围，已开展的工作见[验证记录](../review/desktop-licensing-2026-12-03.md) §2。每阶段单独提交涉及的产品、fork、cf-auth 改动及验证记录。人日为开发工作量估算，三平台设备及双机联调另计。
 
 | 阶段 | 交付内容与具体位置 | 依赖与通过条件 | 估算 |
 |---|---|---|---|
 | P0 契约与基线 | 固定 cf-auth 提交和内核检出。定义错误码、签名字段、绑定代次、续期、撤销、换绑及恢复规则，确定协议测试向量 | 形成接口及跨语言测试向量，列出三平台的业务与恢复入口 | 1–2 日 |
-| P1 cf-auth 许可服务 | 新增 `src/desktop-devices.mjs`、`desktop-licenses.mjs`、`routes/desktop.mjs`、设备自助及管理路由和 D1 迁移，适配 OAuth 回环，增加「我的设备」与审计 | 白名单、设备批准、解绑换绑、名额竞争、续期幂等与撤销测试在 workerd/D1 环境通过。现有 OAuth 客户端通过回归 | 3–5 日 |
+| P1 cf-auth 许可服务 | `src/desktop-licenses.mjs`、`routes/desktop.mjs`、设备自助及管理路由和 D1 迁移，适配 OAuth 回环，增加「我的设备」与审计 | 白名单、设备批准、解绑换绑、名额竞争、续期幂等与撤销测试通过。现有 OAuth 客户端通过回归 | 3–5 日 |
 | P2 Hub 登录与门禁 | 新增 `internal/license`、授权页面和凭据项；修改 desktop 装配、Manager/路由/DNS/本机软件；实现可恢复停用路径和 serial refresh | 未授权从冷启动到后台均无业务副作用；撤销关闭已有连接；重新授权恢复且旧回调不能上线 | 2–3 日 |
-| P3 组件独立执行限制 | fork 新增纯 Go `hublicense`，Worker/Helper/Relay/Cleanup 增加挑战、许可更新及到期处理，同时验证 Windows 恢复记录来源、更新 IPC 和内核锁 | 独立组件拒绝无许可业务，未验证的备份不能走免许可恢复，三平台均可执行可信恢复 | 3–5 日 |
-| P4 分享许可和传播边界 | 升级 LAN 会话协议，两端许可及持有证明；覆盖口令/配对/自动重连；普通代理限制回环；scopes 动态撤销 | 无产品授权机器即便持有分享口令或旧设备凭据也不能访问；已有流到期关闭，不能降级 | 1–2 日 |
-| P5 完整验收与分发 | Windows、Linux、macOS 实机验收及双机联调，覆盖休眠、断网、重启、升级。macOS 首发打包覆盖 arm64、amd64。补齐用户自助换机和管理员操作说明 | 第 7 节用例有正式包对应证据，三平台回归完成 | 3–5 日 |
+| P3 组件独立执行限制 | fork 的 `hublicense` 与 Worker/Helper/Relay/Cleanup 许可更新、到期处理和恢复校验 | 组件权限检查与恢复验证通过，锁、gitlink、内核 HEAD 一致，Worker `protogen -check` 与 Go/JS 跨仓契约测试通过。Android 共享 Manager 默认门禁关闭，须做共享核心回归 | 3–5 日 |
+| P4 分享许可和传播边界 | LAN v1 加必需许可通道与两端持有证明，覆盖口令、配对和自动重连 | 旧版本和无许可端拒绝，既有流到期关闭，边车重建保留主进程所见序号。验证 Android 原有导入与分享路径 | 1–2 日 |
+| P5 完整验收与分发 | Windows、Linux、两种 macOS 架构正式包实机验收及双机联调 | §7 用例都有正式包证据。核对 `packaging/build-inputs.json`、桌面 `version`/`appBuild`、Android `versionCode`/`versionName` 与 `docs/README.md`，并通过 Android 锁定工具链矩阵 | 3–5 日 |
 
-建议按 P0 → P1 → P2 → P3 → P4 → P5 实施；P1 的签名字段与 P3 的验签向量同步冻结。P0–P4 尚未完成时只在内部测试，不给朋友分发称为“强制授权版”的半成品。
+建议按 P0 → P1 → P2 → P3 → P4 → P5 实施；P1 的签名字段与 P3 的验签向量同步冻结。P0–P4 的代码已在[候选版本](../review/desktop-licensing-2026-12-03.md) §1 的工作树中，但 P3 的 Android 锁定工具链矩阵与 P4 的 Android 回归尚未执行，按未完成处理；闭环前只在内部测试，不给朋友分发称为“强制授权版”的半成品。
 
 兼容和回退：新增表默认不影响其他 service；原生回环策略默认关闭；现有用户配置继续加载，授权凭据独立存储。授权服务故障可回退服务实现/迁移的增量，已分发客户端继续按有界许可失效，**不添加故障时自动免授权的回退**。客户端回退仅到仍执行授权的兼容版本；旧无授权版本不在可用回退清单。
 
@@ -319,20 +330,22 @@ Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由�
 | 把普通代理设为 0.0.0.0/局域网地址 | 受许可版策略拒绝或明确迁移回环，不变成共享入口 |
 | 时间回拨、休眠跨过许可期限、重启后载入旧许可 | 不复活许可；恢复前在线验证 |
 | 凭据库不可用/写入失败/旧配置选了文件凭据 | 不泄漏 refresh token/私钥到配置或明文 fallback；可明确进入仅本次会话模式 |
+| 退出授权与撤销中间态 | 界面显示正在撤销；Worker、Relay、助手立即停止新增业务，本地释放完成后进入 locked，重新登录可再次启动 |
 | 锁定后重新登录、切账号、换设备 | 旧运行域彻底结束，新运行可用，无重复 listener/死锁 |
 | 未授权时修复路由/DNS/系统代理或卸载 | 可以恢复本软件的变更，不影响其他 VPN/网络工具 |
 | Cleanup 收到来源不可证或目标超出范围的备份 | CLI 与任务协议均拒绝免许可恢复，可信的本机恢复记录仍可用 |
+| Android 共享核心 | 共享 `Manager` 默认不启用授权门禁；`./scripts/android.sh test --variant all`、导入与分享用例通过，桌面授权改动不改变 Android 现有行为 |
 | macOS 首发实机 | 浏览器回环登录、钥匙串、系统代理、全局 TUN、休眠恢复、Relay 与助手许可到期及网络回滚均有证据。两种架构均验证打包及其组件启动 |
 | Cleanup 变更途中失效 | 安全检查点退出、日志可恢复，不直接 Kill 导致半清理状态 |
 | 公钥轮换、组件混装、产品升级 | 兼容版本可验；未知 key/旧组件拒绝业务，不提供免授权回退 |
 
-自动化覆盖 cf-auth Node 单测、workerd/D1 原子行为、Go 验签与时钟、Manager 状态及竞态、真实子进程与 LAN 协议。提前使用测试时钟验证完整续期周期，实机使用正式参数检查 Windows、Linux、macOS 的持续连接到期与网络恢复。跨语言测试向量覆盖 JWT、ES256 证明和重放。受影响核心包目标覆盖率为 80% 以上。
+自动化覆盖 cf-auth Node 单测、workerd/D1 原子行为、Go 验签与时钟、Manager 状态及竞态、真实子进程与 LAN 协议。提前使用测试时钟验证完整续期周期，实机使用正式参数检查 Windows、Linux、macOS 的持续连接到期与网络恢复。跨语言测试向量覆盖 JWT、ES256 证明和重放。受影响核心包在双仓联调口径下（设置 `CF_AUTH_TEST_CHECKOUT`）目标覆盖率为 80% 以上；CI 单仓门禁不设该阈值（当前单仓 71.0%、联调 80.9%）。
 
-## 8. 当前验证记录
+## 8. 验证记录与同事评审
 
-- 2026-12-03 审阅时，`cf-auth` OAuth、JWKS 和服务绑定相关测试通过 43 项，workerd/D1 通过 17 项。全量 Node 单测 293 通过、1 跳过、1 失败。失败项为 `cf-auth/test/retention.test.mjs:284`，固定的 2026-07-01 样本在当前日期已超出 90 天保留窗口。
-- 2026-12-03 审阅时，aTrustHub `go run ./scripts/buildtool -development -action check` 因实际子模块检出与锁不一致失败，版本见 §1。
-- 2026-11-27 初稿记录了 IPC/组件与部分 Store、Manager 单测通过。完整 Store、VPN 回归受当时的端口监听限制影响。首发仍需按 §7 在固定内核及三平台正式包上验收。
+验证记录、三轮自测数字与同事评审步骤迁至 [review/desktop-licensing-2026-12-03.md](../review/desktop-licensing-2026-12-03.md)：候选版本见该文 §1，自测结果见 §2，评审分工与通过标准见 §3，复核补充见 §4。
+
+方案只保留可执行结论：P0–P4 的代码见该文 §1 的工作树；P3 的 Android 锁定工具链矩阵、P4 的 Android 回归与 P5 实机验收仍未闭环。
 
 ## 9. 管理员与朋友看到的结果
 
@@ -361,8 +374,8 @@ Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由�
 - fork：`third_party/zju-connect/cmd/connect-hub-worker/main.go`、`third_party/zju-connect/internal/desktop/run.go`。
 - aTrustHub 验证：`internal/store/session_secrets_test.go`、`internal/store/store_test.go`、`internal/vpn/manager_test.go`、`internal/workeripc/protocol_test.go`、`internal/components/contract_test.go`。
 - cf-auth 说明/结构：`package.json`、`docs/oidc-integration.md`、`src/index.mjs`、`src/worker.mjs`、`src/app.mjs`、`src/d1-db.mjs`。
-- cf-auth 业务：`src/oauth.mjs`、`src/oauth-client-policy.mjs`、`src/oauth-request.mjs`、`src/routes/oauth2.mjs`、`src/routes/admin/clients.mjs`、`src/routes/admin/services.mjs`、`src/services.mjs`、`src/access-governance.mjs`、`src/scopes.mjs`、`src/verify.mjs`、`src/jwks.mjs`、`src/jwt.mjs`、`src/crypto-util.mjs`，以及迁移目录的回调/绑定/令牌/设备能力定向检索。
+- cf-auth 业务：`src/oauth.mjs`、`src/oauth-client-policy.mjs`、`src/oauth-request.mjs`、`src/routes/oauth2.mjs`、`src/routes/admin/clients.mjs`、`src/routes/admin/services.mjs`、`src/services.mjs`、`src/access-governance.mjs`、`src/scopes.mjs`、`src/verify.mjs`、`src/jwks.mjs`、`src/jwt.mjs`、`src/crypto-util.mjs`、`src/desktop-licenses.mjs`、`src/routes/desktop.mjs`、`src/routes/session-desktop.mjs`、`src/routes/admin/desktop.mjs`、`src/admin-access.mjs`，以及迁移目录的回调/绑定/令牌/设备能力定向检索。
 - cf-auth 验证：`test/oauth2-standard.test.mjs`、`test/openid-client-interop.test.mjs`、`test/p1-sessions-keys-jwks.test.mjs`、`test/services.test.mjs`。
 - 范围辨识时读取的其他实现：同级 `connect-hub/README.md`、`go.mod`、`cmd/connect-hub/main.go`、`internal/ui/service.go`、`internal/app/app.go`、`reconnect.go`、`unified.go`、`capture.go`、`helperproc.go`（后四项同在 `internal/app/`），以及定向检索的 `internal/worker/server.go`、`protocol.go`、`data.go`、`data_unix.go`、`server_test.go`（后四项同在 `internal/worker/`）和 `cmd/connect-worker/main.go`、`cmd/connect-relay/main.go`、`cmd/connect-helper/main.go`、`cmd/connect-cleanup/main.go`。用户确认范围后不将其作为本次改造对象。
 - 顶层历史参考：`easy-connect/docs/implementation-plan.md`；该文档部分描述早于当前代码，未当成实现证据。
-- 执行说明：`/home/ehzyil/.codex/AGENTS.md`、`/home/ehzyil/.codex/skills/cloudflare/SKILL.md`。
+- 执行说明：仓库外的本地 agent 约定与 Cloudflare 技能文档（不随仓库分发，故不列绝对路径）。

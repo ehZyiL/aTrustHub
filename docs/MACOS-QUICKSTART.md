@@ -60,7 +60,7 @@ Connect Hub.app/
     │   ├── connect-hub              # 主程序
     │   └── core/
     │       ├── connect-hub-worker   # VPN 协议引擎（IPC v7）
-    │       └── connect-hub-relay    # 局域网分享 / 导入 / DNS-SD 边车（relay-process-v2）
+    │       └── connect-hub-relay    # 局域网分享 / 导入 / DNS-SD 边车（relay-process-v3）
     └── Resources/
         ├── icon.png                 # 图标
         └── (icon.icns 若存在)
@@ -113,6 +113,8 @@ macOS 包**不含** `connect-hub-capture`：macOS 没有「应用接管」这一
 ---
 
 ## 5. 局域网分享与自动发现（可选）
+
+启用桌面产品授权的安装包将普通 SOCKS/HTTP 代理固定在 `127.0.0.1`。启动时会提示并迁移旧局域网监听地址，保留网关配置和端口。配置无法写入时，当次运行仍限定在本机。
 
 在接入点上开启「局域网分享」后，本机只把**该接入点已授权的资源**转发给同网段同事，公网流量仍走同事自己的网络。
 同事可在发现列表选择主机，使用限时 8 位邀请码申请配对，由主机核对校验码与设备标识后批准；也可粘贴完整分享口令直接加入。完整口令含分享令牌和证书指纹，请私下传递。

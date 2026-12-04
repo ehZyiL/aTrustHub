@@ -12,13 +12,13 @@
 
 | 项 | 值 | 出处 |
 |---|---|---|
-| Worker IPC | **v7** | `internal/workeripc/protocol.go` `Version = 7` |
+| Worker IPC | **v7** | `internal/workeripc/protocol.go` `Version = 7`。授权桌面版在 `start` 前依次交换 `license_begin`、`license_challenge`、`license_grant`、`license_ready`，授权版与旧握手组合会拒绝业务启动 |
 | Windows 提权助手 | **v7** | `internal/wincapture/protocol.go` `ProtocolVersion = 7` |
 | Linux 提权助手 | **v11** | `internal/capture/protocol_linux.go` `ProtocolVersion = 11` |
-| 局域网分享协议 | **v1** | `internal/relay/protocol.go` `ProtocolVersion = 1` |
-| 局域网分享边车 | **v2** | `internal/relay/process/process.go` `ProtocolVersion = "relay-process-v2"`（新增应用接管 mapped-DNS 通道） |
+| 局域网分享协议 | **v1** | `internal/relay/protocol.go` `ProtocolVersion = 1`。桌面授权版在 `internal/relay/peer_license.go` 额外要求 `/v3/runtime-license` 与 `Hub-Runtime-Channel` |
+| 局域网分享边车 | **v3** | `internal/relay/process/process.go` `ProtocolVersion = "relay-process-v3"`（本地许可握手、续期及暂停） |
 | 局域网发现草案 | **v1** | `internal/relay/discovery/contract/types.go` `DraftVersion = 1` |
-| 清理器（仅 Windows） | **v2** + 能力 `cleanup-task-v1` | `cmd/app-cleanup/main.go` `ProtocolVersion = 2` |
+| 清理器（仅 Windows） | **v3** + 能力 `cleanup-task-v2` | `cmd/app-cleanup/main.go` `ProtocolVersion = 3` |
 | Hub 模块 | `GO 1.27.3`（构建锁 **1.27.4**） | `go.mod` 的 `go` 指令与 `packaging/build-inputs.json` 的 `go` |
 | Android 工具链 | minSdk **29** / compile+target **36** / build-tools **36.0.0** / JDK **17** / Gradle **8.13** / AGP **8.13.2** / Kotlin **2.2.21** | `packaging/build-inputs.json` 的 `android` 对象；Gradle 读同一份锁 |
 | 应用构建标识 | 桌面 `0.2.2`；Android `0.2.2`（versionCode `2`） | `internal/desktop/app.go` `version`/`appBuild`；`android/app/build.gradle.kts` `versionCode`/`versionName` |
@@ -58,6 +58,7 @@ docs/
 │   ├── errata.md        旧文档勘误 —— 回答“旧说法哪里不对”
 │   ├── android-usability-review-2026-11-29.md   Android 三轮代码/规格审查与修复
 │   ├── android-device-validation-2026-11-29.md  Android 真机回归与实网验收状态
+│   ├── desktop-licensing-2026-12-03.md         桌面强制许可的候选版本、自测与评审步骤
 │   └── android-lan-sharing-2026-11-29.md        Android 分享 T01–T08 实施与待实机清单
 ├── plans/               方案与阶段记录 —— 回答“接下来怎么改、如何验收”
 │   ├── component-boundaries-2026-11-26.md  项目结构与可选组件重构方案
@@ -96,6 +97,7 @@ docs/
 | [design/lan-relay-discovery-2026-11-24.md](design/lan-relay-discovery-2026-11-24.md) | 自动发现的后端选型、DNS-SD 协议 v1、缓存上限、发布/浏览生命周期与验收用例；§19.1 为桌面专项记录，跨 Android 链路另见后续记录 |
 | [review/errata.md](review/errata.md) | 旧文档哪些说法与代码不符、错在哪 |
 | [review/desktop-quickstart-review-2026-12-02.md](review/desktop-quickstart-review-2026-12-02.md) | 三份桌面手册逐项审查、Linux 单点登录修复、实测范围与待验条件 |
+| [review/desktop-licensing-2026-12-03.md](review/desktop-licensing-2026-12-03.md) | 桌面强制许可的双仓候选版本、三轮自测数字、同事评审步骤与复核补充 |
 | [review/android-usability-review-2026-11-29.md](review/android-usability-review-2026-11-29.md) | Android 三轮审查（Standards/Spec）、数据与设备边界、收尾验证 |
 | [review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md) | Android 真机回归 31+1 项、覆盖安装数据一致性、实网验收未通过的原因 |
 | [review/android-lan-sharing-2026-11-29.md](review/android-lan-sharing-2026-11-29.md) | Android 局域网分享实施落点、门禁结果、设备验收（主机/接收端/Doze）与未验证清单 |
@@ -130,7 +132,7 @@ docs/
 | [plans/p6-lan-desktop-followup-2026-11-27.md](plans/p6-lan-desktop-followup-2026-11-27.md) | LAN 页面、生命周期、网卡与历史保护职责及依赖检查 |
 | [plans/p6-resource-validation-2026-11-27.md](plans/p6-resource-validation-2026-11-27.md) | 当前版本配套构建、三轮空闲与十轮启停资源复测及限制 |
 | [plans/p2-contracts-2026-11-26.md](plans/p2-contracts-2026-11-26.md) / [p3-cleanup](plans/p3-cleanup-2026-11-26.md) / [p4-kernel](plans/p4-kernel-2026-11-26.md) | 契约单源化、清理任务边界、内核提交与固定输入 |
-| [plans/desktop-licensing-2026-11-27.md](plans/desktop-licensing-2026-11-27.md) | 桌面强制许可（cf-auth）方案，未实施 |
+| [plans/desktop-licensing-2026-11-27.md](plans/desktop-licensing-2026-11-27.md) | 桌面强制许可（cf-auth）方案：两仓工作树待评审，P3/P5 未闭环，验证记录见 [review/](review/desktop-licensing-2026-12-03.md) |
 | [plans/lan-invitation-pairing-2026-11-27.md](plans/lan-invitation-pairing-2026-11-27.md) / [fixes](plans/lan-invitation-pairing-fixes-2026-11-27.md) | 邀请配对（口令/PAKE）方案与修复轮 |
 | [plans/fix-relay-import-2026-11-27.md](plans/fix-relay-import-2026-11-27.md) | 导入分享连接的取消/清理与 UI 卡顿修复 |
 | [plans/share-lifecycle-worktree-validation-2026-11-27.md](plans/share-lifecycle-worktree-validation-2026-11-27.md) | 隔离工作树上的分享生命周期探针与启动锁结论 |

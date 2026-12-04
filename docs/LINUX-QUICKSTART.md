@@ -48,7 +48,7 @@ connect-hub-linux-amd64/
 ├── core/
 │   ├── connect-hub-worker     # VPN 协议引擎 (IPC v7)
 │   ├── connect-hub-capture    # 提权助手 (IPC v11；安装后位于 /usr/local/libexec/)
-│   └── connect-hub-relay      # 局域网分享/导入/DNS-SD 边车 (relay-process-v2)
+│   └── connect-hub-relay      # 局域网分享/导入/DNS-SD 边车 (relay-process-v3)
 ├── connect-hub-capture@.service / connect-hub-capture@.socket   # 服务与按需启动的套接字单元
 ├── install-capture-helper.sh / uninstall-capture-helper.sh
 ├── test-worker.sh             # 打包时自检 Worker 的脚本，可手动复跑
@@ -157,6 +157,8 @@ Connect Hub 支持同时登录多个不同单位的网关，代码层面支持�
 ---
 
 ## 7. 局域网分享与自动发现（可选）
+
+启用桌面产品授权的安装包将普通 SOCKS/HTTP 代理固定在 `127.0.0.1`。启动时会提示并迁移旧局域网监听地址，保留网关配置和端口。配置无法写入时，当次运行仍限定在本机。
 
 在某个接入点上开启「局域网分享」后，本机会把**该接入点已授权的资源**转发给同网段同事；
 公网流量仍走同事自己的网络。分享由随包的 `core/connect-hub-relay` 承担，Hub 按需拉起、空闲后自行退出。

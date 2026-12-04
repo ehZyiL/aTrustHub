@@ -222,7 +222,7 @@ bash scripts/build.sh -development
 ```
 
 入口统一生成图标、Hub、Worker 与对应平台组件，输出模块清单及构建清单。
-正式打包不加 `-development`，要求产品和内核都干净；开发模式仅允许产品未提交修改。
+正式打包不加 `-development`，要求产品和内核都干净，并通过 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 指定公开的桌面授权构建配置（issuer、client ID、构建号和许可验签公钥）；缺少配置时构建器拒绝生成正式桌面二进制。开发模式仅允许产品未提交修改，可省略配置用于不具备许可的本地调试包。
 外部 `-worker` / `ZJU_CONNECT_ROOT` 路径会被拒绝，避免只更换 Worker。
 构建也会生成 `core/connect-hub-relay(.exe)`。它承载 LAN 分享、导入连接和 DNS-SD 发现；Hub 在任务开始时按需启动，空闲后退出。开发时可以将 `EASYCONNECT_RELAY` 指向另一个 relay 可执行文件进行组件协议联调。
 
@@ -330,9 +330,10 @@ env GOWORK=off go run ./internal/workeripc/cmd/protogen -check \
 # 校验 Linux 助手协议版本 (当前预期为 11)
 ./core/connect-hub-capture --protocol-version
 
-# 校验 Windows 清理 CLI：协议 v2 + 任务能力 cleanup-task-v1
+# 校验 Windows 清理 CLI：协议 v3 + 任务能力 cleanup-task-v2
 ./core/connect-hub-cleanup.exe --protocol-version
 ./core/connect-hub-cleanup.exe --task-capability
+./core/connect-hub-cleanup.exe --authorization-required
 
 # Relay 子进程协议
 ./core/connect-hub-relay --protocol-version
@@ -340,7 +341,7 @@ env GOWORK=off go run ./internal/workeripc/cmd/protogen -check \
 
 分享服务端与导入连接各自启动 relay 子进程；DNS-SD 发布和浏览共享一个按需子进程。Hub 仍拥有 VPN 会话和资源授权，relay 通过带临时令牌的 loopback 通道请求严格拨号与内部 DNS；数据流使用独立 TCP 通道。不得为恢复可用性回退到本机直连。
 
-relay 边车协议为 `relay-process-v2`（新增应用接管的 mapped-DNS 通道）：Hub 与 `core/connect-hub-relay` 必须来自同一次构建/安装；旧边车会被拒绝并提示重新安装完整程序，而不是静默降级。
+Relay 边车协议 `relay-process-v3` 增加本地许可握手、续期及暂停。正式包还会核验 Relay 已嵌入许可信任配置；Hub 与 `core/connect-hub-relay` 必须来自同一次构建。遇到旧边车时，Hub 会提示重新安装完整程序。
 
 ### 7.4 需要手动入口的集成测试
 
@@ -397,7 +398,7 @@ bash ./scripts/package-linux.sh
 产物存放于 `aTrustHub/build/`：
 - `connect-hub-linux-amd64.tar.gz`：包含主程序、`core/`（Worker / 抓包助手 / relay 边车）、多分辨率图标、`connect-hub-capture@.service`、`connect-hub-capture@.socket` 与安装/卸载脚本。
 
-打包时会自动校验组件协议（capture 必须是 11、relay 必须是 `relay-process-v2`），并跑
+打包时会自动校验组件协议（capture 必须是 11、relay 必须是 `relay-process-v3`），并跑
 `test-worker.sh` 确认 Worker 能拒绝非法配置。
 
 ### 8.3 macOS 打包 (`package-mac.sh`)

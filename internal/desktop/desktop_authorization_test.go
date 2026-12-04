@@ -195,3 +195,29 @@ func TestTerminalDesktopErrorStopsAutoRetry(t *testing.T) {
 		t.Fatal("pending device stopped polling for approval")
 	}
 }
+
+// 服务端永久拒绝旧密钥时（撤销、密钥已属于其他账号），界面必须给出「重置此设备
+// 身份」；其它失败状态不能摆这个按钮，避免用户一慌就换身份、白丢一个名额。
+func TestResetDeviceOfferedOnlyWhenKeyIsRejected(t *testing.T) {
+	revoked := desktopDeviceView(desktopAuthResult{device: license.DesktopDevice{State: "revoked"}}, true)
+	if !revoked.canResetDevice {
+		t.Fatal("revoked device did not offer a reset")
+	}
+	owned := desktopDeviceView(desktopAuthResult{
+		err: &license.DesktopAPIError{Status: 409, Code: "desktop_device_owned"},
+	}, true)
+	if !owned.canResetDevice {
+		t.Fatal("device key owned by another account did not offer a reset")
+	}
+	for _, result := range []desktopAuthResult{
+		{device: license.DesktopDevice{State: "pending", RequestCode: "ABCDEF12"}},
+		{device: license.DesktopDevice{State: "unbound"}},
+		{device: license.DesktopDevice{State: "approved", BindingGeneration: 1}},
+		{err: &license.DesktopAPIError{Status: 403, Code: "desktop_device_limit"}},
+		{err: &license.DesktopAPIError{Status: 503, Code: "desktop_signer_unavailable"}},
+	} {
+		if view := desktopDeviceView(result, true); view.canResetDevice {
+			t.Fatalf("reset offered for %q / %v", result.device.State, result.err)
+		}
+	}
+}

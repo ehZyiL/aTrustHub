@@ -30,6 +30,9 @@ const (
 	desktopAuthLogin desktopAuthAction = iota
 	desktopAuthRetry
 	desktopAuthSignOut
+	// desktopAuthResetDevice 删除本机设备密钥并重新登记，用于服务端永久拒绝
+	// 旧密钥（revoked、或密钥已属于另一个账号）的恢复路径。
+	desktopAuthResetDevice
 )
 
 type desktopAuthView struct {
@@ -48,6 +51,9 @@ type desktopAuthView struct {
 	// 错误不会自己恢复，必须等用户去网页处理，自动重试只会空转（每次都要重新
 	// 登记设备）。手动「检查授权」按钮仍然可用。
 	autoRetry bool
+	// canResetDevice 只在服务端永久拒绝本机设备密钥时出现：撤销（revoked）与
+	// 密钥属于其他账号（desktop_device_owned）。重置会换一把新密钥重新申请。
+	canResetDevice bool
 }
 
 type desktopAuthorization struct {
@@ -262,6 +268,20 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				if pending == nil && view.canRetry && run == nil && !time.Now().Before(retryAfter) {
 					start(false, false)
 				}
+			case desktopAuthResetDevice:
+				if pending != nil || identity == nil || run != nil {
+					continue
+				}
+				if err := identity.ForgetDevice(); err != nil {
+					view.message = "无法删除本机的设备身份。请确认系统凭据库已解锁后重试。"
+					view.diagnostic, view.canResetDevice = true, true
+					publish()
+					continue
+				}
+				view.message, view.requestCode = "正在用新的设备身份重新提交申请…", ""
+				view.canResetDevice = false
+				publish()
+				start(false, false)
 			case desktopAuthSignOut:
 				if !view.canSignOut {
 					continue
@@ -351,13 +371,19 @@ func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView 
 		view.message = desktopAuthError(result.err)
 		view.diagnostic = true
 		view.autoRetry = retryableDesktopError(result.err)
+		var response *license.DesktopAPIError
+		if errors.As(result.err, &response) && response.Code == "desktop_device_owned" {
+			view.message = "此设备的密钥已属于另一个账号。可点『重置此设备身份』重新申请，或换回原账号登录。"
+			view.canResetDevice = true
+		}
 		view.canLogin = !signedIn || errors.Is(result.err, license.ErrOAuthRefresh) || errors.Is(result.err, license.ErrOAuthRefreshUncertain)
 	case result.device.State == "pending":
 		view.message = "此设备等待审批。到网页个人中心用申请码换绑，或等管理员批准后自动继续。"
 	case result.device.State == "unbound":
 		view.message = "此设备已解绑。点『检查授权』重新提交申请，然后到网页个人中心用申请码确认。"
 	case result.device.State == "revoked":
-		view.message = "此设备的授权已被撤销。请联系管理员。"
+		view.message = "此设备的授权已被撤销。可点『重置此设备身份』用新的设备身份重新申请，或联系管理员解除撤销。"
+		view.canResetDevice = true
 	default:
 		view.message = "正在检查运行许可…"
 	}

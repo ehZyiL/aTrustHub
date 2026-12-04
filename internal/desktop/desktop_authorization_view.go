@@ -37,6 +37,7 @@ func (a *app) desktopAuthPage(c *ui.Context) {
 				a.desktopAuthActions(c, view)
 			})
 		})
+		a.desktopResetView(c)
 		// 数据目录里的 app.log / stderr.log 是这张页面唯一能给的排查手段。
 		// 它只在真出错时出现，正常登录与待审批流程不摆这个按钮。
 		if view.diagnostic || view.pendingSave {
@@ -65,8 +66,45 @@ func (a *app) desktopAuthActions(c *ui.Context, view desktopAuthView) {
 				a.toast = "无法打开授权网站。"
 			}
 		}
+		if view.canResetDevice && ui.Button(c, "重置此设备身份").Clicked() {
+			a.desktopResetAsk = true
+		}
 		if view.canSignOut && ui.Button(c, "退出授权").Clicked() {
 			a.desktopAuth.submit(desktopAuthSignOut)
 		}
 	})
+}
+
+// desktopResetView 确认「重置此设备身份」。服务端撤销设备或密钥已属于其他账号时
+// 旧密钥不会自己恢复，重置是本机唯一的自助出路：删掉设备密钥后重新登记，服务端
+// 会把它当成一台新设备（名额未满时自动批准）。
+func (a *app) desktopResetView(c *ui.Context) {
+	if !a.desktopResetAsk {
+		return
+	}
+	t := c.Theme()
+	open := a.desktopResetAsk
+	ui.Modal(c, &open, func() {
+		ui.Column(c).Width(dialogNarrow).Gap(10).Children(func() {
+			dialogHeader(c, "重置此设备身份？",
+				"本机会删除当前的设备密钥并重新提交申请，服务端会把它当成一台新设备。")
+			ui.Text(c, "旧的设备记录仍留在服务端：如果它占着名额，请到网页「我的设备」解绑；"+
+				"名额未满时会自动批准，否则需要管理员审批。").
+				FontSize(11).TextColor(t.TextMuted).Wrap()
+			dialogFooter(c, func() {
+				ui.Row(c).Grow(1)
+				if ui.Button(c, "取消").FontSize(11).Clicked() {
+					a.desktopResetAsk = false
+				}
+				if ui.Button(c, "确认重置").FontSize(11).Background(t.Danger).
+					TextColor(t.AccentText).Clicked() {
+					a.desktopResetAsk = false
+					a.desktopAuth.submit(desktopAuthResetDevice)
+				}
+			})
+		})
+	})
+	if !open {
+		a.desktopResetAsk = false
+	}
 }

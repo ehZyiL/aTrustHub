@@ -140,6 +140,24 @@ func (identity *DesktopIdentity) forgetLocked() error {
 	return nil
 }
 
+// ForgetDevice 删除本机的设备密钥，让下一次登记生成新的设备身份。用于服务端
+// 永久拒绝旧密钥的情况（设备被撤销，或同一把密钥已属于另一个账号）——这两类
+// 错误不会随时间恢复，用户唯一的自助出路就是换一个设备身份。
+func (identity *DesktopIdentity) ForgetDevice() error {
+	identity.mu.Lock()
+	defer identity.mu.Unlock()
+	subject := identity.credentials.Subject
+	if subject == "" {
+		return ErrOAuthIdentity
+	}
+	digest := sha256.Sum256([]byte(subject))
+	keyID := identity.prefix + "/device/" + hex.EncodeToString(digest[:])
+	if err := identity.backend.Delete(keyID); err != nil && !errors.Is(err, store.ErrSecretNotFound) {
+		return ErrDesktopIdentityStore
+	}
+	return nil
+}
+
 func (identity *DesktopIdentity) DeviceKey(subject string) (*ecdsa.PrivateKey, error) {
 	identity.mu.Lock()
 	defer identity.mu.Unlock()

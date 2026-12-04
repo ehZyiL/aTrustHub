@@ -180,6 +180,9 @@ type app struct {
 	logoutAsk string
 	// quitAsk shows the confirmation before the app really exits.
 	quitAsk bool
+	// desktopResetAsk shows the confirmation before this machine throws away
+	// its device identity and re-applies with a new one.
+	desktopResetAsk bool
 	// update holds the newer release found at startup, if any.
 	update *updateInfo
 	// tunPoints is the online-point snapshot the helper was started with.

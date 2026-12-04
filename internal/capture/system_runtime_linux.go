@@ -74,6 +74,14 @@ func chooseSystemSource(state kernelState) (netip.Addr, error) {
 	return netip.Addr{}, errors.New("capture: no free system TUN source address")
 }
 
+// systemRuntimeLifetime 把「一次 RPC 的 ctx」变成「一个 system TUN 租约的 ctx」：
+// 保留值（许可 guard 通过 captureGuardKey 放在里面），去掉请求的取消与超时。
+// 用 systemControl 的请求 ctx 直接 WithCancel，RPC 一返回就会把刚建好的运行时
+// 连同 packetstack 一起取消，下一次 system_ping 的 verify 会报 net.ErrClosed。
+func systemRuntimeLifetime(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.WithoutCancel(ctx))
+}
+
 func newSystemRuntime(ctx context.Context, run commandFunc, path, owner string, c SystemConfig, kernel kernelState, reservations map[string]int64) (*systemRuntime, error) {
 	for _, rule := range kernel.rules {
 		if mark, present := number(rule["fwmark"]); present && mark == 0 {
@@ -95,7 +103,9 @@ func newSystemRuntime(ctx context.Context, run commandFunc, path, owner string, 
 	if err != nil {
 		return nil, err
 	}
-	life, cancel := context.WithCancel(ctx)
+	// 生命周期不能挂在请求 ctx 上（见 systemRuntimeLifetime），否则第一次
+	// system_ping 就会把刚建好的 TUN 拆掉。
+	life, cancel := systemRuntimeLifetime(ctx)
 	r := &systemRuntime{owner: owner, run: run, path: path, upstream: c.Upstream, dnsAddr: c.DNSAddress, dial: dialer,
 		ctx: life, cancel: cancel, routes: map[netip.Prefix]bool{}, pools: map[string]*systemPool{}, slots: make(chan struct{}, 512),
 		journal: systemJournal{Routes: systemRoutes{routingAllocation: allocation, ID: randomID(), Source: source}, Pools: reservations}}

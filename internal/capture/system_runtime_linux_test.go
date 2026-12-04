@@ -12,6 +12,7 @@ import (
 
 	"github.com/ehzyil/connect-hub/internal/netpolicy"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
+	"github.com/mythologyli/zju-connect/hublicense"
 )
 
 func TestSystemRequiredDNSPoolRejectsBeforeChangingExistingRoutes(t *testing.T) {
@@ -153,5 +154,26 @@ func TestSystemInstallRollbackRemovesOnlyAddedRoutes(t *testing.T) {
 		}}
 	if err := r.install(context.Background(), map[netip.Prefix]bool{prefix: true}, nil); err == nil || len(operations) != 3 || !strings.Contains(operations[2], "route del "+prefix.String()) {
 		t.Fatal("failed route transaction did not roll back", operations, err)
+	}
+}
+
+// 一次 system_start 的请求 ctx 带 22 秒超时，RPC 返回即取消。运行时的生命周期
+// 必须比它长，否则刚建好的 system TUN 会在第一次 system_ping 时被 verify 判定
+// 为已关闭并自我拆掉；同时许可 guard 仍要从 ctx 里继承下来。
+func TestSystemRuntimeLifetimeOutlivesRequest(t *testing.T) {
+	guard := &hublicense.Guard{}
+	request, cancelRequest := context.WithCancel(context.WithValue(context.Background(), captureGuardKey{}, guard))
+	life, stop := systemRuntimeLifetime(request)
+	defer stop()
+	cancelRequest()
+	if err := life.Err(); err != nil {
+		t.Fatalf("runtime lifetime followed the request context: %v", err)
+	}
+	if life.Value(captureGuardKey{}) != guard {
+		t.Fatal("runtime lifetime dropped the license guard")
+	}
+	stop()
+	if err := life.Err(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stop did not cancel the runtime lifetime: %v", err)
 	}
 }

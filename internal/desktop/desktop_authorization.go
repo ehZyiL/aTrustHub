@@ -378,6 +378,10 @@ func desktopAuthError(err error) string {
 			return "此设备已有运行会话。请退出旧实例，或到网页「我的设备」查看到期时间。若旧实例已异常退出，可联系管理员结束会话，再到网页恢复设备。"
 		case "desktop_pending_limit":
 			return "待审批的设备申请过多。请先在网页「我的设备」处理已有申请，或联系管理员。"
+		case "desktop_device_limit":
+			return "此账号的桌面设备名额已满。请到网页个人中心解绑一台旧设备，或联系管理员提高额度。"
+		case "desktop_policy_disabled":
+			return "此账号的桌面设备策略已停用。请联系管理员。"
 		}
 		switch response.Status {
 		case http.StatusForbidden:

@@ -52,7 +52,7 @@
 | OAuth scopes | `openid profile email offline_access`；按现有 consent 规则明确授予 |
 | 产品权限 | service scopes：`desktop.use`、`relay.share`、`relay.join`、`cleanup.run`；默认只发 `desktop.use` |
 | 授权期限 | 可配置永久或到期日；免费与是否可撤销无关 |
-| 设备 | 每账号最多 2 台已绑定设备（`cf-auth/src/routes/session-desktop.mjs` 在没有策略记录时取 `max_devices` = 2，管理端可按用户覆盖）。首次启用某个名额由管理员批准。以后每次在 cf-auth 网页端解绑，都释放该名额用于换绑一台设备 |
+| 设备 | 每账号最多 2 台已绑定设备（无策略记录时 `max_devices` 取 2，管理端可按用户覆盖）。`DESKTOP_AUTO_APPROVE=1` 时名额未满即自动批准并占名额（用户自助解绑后重新登记也走这条路），名额已满返回 `desktop_device_limit`；未设置时保持管理员审批，第 3 台设备仍需人工处理。解绑总是释放名额 |
 | 同时运行 | 每台设备最多 1 个 Hub 运行实例；同一 Hub 的多个网关 Worker 共用许可，不额外占设备名额 |
 | 首次及重启 | 必须在线取得本次运行许可；磁盘缓存不提供离线启动能力 |
 | 运行许可 | 签名许可最长 70 分钟，受本次各功能的授权截止点约束 |
@@ -170,6 +170,7 @@ sequenceDiagram
 | `desktop_service_denied` / `desktop_policy_disabled` / `desktop_feature_denied` / `desktop_license_expired` | 账号未绑定桌面 service；设备策略关闭；缺少所需 feature；feature 授权已到期 |
 | `desktop_device_unapproved` / `desktop_device_paused` / `desktop_device_owned` / `desktop_device_not_found` | 设备未批准；被踢出后暂停；设备公钥已被其他账号登记；设备不存在 |
 | `desktop_pending_limit` | 待审批设备超过 `DESKTOP_MAX_PENDING_DEVICES`（默认 8） |
+| `desktop_device_limit` | `DESKTOP_AUTO_APPROVE=1` 且名额已满。设备仍记为 `pending`，管理员提高额度后可批准 |
 | `desktop_challenge_invalid` / `desktop_challenge_replayed` / `desktop_invalid_proof` / `desktop_invalid_action` | 挑战过期或已被消费、动作不符、持有证明验签失败 |
 | `desktop_binding_invalid` / `desktop_binding_stale` / `desktop_run_occupied` / `desktop_run_stale` / `desktop_run_expired` | 绑定代次无效或已变；该设备已有活动运行会话；run 身份不符或会话已过期 |
 | `desktop_operation_stale` / `desktop_operation_corrupt` | 同一 `operation_id` 的请求摘要或权限已变；保存的许可无法解析 |
@@ -327,6 +328,8 @@ Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由�
 | 登录有效但无 service 或无 `desktop.use` | 拒绝运行；界面与后端结果一致 |
 | 新设备/第 3 台设备/并发设备批准 | 没有已释放的名额时需审批，额度原子生效 |
 | 网页解绑及换机，包括旧机器离线、重复解绑和并发换绑 | 仅本人可解绑并使用释放的名额。旧设备不能再取得许可，网页显示已签发许可的截止时间。竞争同一名额仅允许一个成功，旧解绑重试不影响新绑定 |
+| 用户自助解绑后重新登记 | `DESKTOP_AUTO_APPROVE=1` 时自动占用释放的名额并直接回到 active，全程无需管理员；关闭开关时回到待审批 |
+| 名额已满再登记新设备 | 直接返回 `desktop_device_limit`，界面显示名额已满并提示先解绑旧设备，而不是无限等待审批 |
 | 改设备名称、换网卡、重装应用、重装系统、切换 OS 用户 | 凭据库保留同一设备私钥时仍识别同一设备。私钥丢失或不可用时引导用户自助换绑，申请失败不占名额 |
 | 复制安装包、config、许可 JSON 到另一机器 | 仍需账号、设备批准和对应私钥；复制普通文件不产生授权 |
 | 直接启动 Worker/Relay/Capture/Cleanup | 缺许可或持有证明拒绝业务；恢复模式仅允许既有恢复 |

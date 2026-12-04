@@ -369,8 +369,14 @@ func (run *DesktopRun) applyLease(clockEpoch uint64, token string, claims Deskto
 	return err
 }
 
+// releaseNeedsRefresh 判断释放失败是否只是访问令牌过期：退出时应用常常已经闲置
+// 超过访问令牌的 15 分钟有效期。
+func releaseNeedsRefresh(err error) bool {
+	var response *DesktopAPIError
+	return errors.As(err, &response) && response.Status == http.StatusUnauthorized
+}
+
 func (run *DesktopRun) Close(ctx context.Context) error {
-	run.Lock()
 	run.network.Lock()
 	defer run.network.Unlock()
 	if ctx.Err() != nil {
@@ -378,15 +384,41 @@ func (run *DesktopRun) Close(ctx context.Context) error {
 	}
 	credentials := run.identity.Current()
 	if credentials.Subject != run.subject || credentials.AccessToken == "" {
+		run.lockAfterRelease(false)
 		return nil
 	}
 	operation, err := desktopRandomID()
 	if err != nil {
+		run.lockAfterRelease(false)
 		return ErrDesktopRuntime
 	}
 	request := run.request
 	request.OperationID = operation
-	return run.identity.client.ReleaseDesktopLease(ctx, credentials, request)
+	releaseErr := run.identity.client.ReleaseDesktopLease(ctx, credentials, request)
+	if releaseNeedsRefresh(releaseErr) {
+		// 退出时应用常常已经闲置超过访问令牌的 15 分钟有效期：不刷新就 401，
+		// 会话会一直留到 leased_until，下次启动变「此设备已有运行会话」。
+		if refreshed, refreshErr := run.refresh(ctx, credentials); refreshErr == nil {
+			releaseErr = run.identity.client.ReleaseDesktopLease(ctx, refreshed, request)
+		}
+	}
+	run.lockAfterRelease(releaseErr == nil)
+	return releaseErr
+}
+
+// lockAfterRelease 在释放之后收尾：无论成功与否都锁住运行，但只有真正释放成功
+// 才丢弃本地许可缓存——失败时留着，下一次启动才能认出「这是本机上一次的会话」
+// 并自动接管。
+func (run *DesktopRun) lockAfterRelease(released bool) {
+	run.cancel()
+	run.mu.Lock()
+	run.phase = DesktopRunLocked
+	run.deadline = time.Time{}
+	run.token = ""
+	run.mu.Unlock()
+	if released {
+		run.identity.clearLease()
+	}
 }
 
 func (run *DesktopRun) Lock() {

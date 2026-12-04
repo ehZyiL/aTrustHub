@@ -2,8 +2,13 @@ package license
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
+	"github.com/ehzyil/connect-hub/internal/store"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -288,5 +293,63 @@ func TestRenewalSchedule(t *testing.T) {
 			}
 			scenario.check(t, *now, run.View().NextAttempt)
 		})
+	}
+}
+
+// 释放失败（例如访问令牌过期返回 401）时不能丢掉本地许可缓存：下一次启动要靠它
+// 认出「这是本机上一次的会话」并自动接管。
+func TestFailedReleaseKeepsLeaseCacheForAutoTakeover(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"boom"}`, http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	deviceKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, deviceJKT, err := desktopDeviceKey(deviceKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := &DesktopIdentity{
+		backend: store.NewMemorySecrets(), prefix: "test/close",
+		credentials: OAuthCredentials{Subject: "account", AccessToken: "token"},
+		client:      &OAuthClient{issuer: server.URL, clientID: "desktop-client", http: server.Client()},
+	}
+	identity.saveLease(cachedLease{RunID: "00000000-0000-4000-8000-00000000000c", DeviceJKT: deviceJKT})
+	device := DesktopDevice{
+		ID: "00000000-0000-4000-8000-000000000001", State: "approved",
+		DeviceJKT: deviceJKT, BindingGeneration: 1,
+	}
+	run, err := NewDesktopRun(identity, &hublicense.Trust{}, device, deviceKey, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Close(t.Context()); err == nil {
+		t.Fatal("close reported success against a failing server")
+	}
+	if cached, ok := identity.loadLease(); !ok || cached.RunID != "00000000-0000-4000-8000-00000000000c" {
+		t.Fatalf("lease cache dropped on failed release: %+v %v", cached, ok)
+	}
+	if run.View().State != DesktopRunLocked {
+		t.Fatalf("run stayed %s after close", run.View().State)
+	}
+}
+
+// 只有 401 才值得刷新后重试；其他失败（409/500）刷新也解决不了。
+func TestReleaseNeedsRefreshOnlyForExpiredToken(t *testing.T) {
+	if !releaseNeedsRefresh(&DesktopAPIError{Status: http.StatusUnauthorized, Code: "invalid_token"}) {
+		t.Fatal("401 must trigger a refresh")
+	}
+	for _, err := range []error{
+		nil,
+		&DesktopAPIError{Status: http.StatusConflict, Code: "desktop_run_stale"},
+		&DesktopAPIError{Status: http.StatusInternalServerError},
+		ErrDesktopRuntime,
+	} {
+		if releaseNeedsRefresh(err) {
+			t.Fatalf("%v should not refresh", err)
+		}
 	}
 }

@@ -104,7 +104,9 @@ func (client *OAuthClient) Login(ctx context.Context, openBrowser func(context.C
 }
 
 func (client *OAuthClient) exchange(ctx context.Context, transaction AuthorizationCode) (OAuthCredentials, error) {
-	ctx, cancel := context.WithTimeout(ctx, oauthHTTPBudget)
+	// 登录是用户手动触发的一次性动作，慢链路上不该 10 秒就判失败：
+	// 失败一次就要重走浏览器流程。
+	ctx, cancel := context.WithTimeout(ctx, oauthFlowBudget)
 	defer cancel()
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
@@ -133,7 +135,8 @@ func (client *OAuthClient) refresh(ctx context.Context, previous OAuthCredential
 	if previous.Subject == "" || previous.RefreshToken == "" {
 		return OAuthCredentials{}, ErrOAuthRefresh
 	}
-	ctx, cancel := context.WithTimeout(ctx, oauthHTTPBudget)
+	// 刷新超时会被判成「轮换结果未知」，代价是让用户重新登录一次，所以给足时间。
+	ctx, cancel := context.WithTimeout(ctx, oauthFlowBudget)
 	defer cancel()
 	form := url.Values{
 		"grant_type":    {"refresh_token"},

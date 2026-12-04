@@ -624,8 +624,9 @@ func desktopAuthError(err error) string {
 	case errors.Is(err, license.ErrDesktopIdentityStore), errors.Is(err, store.ErrSecretNotPersisted):
 		return "无法保存授权凭据。请确认系统凭据库已解锁。"
 	case errors.Is(err, context.DeadlineExceeded):
-		// 跨区链路慢很常见：说清楚是超时并会自动重试，别让人以为要一直手点。
-		return "与授权服务器的通信超时（网络较慢或服务端响应慢），稍后会自动重试。"
+		// 跨区链路慢、或刚断开 VPN 后系统代理/虚拟网卡还没恢复，都会表现成超时。
+		// 说清楚并说明会自动重试，别让人以为要一直手点。
+		return "与授权服务器的通信超时（网络较慢，或刚断开 VPN 后系统代理/虚拟网卡尚未恢复），稍后会自动重试。"
 	case errors.Is(err, license.ErrDesktopLicense):
 		// 验签、issuer 或 claims 与本机配置对不上。这不是网络问题，把「请检查
 		// 网络连接」换成能指向根本原因的文案，否则只会让人反复重试。

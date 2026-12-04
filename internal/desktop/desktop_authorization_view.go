@@ -38,18 +38,6 @@ func (a *app) desktopAuthPage(c *ui.Context) {
 			})
 		})
 		a.desktopResetView(c)
-		// 数据目录里的 app.log / stderr.log 是这张页面唯一能给的排查手段。
-		// 它只在真出错时出现，正常登录与待审批流程不摆这个按钮。
-		if view.diagnostic || view.pendingSave {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Grow(1)
-				if ui.Button(c, "打开数据目录看日志").FontSize(11).Clicked() {
-					if err := mygo.Shell.OpenPath(a.dir); err != nil {
-						a.toast = "无法打开数据目录。"
-					}
-				}
-			})
-		}
 	})
 }
 

@@ -124,13 +124,13 @@ func TestDesktopAuthorizationCancelsBrowserLogin(t *testing.T) {
 }
 
 // 授权页是未授权时唯一的窗口内容：换行、页脚和卡片在小窗口里也不能越界，
-// 否则「退出应用」或「打开数据目录」会被裁掉，用户连退路都没有。
+// 否则「退出应用」会被裁掉，用户连退路都没有。
 func TestDesktopAuthPageFitsWindow(t *testing.T) {
 	a := &app{dir: t.TempDir(), desktopAuth: newDesktopAuthorization("invalid-embedded-config", nil)}
 	for _, size := range []struct{ w, h int }{{720, 520}, {880, 560}, {1180, 820}} {
 		tt := ui.NewTester(a.view, size.w, size.h)
 		tt.Frame()
-		for _, label := range []string{"桌面授权", "退出应用", "打开数据目录看日志"} {
+		for _, label := range []string{"桌面授权", "退出应用"} {
 			r, ok := tt.Find(label)
 			if !ok {
 				t.Fatalf("%dx%d: 找不到 %q", size.w, size.h, label)
@@ -145,24 +145,21 @@ func TestDesktopAuthPageFitsWindow(t *testing.T) {
 	}
 }
 
-// 打开数据目录是排查入口，只该在失败状态出现：等待审批、已授权这些正常
-// 流程里摆一个「看日志」的按钮，会让人以为出了没人说的问题。
-func TestDesktopAuthPageDiagnosticsOnlyOnFailure(t *testing.T) {
+// 授权页不再提供「打开数据目录看日志」：排查信息进 app.log，界面保持只讲现状
+// 与下一步。这里锁住「任何状态都不出现」，避免以后又被加回来。
+func TestDesktopAuthPageHasNoLogDirectoryEntry(t *testing.T) {
 	a := &app{dir: t.TempDir(), desktopAuth: newDesktopAuthorization("invalid-embedded-config", nil)}
-	ordinary := desktopAuthView{state: license.DesktopRunLocked, message: "此设备等待管理员审批。审批通过后会自动继续。", canLogin: true, canRetry: true}
-	a.desktopAuth.view.Store(&ordinary)
-	tt := ui.NewTester(a.view, 880, 560)
-	tt.Frame()
-	if tt.HasText("打开数据目录看日志") {
-		t.Fatal("正常流程不该出现排查入口")
-	}
-	failed := ordinary
-	failed.diagnostic = true
-	failed.message = "无法完成授权检查。请检查网络连接或重试。"
-	a.desktopAuth.view.Store(&failed)
-	tt.Frame()
-	if !tt.HasText("打开数据目录看日志") {
-		t.Fatal("失败状态应当保留排查入口")
+	for _, view := range []desktopAuthView{
+		{state: license.DesktopRunLocked, message: "此设备等待管理员审批。审批通过后会自动继续。", canLogin: true, canRetry: true},
+		{state: license.DesktopRunLocked, message: "无法完成授权检查。请检查网络连接或重试。"},
+	} {
+		snapshot := view
+		a.desktopAuth.view.Store(&snapshot)
+		tt := ui.NewTester(a.view, 880, 560)
+		tt.Frame()
+		if tt.HasText("打开数据目录看日志") {
+			t.Fatalf("授权页不该再出现日志入口：%q", view.message)
+		}
 	}
 }
 
@@ -480,5 +477,39 @@ func TestAutoTakeoverDecision(t *testing.T) {
 	}
 	if len(logs) != 0 {
 		t.Fatalf("unexpected log: %v", logs)
+	}
+}
+
+// 开启共享时先判许可：relay 子进程拿不到证明只会回一句英文错误，用户不知道该做什么。
+func TestLANShareLicenseHintExplainsWhatToDo(t *testing.T) {
+	// 开发构建（没有授权配置）：不做限制。
+	if hint := (&app{}).lanShareLicenseHint(); hint != "" {
+		t.Fatalf("develop build should not be blocked: %q", hint)
+	}
+	// 安装包没带授权配置：说清楚是安装包的问题。
+	broken := &app{desktopAuth: newDesktopAuthorization("invalid-embedded-config", nil)}
+	if hint := broken.lanShareLicenseHint(); !strings.Contains(hint, "授权配置") {
+		t.Fatalf("malformed build hint = %q", hint)
+	}
+
+	// 配置正常但还没有生效的许可（未登录 / 待授权 / 已锁定）。
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := x509.MarshalPKIXPublicKey(&privateKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"issuer": "https://auth.example.test", "clientId": "desktop-client", "build": 1,
+		"publicKeys": []string{string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: key}))},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	licensed := &app{desktopAuth: newDesktopAuthorization(base64.RawURLEncoding.EncodeToString(raw), store.NewMemorySecrets())}
+	if hint := licensed.lanShareLicenseHint(); !strings.Contains(hint, "桌面授权") {
+		t.Fatalf("unlicensed hint = %q", hint)
 	}
 }

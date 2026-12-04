@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/license"
 	"github.com/ehzyil/connect-hub/internal/model"
 	relay "github.com/ehzyil/connect-hub/internal/relay/contract"
 	relayfirewall "github.com/ehzyil/connect-hub/internal/relay/firewall"
@@ -291,10 +292,44 @@ func (a *app) stopLANSharePause() {
 	}
 }
 
+// lanShareLicenseHint 在点击「开启共享」时就判一次许可，把问题说在点上。
+// 共享要让 relay 子进程签发 relay.share 证明，而拿不到许可时它只会回一句
+// hublicense 的英文错误（invalid Connect Hub runtime license），用户看不出该做什么。
+// 与「扫描残留 / 查询备份」同一套做法：点下去先查前置条件，直接给可执行的提示。
+func (a *app) lanShareLicenseHint() string {
+	if a.desktopAuth == nil {
+		return ""
+	}
+	if a.desktopAuth.config.Trust == nil {
+		return "此安装包没有授权配置，无法开启局域网分享；请联系管理员获取正式安装包"
+	}
+	const unavailable = "桌面许可当前不可用：请先在「桌面授权」页完成登录与设备授权，再开启共享"
+	run := a.desktopAuth.live.Load()
+	if run == nil {
+		return unavailable
+	}
+	switch run.View().State {
+	case license.DesktopRunActive:
+	case license.DesktopRunDegraded:
+		return "许可暂时无法续期（网络或服务端不可达）：恢复后即可开启共享，现有连接不受影响"
+	default:
+		return unavailable
+	}
+	if !desktopRunAllows(run.View(), "relay.share") {
+		return "当前许可不包含「局域网分享」（relay.share）：请让管理员在业务系统里为该账号开通，再重新点「检查授权」刷新许可"
+	}
+	return ""
+}
+
 func (a *app) enableLANShare() {
 	d := &a.lanShareUI
 	if a.lanShare == nil {
 		d.err = "局域网分享尚未初始化"
+		return
+	}
+	if hint := a.lanShareLicenseHint(); hint != "" {
+		d.err = hint
+		a.invalidate()
 		return
 	}
 	if d.pointID == "" {
@@ -366,6 +401,11 @@ func (a *app) disableLANShare() {
 func (a *app) retryLANShare() {
 	d := &a.lanShareUI
 	if a.lanShare == nil {
+		return
+	}
+	if hint := a.lanShareLicenseHint(); hint != "" {
+		d.err = hint
+		a.invalidate()
 		return
 	}
 	d.busy, d.busyAction = true, "retry"

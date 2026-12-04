@@ -51,9 +51,6 @@ type desktopAuthView struct {
 	canLogin    bool
 	canRetry    bool
 	canSignOut  bool
-	// diagnostic 表示当前是一个「需要看日志」的失败状态：只有这时授权页才
-	// 提供打开数据目录的入口，正常的登录与待审批流程不摆排查按钮。
-	diagnostic bool
 	// autoRetry 决定后台是否每 15 秒自动重试。名额已满、策略停用、设备暂停这类
 	// 错误不会自己恢复，必须等用户去网页处理，自动重试只会空转（每次都要重新
 	// 登记设备）。手动「检查授权」按钮仍然可用。
@@ -93,7 +90,7 @@ func newDesktopAuthorization(encoded string, keychain store.SecretStore) *deskto
 	}
 	auth := &desktopAuthorization{keychain: keychain, actions: make(chan desktopAuthAction, 1), done: make(chan struct{})}
 	auth.ctx, auth.cancel = context.WithCancel(context.Background())
-	view := desktopAuthView{state: license.DesktopRunLocked, message: "此安装包的授权配置无效。请联系管理员获取新的安装包。", diagnostic: true}
+	view := desktopAuthView{state: license.DesktopRunLocked, message: "此安装包的授权配置无效。请联系管理员获取新的安装包。"}
 	raw, decodeErr := base64.RawURLEncoding.Strict().DecodeString(encoded)
 	config, parseErr := license.ParseDesktopBuildConfig(raw)
 	if decodeErr == nil && parseErr == nil {
@@ -312,7 +309,6 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 		if identity != nil && identity.Forget() != nil {
 			view.message = "系统凭据库暂时无法删除登录记录。请解锁凭据库后重试退出授权。"
 			view.canLogin, view.canSignOut = false, true
-			view.diagnostic = true
 		}
 		signOut = false
 		publish()
@@ -406,7 +402,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				}
 				if err := identity.ForgetDevice(); err != nil {
 					view.message = "无法删除本机的设备身份。请确认系统凭据库已解锁后重试。"
-					view.diagnostic, view.canResetDevice = true, true
+					view.canResetDevice = true
 					publish()
 					continue
 				}
@@ -463,11 +459,10 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 					auth.logFailure("运行许可检查失败", result.err, run.Describe())
 					autoTook = auth.tryAutoTakeover(run, result.err)
 					if autoTook {
-						view.message, view.diagnostic = "上次本机会话未正常结束，正在自动接管…", false
+						view.message = "上次本机会话未正常结束，正在自动接管…"
 						view.canTakeover = false
 					} else {
 						view.message = desktopAuthError(result.err)
-						view.diagnostic = true
 						view.canTakeover = takeoverOffered(result.err)
 					}
 				}
@@ -536,7 +531,6 @@ func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView 
 		view.canLogin, view.canRetry = true, false
 	case result.err != nil:
 		view.message = desktopAuthError(result.err)
-		view.diagnostic = true
 		view.autoRetry = retryableDesktopError(result.err)
 		var response *license.DesktopAPIError
 		if errors.As(result.err, &response) && response.Code == "desktop_device_owned" {

@@ -434,7 +434,9 @@ bash ./scripts/package-linux.sh
 - `connect-hub-linux-amd64.tar.gz`：包含主程序、`core/`（Worker / 抓包助手 / relay 边车）、多分辨率图标、`connect-hub-capture@.service`、`connect-hub-capture@.socket` 与安装/卸载脚本。
 
 打包时会自动校验组件协议（capture 必须是 11、relay 必须是 `relay-process-v3`），并跑
-`test-worker.sh` 确认 Worker 能拒绝非法配置。
+`test-worker.sh`：先 `capabilities_probe` 确认 Worker 说 v7 且带 `desktop_license_v1`（包内置了
+许可公钥），再 `license_begin` 确认它发出挑战、并拒绝没有签名的会话——两步都不涉及凭据、DNS 与
+VPN 连接，所以「拒绝发生在触网之前」由脚本本身证明。
 
 ### 8.3 macOS 打包 (`package-mac.sh`)
 macOS 包必须在本机或对应的交叉环境按架构分别构建（CI 用 `arm64`、`amd64` 两个 job）：

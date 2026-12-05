@@ -363,23 +363,33 @@ func (a *app) aboutSection(c *ui.Context) {
 	d := &a.settings
 	settingsGroup(c, "版本与链接", func() {
 		ui.Text(c, appName+" "+appBuild).FontSize(13).TextColor(t.TextMuted).Wrap()
-		ui.Column(c).Gap(4).Children(func() {
-			if ui.Checkbox(c, &d.autoCheckUpdate, "自动检查更新（启动时及之后每天检查一次，发现新版本时在状态栏提示）").Changed() {
-				a.applySettingsIfChanged()
-			}
-		})
+		// 授权模式下更新与项目主页入口被暂时屏蔽（见 updatesHiddenInLicenseMode）：
+		// 受管安装包由管理员分发，界面上不留点了没反应、或把人带去装错包的按钮。
+		managed := a.updatesManagedByAdmin()
+		if managed {
+			ui.Text(c, "本安装包由管理员分发；需要新版本请先联系管理员，不要自行从其他渠道安装。").
+				FontSize(12).TextColor(t.TextMuted).Wrap()
+		} else {
+			ui.Column(c).Gap(4).Children(func() {
+				if ui.Checkbox(c, &d.autoCheckUpdate, "自动检查更新（启动时及之后每天检查一次，发现新版本时在状态栏提示）").Changed() {
+					a.applySettingsIfChanged()
+				}
+			})
+		}
 		ui.Row(c).Gap(8).Wrap().Children(func() {
-			checkLabel := "检查更新"
-			if a.updateChecking.Load() {
-				checkLabel = "正在检查…"
-			}
-			if ui.Button(c, checkLabel).FontSize(12).Clicked() {
-				go a.checkForUpdate(true)
+			if !managed {
+				checkLabel := "检查更新"
+				if a.updateChecking.Load() {
+					checkLabel = "正在检查…"
+				}
+				if ui.Button(c, checkLabel).FontSize(12).Clicked() {
+					go a.checkForUpdate(true)
+				}
 			}
 			if ui.Button(c, "使用说明").FontSize(12).Clicked() {
 				a.openQuickstart()
 			}
-			if ui.Button(c, "项目主页").FontSize(12).Clicked() {
+			if !managed && ui.Button(c, "项目主页").FontSize(12).Clicked() {
 				a.openProject()
 			}
 			if ui.Button(c, "打开数据目录").FontSize(12).Clicked() {
@@ -387,7 +397,7 @@ func (a *app) aboutSection(c *ui.Context) {
 					a.toast = "打不开数据目录：" + err.Error()
 				}
 			}
-			if a.update != nil && ui.PrimaryButton(c, "下载 v"+a.update.Version).FontSize(12).Clicked() {
+			if !managed && a.update != nil && ui.PrimaryButton(c, "下载 v"+a.update.Version).FontSize(12).Clicked() {
 				a.openUpdate()
 			}
 		})

@@ -51,6 +51,19 @@ func releaseSources() []string {
 	}
 }
 
+// updatesHiddenInLicenseMode 暂时屏蔽授权模式下的「检查更新」与「项目主页」。
+// 受管安装包由管理员统一分发；让客户端自己去 GitHub 找版本，用户很容易装出
+// 一个与公司授权不匹配的包，再回来问「为什么授权失效」。
+//
+// 恢复入口只需把这里改回 false：它只控制「关于」页里的按钮与复选框；
+// 后台调度器与 checkForUpdate 仍各自判断 desktopAuth，不会偷偷联网。
+const updatesHiddenInLicenseMode = true
+
+// updatesManagedByAdmin 表示更新与项目主页入口是否由管理员接管。
+func (a *app) updatesManagedByAdmin() bool {
+	return updatesHiddenInLicenseMode && a.desktopAuth != nil
+}
+
 // startUpdateScheduler runs the background update checker.
 // It checks once shortly after launch, and then every 24 hours, if AutoCheckUpdate is enabled.
 func (a *app) startUpdateScheduler() {

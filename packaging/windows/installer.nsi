@@ -78,6 +78,9 @@ Section "MainSection" SEC01
     ; 创建开始菜单项
     CreateDirectory "$SMPROGRAMS\Connect Hub"
     CreateShortCut "$SMPROGRAMS\Connect Hub\Connect Hub.lnk" "$INSTDIR\${MAIN_EXE}" "" "$INSTDIR\${MAIN_EXE}" 0
+    ; 使用说明就是包里的 README.md。用记事本打开：Windows 默认没有 .md 关联，
+    ; 直接指向文件会弹「选择一个应用打开」。
+    CreateShortCut "$SMPROGRAMS\Connect Hub\使用说明.lnk" "$WINDIR\notepad.exe" "$\"$INSTDIR\README.md$\""
     CreateShortCut "$SMPROGRAMS\Connect Hub\卸载 Connect Hub.lnk" "$INSTDIR\${UNINST_EXE}" "" "$INSTDIR\${UNINST_EXE}" 0
 SectionEnd
 
@@ -86,6 +89,7 @@ Section "Uninstall"
     ; 删除快捷方式
     Delete "$DESKTOP\Connect Hub.lnk"
     Delete "$SMPROGRAMS\Connect Hub\Connect Hub.lnk"
+    Delete "$SMPROGRAMS\Connect Hub\使用说明.lnk"
     Delete "$SMPROGRAMS\Connect Hub\卸载 Connect Hub.lnk"
     RMDir "$SMPROGRAMS\Connect Hub"
 

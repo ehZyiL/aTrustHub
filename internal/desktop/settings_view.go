@@ -376,6 +376,9 @@ func (a *app) aboutSection(c *ui.Context) {
 			if ui.Button(c, checkLabel).FontSize(12).Clicked() {
 				go a.checkForUpdate(true)
 			}
+			if ui.Button(c, "使用说明").FontSize(12).Clicked() {
+				a.openQuickstart()
+			}
 			if ui.Button(c, "项目主页").FontSize(12).Clicked() {
 				a.openProject()
 			}

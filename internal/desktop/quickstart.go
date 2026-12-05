@@ -1,0 +1,73 @@
+package desktop
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+
+	"github.com/egoist/mygo"
+)
+
+// quickstartPaths 列出使用说明可能的位置。安装版放在安装目录，macOS 打包在
+// .app 的 Resources 里，便携版就是可执行文件旁边；开发时再兜一下仓库里的 docs。
+func quickstartPaths(exeDir, resourcesDir string) []string {
+	var paths []string
+	if exeDir != "" {
+		paths = append(paths, filepath.Join(exeDir, "README.md"))
+	}
+	if resourcesDir != "" {
+		paths = append(paths, filepath.Join(resourcesDir, "README.md"))
+	}
+	if exeDir != "" {
+		paths = append(paths,
+			filepath.Join(exeDir, "..", "Resources", "README.md"),
+			filepath.Join(exeDir, "docs", "QUICKSTART.md"),
+		)
+	}
+	for _, name := range []string{"WINDOWS-QUICKSTART.md", "MACOS-QUICKSTART.md", "LINUX-QUICKSTART.md"} {
+		paths = append(paths, filepath.Join("docs", name))
+	}
+	return paths
+}
+
+// firstExisting 返回第一个存在的文件；都不存在时返回空。
+func firstExisting(paths []string) string {
+	for _, path := range paths {
+		if st, err := os.Stat(path); err == nil && !st.IsDir() {
+			return path
+		}
+	}
+	return ""
+}
+
+// openQuickstart 打开随包发布的使用说明。找不到就提示去项目主页，而不是让
+// 按钮点下去没反应。
+func (a *app) openQuickstart() {
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		exeDir = filepath.Dir(exe)
+	}
+	resources, _ := mygo.App.Path(mygo.PathResources)
+	path := firstExisting(quickstartPaths(exeDir, resources))
+	if path == "" {
+		a.toast = "安装目录里没有找到使用说明，可以到项目主页查看。"
+		return
+	}
+	if err := openDocFile(path); err != nil {
+		a.toast = "打不开使用说明：" + err.Error()
+	}
+}
+
+// openDocFile 用平台默认方式打开说明文档。Windows 上 .md 没有关联程序时
+// ShellExecute 会弹「选择一个应用」，所以固定用记事本。
+func openDocFile(path string) error {
+	switch runtime.GOOS {
+	case "windows":
+		return exec.Command("notepad.exe", path).Start()
+	case "darwin":
+		return exec.Command("open", path).Start()
+	default:
+		return exec.Command("xdg-open", path).Start()
+	}
+}

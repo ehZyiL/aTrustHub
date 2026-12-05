@@ -53,6 +53,8 @@ fi
 
 # 3. 部署资源与图标
 install -m 0644 "$app_root/resources/icon.png" "$resources/icon.png"
+# 使用说明跟着 .app 走：应用内「关于 → 使用说明」在 Resources 里找它。
+install -m 0644 "$app_root/docs/MACOS-QUICKSTART.md" "$resources/README.md"
 if [[ -f "$app_root/resources/icon.icns" ]]; then
   install -m 0644 "$app_root/resources/icon.icns" "$resources/icon.icns"
 fi

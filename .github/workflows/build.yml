@@ -460,8 +460,9 @@ jobs:
             printf 'Release %s 尚不存在，跳过清理\n' "$tag"
             exit 0
           fi
-          # 发布集合：各平台安装包/便携包 + Android APK；其余（如收据 json）一并清掉。
-          keep='^(connect-hub[^/]*\.(zip|tar\.gz|exe|dmg)|connect-hub-android[^/]*\.apk)$'
+          # 发布集合：各平台安装包/便携包 + Android APK + Android 的三份收据与
+          # 依赖清单（AGENTS.md §9 列明的资产）。其余中间产物一并清掉。
+          keep='^(connect-hub[^/]*\.(zip|tar\.gz|exe|dmg)|connect-hub-android[^/]*\.apk|android-[a-z-]+-receipt\.json|android-dependencies\.json)$'
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
           while IFS= read -r name; do
             [[ -z "$name" ]] && continue
@@ -484,6 +485,8 @@ jobs:
             dist/*.exe
             dist/*.dmg
             dist/connect-hub-android-*.apk
+            dist/android-*-receipt.json
+            dist/android-dependencies.json
           # 有仓库版本说明就用它（body_path 为空时 action 会忽略），否则退回
           # GitHub 自动生成的变更清单。
           body_path: ${{ steps.notes.outputs.body }}

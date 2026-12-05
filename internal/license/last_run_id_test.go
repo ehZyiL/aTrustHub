@@ -1,10 +1,12 @@
 package license
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"testing"
+	"time"
 
 	"github.com/mythologyli/zju-connect/hublicense"
 
@@ -63,5 +65,26 @@ func TestLastRunIDComesFromLeaseCache(t *testing.T) {
 	var nilRun *DesktopRun
 	if got := nilRun.LastRunID(); got != "" {
 		t.Fatalf("nil run reports a previous id: %q", got)
+	}
+}
+
+// 拿到许可就落盘 run_id：崩溃、超时、强杀都不会走 lock()，只在那里记会让下次
+// 启动认不出「占用者是自己上次那次」，用户得多点一次「在这台机器上继续」。
+func TestLastRunIDSavedOnIssueWithoutLock(t *testing.T) {
+	identity := &DesktopIdentity{backend: store.NewMemorySecrets(), prefix: "test/last-run-issue",
+		credentials: OAuthCredentials{Subject: "account"}}
+	now := time.Unix(1800000000, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	run := &DesktopRun{
+		identity: identity, subject: "account", ctx: ctx, cancel: cancel,
+		now: func() time.Time { return now }, phase: DesktopRunLocked,
+		request: DesktopLeaseRequest{RunID: "00000000-0000-4000-8000-0000000000ff"},
+	}
+	if err := run.applyLease(0, "lease", DesktopLeaseClaims{Sequence: 1, Expires: now.Add(time.Hour).Unix()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := identity.lastRunID(); got != "00000000-0000-4000-8000-0000000000ff" {
+		t.Fatalf("last-run not persisted on issue: %q", got)
 	}
 }

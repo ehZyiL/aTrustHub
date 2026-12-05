@@ -333,6 +333,10 @@ func (run *DesktopRun) applyLease(clockEpoch uint64, token string, claims Deskto
 			run.claims = claims
 			run.token = token
 			run.phase = DesktopRunActive
+			// 一拿到许可就记下 run_id：崩溃、超时、强杀都不会走 lock()，
+			// 只在那里落盘会让下次启动认不出「占用者是自己上次那次」，
+			// 用户就得多点一次「在这台机器上继续」。
+			run.identity.saveLastRunID(run.request.RunID)
 			run.deadline = now.Add(time.Unix(claims.Expires, 0).Sub(now))
 			run.nextAttempt = now.Add(desktopRenewalInterval)
 			if remaining := run.deadline.Sub(now); run.deadline.Before(run.nextAttempt) {

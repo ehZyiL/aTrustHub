@@ -121,6 +121,8 @@ func (a *app) start(restoreEnvironment func()) {
 	// click happens to trigger a repaint.
 	go func() {
 		last := time.Now()
+		lastInspect := ""
+		lastStats := time.Now()
 		lastDNSCheck := time.Now()
 		dnsFails := 0
 		ticker := time.NewTicker(3 * time.Second)
@@ -165,11 +167,21 @@ func (a *app) start(restoreEnvironment func()) {
 			}
 			if time.Since(last) > 60*time.Second {
 				last = time.Now()
-				a.tunLogf("旧版 TUN 巡检：on=%v pending=%v 已建=%q 当前=%q", a.tunOn.Load(), a.tunPending.Load(), func() string { s, _ := a.tunPointsA.Load().(string); return s }(), a.onlineSnapshot())
-				// 重绘统计：验证「隐藏时重绘 0 次」不用靠感觉。
-				fast, slow, draws, coalesced, gated := a.redrawCounts()
-				a.appLogf("重绘统计：共 %d 帧（快 %d / 慢 %d），合并 %d 条，隐藏丢弃 %d 条",
-					draws, fast, slow, coalesced, gated)
+				// 只在状态变化时打：什么都没开时每分钟一条 on=false pending=false
+				// 纯属噪音，一天能刷上千行。
+				inspect := fmt.Sprintf("on=%v pending=%v 已建=%q 当前=%q", a.tunOn.Load(), a.tunPending.Load(),
+					func() string { s, _ := a.tunPointsA.Load().(string); return s }(), a.onlineSnapshot())
+				if inspect != lastInspect {
+					lastInspect = inspect
+					a.tunLogf("旧版 TUN 巡检：%s", inspect)
+				}
+				// 重绘统计：验证「隐藏时重绘 0 次」不用靠感觉；10 分钟一次够了。
+				if time.Since(lastStats) > 10*time.Minute {
+					lastStats = time.Now()
+					fast, slow, draws, coalesced, gated := a.redrawCounts()
+					a.appLogf("重绘统计：共 %d 帧（快 %d / 慢 %d），合并 %d 条，隐藏丢弃 %d 条",
+						draws, fast, slow, coalesced, gated)
+				}
 			}
 		}
 	}()

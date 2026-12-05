@@ -28,7 +28,7 @@ func reject(format string, args ...any) error {
 func (client *OAuthClient) VerifyDesktopLease(token string, trust *hublicense.Trust, subject string, lease DesktopLeaseRequest, now time.Time) (DesktopLeaseClaims, error) {
 	claims, err := trust.Verify(token, now)
 	if err != nil {
-		return DesktopLeaseClaims{}, reject("%s", explainLeaseRejection(token, client.issuer, now))
+		return DesktopLeaseClaims{}, reject("%s", explainLeaseRejection(token, client.issuer, client.audienceOrDefault(), client.serviceIDOrDefault(), now))
 	}
 	if claims.Issuer != client.issuer {
 		return DesktopLeaseClaims{}, reject("许可 issuer=%q，本机打包配置的 issuer=%q", claims.Issuer, client.issuer)
@@ -58,7 +58,7 @@ func (client *OAuthClient) VerifyDesktopLease(token string, trust *hublicense.Tr
 
 // explainLeaseRejection 对着许可的明文声明复述一遍 Claims.valid 的条件，把第一个
 // 不成立的说出来。只用于生成可读的原因，判断仍以 trust.Verify 为准。
-func explainLeaseRejection(token, issuer string, now time.Time) string {
+func explainLeaseRejection(token, issuer, audience, serviceID string, now time.Time) string {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return "许可不是三段式 JWT"
@@ -95,10 +95,10 @@ func explainLeaseRejection(token, issuer string, now time.Time) string {
 	switch {
 	case claims.Issuer != issuer:
 		return fmt.Sprintf("许可 issuer=%q，本机打包配置的 issuer=%q", claims.Issuer, issuer)
-	case claims.Audience != "connect-hub-runtime":
-		return fmt.Sprintf("许可 aud=%q，应为 connect-hub-runtime", claims.Audience)
-	case claims.ServiceID != "connect-hub-desktop":
-		return fmt.Sprintf("许可 service_id=%q，应为 connect-hub-desktop", claims.ServiceID)
+	case claims.Audience != audience:
+		return fmt.Sprintf("许可 aud=%q，应为 %q", claims.Audience, audience)
+	case claims.ServiceID != serviceID:
+		return fmt.Sprintf("许可 service_id=%q，应为 %q", claims.ServiceID, serviceID)
 	case claims.Subject == "":
 		return "许可缺少 sub"
 	case !leaseUUID.MatchString(claims.DeviceID):

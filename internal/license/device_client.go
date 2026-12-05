@@ -23,7 +23,9 @@ import (
 )
 
 const (
-	desktopDeviceService = "connect-hub-desktop"
+	// desktopDeviceService 是未声明产品时的服务标识；实际取值走
+	// client.serviceID（多产品后由构建配置决定）。
+	desktopDeviceService = DefaultDesktopService
 	registerDeviceAction = "device.register"
 	desktopProofHeader   = `{"alg":"ES256","typ":"connect-hub-device-proof+jws"}`
 )
@@ -137,7 +139,7 @@ func (client *OAuthClient) RegisterDevice(ctx context.Context, credentials OAuth
 	}
 	bodyHash := sha256.Sum256([]byte(name))
 	if !challenge.matches([]any{
-		float64(1), client.issuer, credentials.Subject, client.clientID, desktopDeviceService, registerDeviceAction,
+		float64(1), client.issuer, credentials.Subject, client.clientID, client.serviceID, registerDeviceAction,
 		challenge.Nonce, thumbprint, nil, hex.EncodeToString(bodyHash[:]),
 	}) {
 		return DesktopDevice{}, 0, ErrDesktopDevice

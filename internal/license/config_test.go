@@ -2,6 +2,7 @@ package license
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -10,7 +11,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
+	"net"
 	"testing"
 	"time"
 )
@@ -188,5 +191,34 @@ func TestParseDesktopBuildConfigAppliesAudiencePolicy(t *testing.T) {
 	unknownFeature["features"] = []string{"desktop.use", "relay.share"}
 	if _, err := config.Trust.Verify(sign(unknownFeature), now); err == nil {
 		t.Fatal("feature outside the product catalogue was accepted")
+	}
+}
+
+// 客户端发出去的证明载荷里带的是「本产品」的 service_id：写死 Connect Hub 会让
+// 第二个产品的挑战签名对不上，服务端一律判 desktop_challenge_invalid。
+func TestOAuthClientUsesProductServiceID(t *testing.T) {
+	client, err := NewOAuthClientForProduct(testIssuer, "desktop-client", "demo-studio-desktop", func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("unused")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.serviceID != "demo-studio-desktop" {
+		t.Fatalf("serviceID = %q", client.serviceID)
+	}
+	client.SetAudience("demo-studio-runtime")
+	if client.audienceOrDefault() != "demo-studio-runtime" {
+		t.Fatalf("audience = %q", client.audienceOrDefault())
+	}
+
+	// 旧调用（不带产品）必须回到 Connect Hub 的约定。
+	legacy, err := NewOAuthClient(testIssuer, "desktop-client", func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("unused")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.serviceIDOrDefault() != DefaultDesktopService || legacy.audienceOrDefault() != DefaultDesktopAudience {
+		t.Fatalf("legacy defaults lost: %q %q", legacy.serviceIDOrDefault(), legacy.audienceOrDefault())
 	}
 }

@@ -120,7 +120,7 @@ func (client *OAuthClient) desktopLeaseOperation(ctx context.Context, credential
 	}
 	digest := sha256.Sum256(body)
 	if !challenge.matches([]any{
-		float64(1), client.issuer, credentials.Subject, client.clientID, desktopDeviceService, action,
+		float64(1), client.issuer, credentials.Subject, client.clientID, client.serviceID, action,
 		challenge.Nonce, deviceJKT, runJKT, hex.EncodeToString(digest[:]), lease.RunID, float64(lease.BindingGeneration),
 	}) {
 		return ErrDesktopRuntime

@@ -48,9 +48,11 @@ var (
 )
 
 type OAuthClient struct {
-	issuer   string
-	clientID string
-	http     *http.Client
+	issuer    string
+	clientID  string
+	serviceID string
+	audience  string
+	http      *http.Client
 }
 
 type OAuthCredentials struct {
@@ -71,16 +73,56 @@ func (response oauthTokenResponse) valid() bool {
 		response.RefreshToken != "" && response.IDToken != "" && response.IDToken != response.AccessToken
 }
 
+// DefaultDesktopService / DefaultDesktopAudience 是未声明产品时的约定（Connect Hub）。
+const (
+	DefaultDesktopService  = "connect-hub-desktop"
+	DefaultDesktopAudience = "connect-hub-runtime"
+)
+
+// SetAudience 记录产品声明的许可受众，只用于生成可读的拒绝原因：
+// 真正的校验在 hublicense.Trust 的策略里完成。
+func (client *OAuthClient) SetAudience(audience string) {
+	if value := strings.TrimSpace(audience); value != "" {
+		client.audience = value
+	}
+}
+
+func (client *OAuthClient) serviceIDOrDefault() string {
+	if client.serviceID != "" {
+		return client.serviceID
+	}
+	return DefaultDesktopService
+}
+
+func (client *OAuthClient) audienceOrDefault() string {
+	if client.audience != "" {
+		return client.audience
+	}
+	return DefaultDesktopAudience
+}
+
 func NewOAuthClient(issuer, clientID string, dial func(context.Context, string, string) (net.Conn, error)) (*OAuthClient, error) {
+	client, err := NewOAuthClientForProduct(issuer, clientID, "", dial)
+	return client, err
+}
+
+// NewOAuthClientForProduct 指定产品（service_id）。客户端要把这个值写进证明
+// 载荷，服务端按它校验挑战；多产品部署下它与 clientID 一起决定「是哪个软件」。
+func NewOAuthClientForProduct(issuer, clientID, serviceID string, dial func(context.Context, string, string) (net.Conn, error)) (*OAuthClient, error) {
 	if _, err := oauthIssuer(issuer, clientID); err != nil {
 		return nil, err
 	}
 	if dial == nil {
 		return nil, errors.New("desktop authorization requires an independent dialer")
 	}
+	service := strings.TrimSpace(serviceID)
+	if service == "" {
+		service = DefaultDesktopService
+	}
 	return &OAuthClient{
-		issuer:   issuer,
-		clientID: clientID,
+		issuer:    issuer,
+		clientID:  clientID,
+		serviceID: service,
 		http: &http.Client{
 			Transport: &http.Transport{
 				DialContext:            dial,

@@ -95,7 +95,9 @@ func newDesktopAuthorization(encoded string, keychain store.SecretStore) *deskto
 	config, parseErr := license.ParseDesktopBuildConfig(raw)
 	if decodeErr == nil && parseErr == nil {
 		dialer := &net.Dialer{}
-		client, err := license.NewOAuthClient(config.Issuer, config.ClientID, dialer.DialContext)
+		// 产品（service_id）来自构建配置：多产品部署下客户端要把自己的产品
+		// 写进证明载荷，服务端据此校验挑战。
+		client, err := license.NewOAuthClientForProduct(config.Issuer, config.ClientID, config.Product, dialer.DialContext)
 		if err == nil {
 			auth.config, auth.client = config, client
 			auth.open = func(ctx context.Context, target string) error {

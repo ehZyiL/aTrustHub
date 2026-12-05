@@ -283,10 +283,13 @@ type app struct {
 	tunLogsDone <-chan struct{}
 	// captureLog* 用来合并捕获子系统的高频重复日志：停止失败时同一句错误会在一秒内
 	// 打印几十次，把真正的信息淹掉。
-	captureLogMu   sync.Mutex
-	captureLogLast string
-	captureLogAt   time.Time
-	captureLogHits int
+	// licenseChipMinute 是上次渲染许可芯片时的分钟：只有它变了才重绘，
+	// 让「剩余约 X」这类相对时间不会一直停在旧值。
+	licenseChipMinute string
+	captureLogMu      sync.Mutex
+	captureLogLast    string
+	captureLogAt      time.Time
+	captureLogHits    int
 	// loadWarnings holds what loading the configuration had to correct, so
 	// start() can show it once the log sink exists.
 	loadWarnings []string

@@ -575,3 +575,19 @@ func TestSignOutLabelWhileSigningIn(t *testing.T) {
 		t.Fatalf("idle label = %q", got)
 	}
 }
+
+// 顶栏的相对时间（剩余约 X）只在重绘时计算：必须每分钟重绘一次，否则会停在旧值。
+func TestLicenseChipRefreshesEachMinute(t *testing.T) {
+	start := time.Date(2026, 12, 5, 13, 38, 5, 0, time.Local)
+	minute, changed := licenseChipMinuteChanged("", start)
+	if !changed || minute != "13:38" {
+		t.Fatalf("first render: %q %v", minute, changed)
+	}
+	if _, changed := licenseChipMinuteChanged(minute, start.Add(30*time.Second)); changed {
+		t.Fatal("same minute triggered a redraw")
+	}
+	next, changed := licenseChipMinuteChanged(minute, start.Add(time.Minute))
+	if !changed || next != "13:39" {
+		t.Fatalf("next minute: %q %v", next, changed)
+	}
+}

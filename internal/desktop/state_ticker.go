@@ -33,8 +33,23 @@ func (a *app) maintainState() {
 		a.maybeResumeTUN()
 		a.maybeRefreshTUN()
 	}
+	a.refreshLicenseChipMinute()
 	a.noteTraffic()
 	a.maybeTrimMemory()
+}
+
+// refreshLicenseChipMinute 让顶栏的「许可至 13:38 / 剩余约 1 小时」跟着时间走：
+// 相对时间只在重绘时才算，界面不重绘就会一直停在旧值。每分钟重绘一次足够。
+func (a *app) refreshLicenseChipMinute() {
+	if a.desktopAuth == nil || !a.desktopBusinessAllowed() || a.win == nil {
+		return
+	}
+	minute, changed := licenseChipMinuteChanged(a.licenseChipMinute, time.Now())
+	if !changed {
+		return
+	}
+	a.licenseChipMinute = minute
+	a.invalidateCoalesced()
 }
 
 // hideToTray 是关闭按钮的默认行为：藏到托盘，启动门控与降占用。
@@ -103,4 +118,10 @@ func (a *app) onWindowRestored() {
 	a.minimized.Store(false)
 	a.idle.end()
 	a.invalidate()
+}
+
+// licenseChipMinuteChanged 判断是否需要为「剩余约 X」重绘顶栏：同一分钟内不重复画。
+func licenseChipMinuteChanged(previous string, now time.Time) (string, bool) {
+	minute := now.Format("15:04")
+	return minute, minute != previous
 }

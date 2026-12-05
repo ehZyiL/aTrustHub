@@ -13,15 +13,22 @@ import (
 func (a *app) maintenanceSection(c *ui.Context) {
 	s := &a.cleanup
 	t := c.Theme()
-	canClean := a.desktopFeatureAllowed("cleanup.run") && !s.recoveryOpen
+	licensed := a.desktopFeatureAllowed("cleanup.run")
+	canClean := licensed && !s.recoveryOpen
 	settingsGroup(c, "深信服组件与网络驱动残留", func() {
-		if canClean {
+		switch {
+		case s.recoveryOpen:
+			ui.Text(c, "正在查看备份与恢复；关闭恢复面板后可以继续扫描和清理。").FontSize(12).TextColor(t.TextMuted).Wrap()
+		case !licensed:
+			// 按钮留在原位但置灰：直接藏掉会让人以为功能被删了，而不是「没权限」。
+			ui.Text(c, "扫描和清理需要管理员在 cf-auth 的 connect-hub-desktop 服务里为这个账号开通 cleanup.run。"+
+				"备份查询与恢复不需要权限，随时可用。").FontSize(12).TextColor(t.Warning).Wrap()
+		default:
 			ui.Text(c, "扫描和清理按任务运行。先卸载官方客户端，再检查残留；深度项默认不选。").FontSize(12).TextColor(t.TextMuted).Wrap()
-		} else {
-			ui.Text(c, "可以查询和恢复此电脑上的清理备份。扫描和清理需要另行开通权限。").FontSize(12).TextColor(t.TextMuted).Wrap()
 		}
 		ui.Row(c).Gap(10).Children(func() {
-			if canClean && ui.Button(c, "扫描残留").Disabled(s.busy).Clicked() {
+			// 恢复面板复用这一段，那里不摆扫描按钮。
+			if !s.recoveryOpen && ui.Button(c, "扫描残留").Disabled(!licensed || s.busy).Clicked() {
 				a.startCleanup(contract.Request{Request: components.Request{Operation: contract.Scan}})
 			}
 			if ui.Button(c, "查询备份").Disabled(s.busy).Clicked() {

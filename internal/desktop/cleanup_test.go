@@ -187,3 +187,20 @@ func TestCleanupCannotStartAfterShutdownWithoutPreviousTask(t *testing.T) {
 		t.Fatal("shutdown allowed a previously unused cleanup task to start")
 	}
 }
+
+// 没有 cleanup.run 时不能把「扫描残留」整个藏掉：用户会以为功能被删了。
+// 按钮保留并置灰，同时把缺的 scope 名字写清楚。
+func TestMaintenanceShowsDisabledScanWhenUnlicensed(t *testing.T) {
+	a := testApp(t)
+	a.desktopAuth = newDesktopAuthorization("invalid-embedded-config", nil)
+	texts := strings.Join(ui.NewTester(a.maintenanceSection, 1120, 800).Texts(), "|")
+	if !strings.Contains(texts, "扫描残留") {
+		t.Fatal("scan button disappeared instead of being disabled")
+	}
+	if !strings.Contains(texts, "cleanup.run") {
+		t.Fatalf("missing scope hint: %q", texts)
+	}
+	if !strings.Contains(texts, "查询备份") {
+		t.Fatal("backup lookup should stay available")
+	}
+}

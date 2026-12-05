@@ -32,9 +32,6 @@ func (a *app) desktopAuthPage(c *ui.Context) {
 	view := *a.desktopAuth.view.Load()
 	ui.Column(c).Fill().Padding(24).Gap(12).Background(theme.Background).Children(func() {
 		pageBar(c, "桌面授权", "", func() {
-			if supportsCleanup() && ui.Button(c, "恢复清理备份").FontSize(12).Clicked() {
-				a.cleanup.recoveryOpen = true
-			}
 			if ui.Button(c, "退出应用").FontSize(12).Clicked() {
 				a.askQuit()
 			}
@@ -57,6 +54,15 @@ func (a *app) desktopAuthPage(c *ui.Context) {
 				a.desktopAuthActions(c, view)
 			})
 		})
+		// 清理恢复是唯一不需要许可的业务操作（方案 §5.1），锁定态下设置页进不去，
+		// 所以这里保留一个入口；但它属于维护动作，不放在页头跟「退出应用」并列。
+		if supportsCleanup() {
+			ui.Column(c).Center().Children(func() {
+				if ui.Button(c, "恢复此电脑上的清理备份（不需要授权）").FontSize(11).Clicked() {
+					a.cleanup.recoveryOpen = true
+				}
+			})
+		}
 		a.desktopResetView(c)
 	})
 }

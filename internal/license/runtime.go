@@ -83,9 +83,13 @@ func NewDesktopRun(identity *DesktopIdentity, trust *hublicense.Trust, device De
 		identity: identity, trust: trust, subject: current.Subject, phase: DesktopRunLocked, ctx: ctx, cancel: cancel, now: time.Now,
 		request: DesktopLeaseRequest{DeviceID: device.ID, BindingGeneration: device.BindingGeneration, Build: build, DeviceKey: deviceKey},
 	}
-	// 缓存里的 run_id 只在设备指纹一致时才算「本机上一次」。
+	// 缓存里的 run_id 只在设备指纹一致时才算「本机上一次」；许可缓存被清掉后
+	// （用户主动退出、被拒绝）仍要从独立记录里兜底，否则下次登录只能让用户
+	// 自己判断「是不是我上次那次」。
 	if cached, ok := identity.loadLease(); ok && cached.DeviceJKT == device.DeviceJKT {
 		run.lastRunID = cached.RunID
+	} else {
+		run.lastRunID = identity.lastRunID()
 	}
 	if err := run.newRunIdentity(); err != nil {
 		cancel()
@@ -198,7 +202,10 @@ func (run *DesktopRun) lock() {
 	run.phase = DesktopRunLocked
 	run.deadline = time.Time{}
 	run.token = ""
-	// 锁定通常意味着服务端明确拒绝（撤销、权限收回、绑定变化）：缓存必须作废，
+	// 记住这次运行的 run_id：用户主动退出后重新登录时，服务端会报
+	// desktop_run_occupied，客户端据此认出「占用者就是本机上次那次」并自动接管。
+	run.identity.saveLastRunID(run.request.RunID)
+	// 锁定通常意味着服务端明确拒绝（撤销、权限收回、绑定变化）：许可缓存必须作废，
 	// 否则下次离线启动会绕过这次拒绝。
 	run.identity.clearLease()
 }

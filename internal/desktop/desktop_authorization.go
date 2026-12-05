@@ -310,11 +310,18 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 		}(run, identity)
 	}
 	logout := func(cancelledLogin bool) {
-		if err := closeDesktopRun(run); err != nil {
-			auth.logf("释放运行许可失败：%s", describeDesktopError(err))
-		}
+		// 先切到锁定态，再在后台释放：跨区一次释放请求要 1–3 秒，用户点「退出授权」
+		// 不该盯着转圈；超时也不影响本地立即停业务。
+		released := run
 		run = nil
 		auth.live.Store(nil)
+		if released != nil {
+			go func() {
+				if err := closeDesktopRun(released); err != nil {
+					auth.logf("释放运行许可失败：%s", describeDesktopError(err))
+				}
+			}()
+		}
 		message := "请登录并申请此设备的使用权限。"
 		if cancelledLogin {
 			message = "已取消登录，可重新在浏览器中登录。"
@@ -755,7 +762,17 @@ func desktopRunOccupiedDetail(response *license.DesktopAPIError) string {
 	}
 	started := ""
 	if parsed, err := time.Parse(time.RFC3339, details.StartedAt); err == nil {
-		started = parsed.Local().Format("15:04")
+		// 只给时分时，"开始于 14:06" 会被误读成今天的未来时间；跨天要带日期。
+		local := parsed.Local()
+		now := time.Now()
+		switch {
+		case local.Format("2006-01-02") == now.Format("2006-01-02"):
+			started = local.Format("15:04")
+		case local.Format("2006-01-02") == now.AddDate(0, 0, -1).Format("2006-01-02"):
+			started = "昨天 " + local.Format("15:04")
+		default:
+			started = local.Format("01-02 15:04")
+		}
 	}
 	switch {
 	case started != "" && until != "":

@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -61,6 +62,30 @@ func (identity *DesktopIdentity) loadLease() (cachedLease, bool) {
 		return cachedLease{}, false
 	}
 	return cached, true
+}
+
+// lastRunCacheKey 单独存「本机上一次成功运行的 run_id」：它必须在清掉许可缓存
+// 之后仍然存在，否则用户主动退出后重新登录时无法认出「占用者就是自己上次那次」。
+func (identity *DesktopIdentity) lastRunCacheKey() string {
+	return identity.prefix + "/last-run"
+}
+
+func (identity *DesktopIdentity) saveLastRunID(runID string) {
+	if identity.backend == nil || runID == "" {
+		return
+	}
+	_ = identity.backend.Set(identity.lastRunCacheKey(), runID)
+}
+
+func (identity *DesktopIdentity) lastRunID() string {
+	if identity.backend == nil {
+		return ""
+	}
+	value, err := identity.backend.Get(identity.lastRunCacheKey())
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(value)
 }
 
 func (identity *DesktopIdentity) clearLease() {

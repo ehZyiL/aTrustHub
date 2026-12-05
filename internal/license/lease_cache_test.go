@@ -260,3 +260,33 @@ func escapePEM(value []byte) string {
 	encoded, _ := json.Marshal(string(value))
 	return string(encoded[1 : len(encoded)-1])
 }
+
+// 用户主动退出（lock）会清掉许可缓存，但必须留下 run_id：下次登录时服务端报
+// desktop_run_occupied，客户端要能认出「占用者就是本机上次那次」并自动接管。
+func TestLastRunSurvivesLock(t *testing.T) {
+	fixture := newLeaseCacheFixture(t)
+	run := fixture.run
+	run.request.RunID = "00000000-0000-4000-8000-0000000000cc"
+	run.lock()
+	if _, ok := fixture.identity.loadLease(); ok {
+		t.Fatal("lock kept the licence cache")
+	}
+	if got := fixture.identity.lastRunID(); got != run.request.RunID {
+		t.Fatalf("last run id = %q, want %q", got, run.request.RunID)
+	}
+	// 新进程（缓存已空）仍能从独立记录里拿到「本机上一次」。
+	_, deviceJKT, err := desktopDeviceKey(fixture.deviceKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := NewDesktopRun(fixture.identity, fixture.trust, DesktopDevice{
+		ID: "00000000-0000-4000-8000-000000000001", State: "approved",
+		DeviceJKT: deviceJKT, BindingGeneration: 1,
+	}, fixture.deviceKey, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.lastRunID != run.request.RunID {
+		t.Fatalf("new run lost the previous run id: %q", restored.lastRunID)
+	}
+}

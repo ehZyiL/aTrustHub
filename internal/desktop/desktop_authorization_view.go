@@ -44,6 +44,13 @@ func (a *app) desktopAuthPage(c *ui.Context) {
 					ui.Icon(c, shieldIcon).Size(26, 26).TextColor(theme.Accent)
 				})
 				ui.Text(c, view.message).FontSize(15).Bold().Wrap().MaxWidth(440).Center()
+				// 登录/检查/接管都要等一次跨区往返，没有动效会让人以为界面卡住。
+				if view.busy {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Spinner(c)
+						ui.Text(c, "正在处理，请稍候…").FontSize(11).TextColor(theme.TextMuted)
+					})
+				}
 				if view.requestCode != "" {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "设备申请码").FontSize(11).TextColor(theme.TextMuted)

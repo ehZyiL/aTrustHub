@@ -223,6 +223,24 @@ bash scripts/build.sh -development
 
 入口统一生成图标、Hub、Worker 与对应平台组件，输出模块清单及构建清单。
 正式打包不加 `-development`，要求产品和内核都干净，并通过 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 指定公开的桌面授权构建配置（issuer、client ID、构建号和许可验签公钥）；缺少配置时构建器拒绝生成正式桌面二进制。开发模式仅允许产品未提交修改，可省略配置用于不具备许可的本地调试包。这份公开配置随仓库管理：`packaging/desktop-license/hub-license.json`（只有公钥，私钥只进 cf-auth 的 Worker Secret），`scripts/buildtool` 未显式指定时会默认使用它。改完用 cf-auth 的 `npm run license:key -- <该文件>` 校验是否与签发方一致，或用 `npm run license:key -- --from-binary <已构建的 connect-hub>` 校验二进制里实际嵌了什么——两边不一致时客户端会在登录成功后停在「无法完成授权检查」。
+
+配置除必填的 `issuer` / `clientId` / `build` / `publicKeys` 外，还接受一组**可选**的多产品字段
+（字段含义与失败表现见 [../packaging/desktop-license/README.md](../packaging/desktop-license/README.md)）：
+`product`（服务端 `service_id`，只写它会自动补成内核的 `serviceId`）、`serviceId`、`audience`、
+`features`、`maxTtlSeconds`、`docsUrl`。同一套客户端骨架装成另一个软件只要换这份配置：
+
+```bash
+EASYCONNECT_DESKTOP_LICENSE_CONFIG=packaging/desktop-license/other-product.json \
+  bash scripts/package-linux.sh
+```
+
+`audience` / `serviceId` / `features` 只允许小写字母、数字与 `. - _ + /`；写错时 `ParseDesktopBuildConfig`
+直接失败，而不是等到客户端运行。`docsUrl` 必须是 https，它会成为「关于 → 使用说明」的首选地址。
+
+授权模式（`desktopAuth != nil`）下「关于」页隐藏「检查更新」「项目主页」「自动检查更新」与「下载」，
+换成一句「本安装包由管理员分发」；`internal/desktop/update.go` 的 `updatesHiddenInLicenseMode`
+是唯一的开关，改回 `false` 即恢复。后台更新调度器与 `checkForUpdate` 各自对 `desktopAuth` 提前返回，
+受管包不会访问 GitHub。
 外部 `-worker` / `ZJU_CONNECT_ROOT` 路径会被拒绝，避免只更换 Worker。
 授权失败时先看 `app.log` 里的 `[desktop-auth]` 行，它按阶段写明结果，并带上服务端审计
 能对上的 `run=` / `op=` 短 ID：

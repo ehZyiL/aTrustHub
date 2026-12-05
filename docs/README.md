@@ -21,7 +21,8 @@
 | 清理器（仅 Windows） | **v3** + 能力 `cleanup-task-v2` | `cmd/app-cleanup/main.go` `ProtocolVersion = 3` |
 | Hub 模块 | `GO 1.27.3`（构建锁 **1.27.4**） | `go.mod` 的 `go` 指令与 `packaging/build-inputs.json` 的 `go` |
 | Android 工具链 | minSdk **29** / compile+target **36** / build-tools **36.0.0** / JDK **17** / Gradle **8.13** / AGP **8.13.2** / Kotlin **2.2.21** | `packaging/build-inputs.json` 的 `android` 对象；Gradle 读同一份锁 |
-| 应用构建标识 | 桌面 `0.2.2`；Android `0.2.2`（versionCode `2`） | `internal/desktop/app.go` `version`/`appBuild`；`android/app/build.gradle.kts` `versionCode`/`versionName` |
+| 应用构建标识 | 桌面 `0.2.3`；Android `0.2.3`（versionCode `3`） | `internal/desktop/app.go` `version`/`appBuild`；`android/app/build.gradle.kts` `versionCode`/`versionName` |
+| 桌面许可构建配置 | 必填 `issuer`/`clientId`/`build`/`publicKeys`；可选 `product`/`serviceId`/`audience`/`features`/`maxTtlSeconds`/`docsUrl` | `internal/license/config.go` 的 `ParseDesktopBuildConfig`、`packaging/desktop-license/README.md`；内核侧约定见 `hublicense.LeasePolicy` |
 
 任何给出不同协议号的文档（v3/v4/v5/v8/v9 等）都已过期，不要据此排障。
 

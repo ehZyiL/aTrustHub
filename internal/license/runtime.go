@@ -309,10 +309,19 @@ func (run *DesktopRun) applyLease(clockEpoch uint64, token string, claims Deskto
 	if clockEpoch != run.clockEpoch {
 		return ErrDesktopRuntime
 	}
-	if errors.Is(err, ErrOAuthRefreshUncertain) && !run.deadline.IsZero() {
-		run.phase = DesktopRunDegraded
-		run.nextAttempt = run.deadline
-		return err
+	if errors.Is(err, ErrOAuthRefreshUncertain) {
+		if !run.deadline.IsZero() {
+			run.phase = DesktopRunDegraded
+			run.nextAttempt = run.deadline
+			return err
+		}
+		// 冷启动时凭据轮换结果未知（超时、响应丢失）：缓存里的许可还在有效期内就
+		// 先接着用。网络抖一下就把人锁回登录页，代价比多等一次续期大得多。
+		if adoptErr := run.adoptCachedLease(now); adoptErr == nil {
+			run.phase = DesktopRunDegraded
+			run.nextAttempt = now.Add(desktopRenewalRetry)
+			return err
+		}
 	}
 	if err == nil {
 		// 这三条以前都归成一个 ErrDesktopLicense，日志里只剩「许可无效」。

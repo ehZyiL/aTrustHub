@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"testing"
 	"time"
@@ -288,5 +289,31 @@ func TestLastRunSurvivesLock(t *testing.T) {
 	}
 	if restored.lastRunID != run.request.RunID {
 		t.Fatalf("new run lost the previous run id: %q", restored.lastRunID)
+	}
+}
+
+// 冷启动时凭据轮换结果未知（超时、响应丢失）：缓存许可还在有效期内就先接着用，
+// 而不是把用户直接锁回登录页。网络抖一下不该等于「重新登录」。
+func TestUncertainRefreshKeepsCachedLeaseOnColdStart(t *testing.T) {
+	fixture := newLeaseCacheFixture(t)
+	now := *fixture.now
+	fixture.run.request.RunID = "00000000-0000-4000-8000-0000000000ab"
+	fixture.run.request.RunKey = fixture.runKey
+	fixture.run.token = fixture.sign(now, 70*time.Minute, nil)
+	_, deviceJKT, err := desktopDeviceKey(fixture.deviceKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.run.claims = DesktopLeaseClaims{Sequence: 1, Expires: now.Add(70 * time.Minute).Unix(),
+		DeviceJKT: deviceJKT, Features: []string{"desktop.use"}}
+	fixture.run.persistLeaseCache()
+
+	restored := fixture.newRun()
+	err = restored.applyLease(0, "", DesktopLeaseClaims{}, ErrOAuthRefreshUncertain)
+	if !errors.Is(err, ErrOAuthRefreshUncertain) {
+		t.Fatalf("err = %v", err)
+	}
+	if view := restored.View(); view.State != DesktopRunDegraded {
+		t.Fatalf("state = %v, want degraded (kept running on cached lease)", view.State)
 	}
 }

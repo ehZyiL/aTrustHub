@@ -60,6 +60,8 @@ type desktopAuthView struct {
 	deadline time.Time
 	// canTakeover 表示服务端报告「此设备已有运行会话」，等用户确认是否接管。
 	canTakeover bool
+	// signingIn 表示浏览器登录流程正在进行：此时「退出授权」其实是取消这次登录。
+	signingIn bool
 }
 
 type desktopAuthorization struct {
@@ -263,6 +265,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 	var pollRun bool
 	var occupiedRun string
 	var signOut bool
+	var cancelledLogin bool
 	var observedFeatures []string
 	view := *auth.view.Load()
 	publish := func() {
@@ -294,7 +297,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			view.busy, view.canLogin, view.canRetry = true, false, false
 			if login {
 				view.message, view.requestCode = "请在浏览器中完成登录。", ""
-				view.canSignOut = true
+				view.canSignOut, view.signingIn = true, true
 			}
 			publish()
 		}
@@ -306,13 +309,17 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			result <- auth.check(job, account, login, reapply)
 		}(run, identity)
 	}
-	logout := func() {
+	logout := func(cancelledLogin bool) {
 		if err := closeDesktopRun(run); err != nil {
 			auth.logf("释放运行许可失败：%s", describeDesktopError(err))
 		}
 		run = nil
 		auth.live.Store(nil)
-		view = desktopAuthView{state: license.DesktopRunLocked, message: "请登录并申请此设备的使用权限。", canLogin: true}
+		message := "请登录并申请此设备的使用权限。"
+		if cancelledLogin {
+			message = "已取消登录，可重新在浏览器中登录。"
+		}
+		view = desktopAuthView{state: license.DesktopRunLocked, message: message, canLogin: true}
 		if identity != nil && identity.Forget() != nil {
 			view.message = "系统凭据库暂时无法删除登录记录。请解锁凭据库后重试退出授权。"
 			view.canLogin, view.canSignOut = false, true
@@ -428,14 +435,24 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				if !view.canSignOut {
 					continue
 				}
-				auth.logf("用户动作：退出授权")
+				// 登录流程还没结束时，这个按钮其实是「取消登录」。
+				cancelledLogin = view.signingIn
+				if cancelledLogin {
+					auth.logf("用户动作：取消登录")
+				} else {
+					auth.logf("用户动作：退出授权")
+				}
 				signOut, next = true, time.Time{}
 				state := license.DesktopRunLocked
 				if run != nil {
 					run.Revoke()
 					state = license.DesktopRunRevoking
 				}
-				view = desktopAuthView{state: state, message: "正在退出授权…", busy: true}
+				message := "正在退出授权…"
+				if cancelledLogin {
+					message = "正在取消登录…"
+				}
+				view = desktopAuthView{state: state, message: message, busy: true}
 				if run != nil {
 					run.Lock()
 				}
@@ -444,7 +461,7 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				}
 				publish()
 				if pending == nil {
-					logout()
+					logout(cancelledLogin)
 				}
 			}
 		case result := <-pending:
@@ -460,10 +477,11 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 			}
 			auth.live.Store(run)
 			if signOut {
-				logout()
+				logout(cancelledLogin)
 				continue
 			}
 			view.busy = false
+			view.signingIn = false
 			view.canSignOut = identity != nil && identity.Current().Subject != ""
 			retryAfter = time.Now().Add(result.retry)
 			var response *license.DesktopAPIError
@@ -571,6 +589,16 @@ func desktopDeviceView(result desktopAuthResult, signedIn bool) desktopAuthView 
 			view.canResetDevice = true
 		}
 		view.canLogin = !signedIn || errors.Is(result.err, license.ErrOAuthRefresh) || errors.Is(result.err, license.ErrOAuthRefreshUncertain)
+		switch {
+		case view.canResetDevice:
+			// 自定义文案已经给出下一步，不再追加。
+		case view.canLogin:
+			// 没有可用凭据：后台重试只会再返回“请登录”，不如让用户直接重来。
+			view.autoRetry = false
+			view.message += "请点『在浏览器中登录』重试。"
+		case view.autoRetry:
+			view.message += "稍后会自动重试。"
+		}
 	case result.device.State == "pending":
 		view.message = "此设备等待审批。到网页个人中心用申请码换绑，或等管理员批准后自动继续。"
 	case result.device.State == "unbound":
@@ -661,8 +689,9 @@ func desktopAuthError(err error) string {
 		return "无法保存授权凭据。请确认系统凭据库已解锁。"
 	case errors.Is(err, context.DeadlineExceeded):
 		// 跨区链路慢、或刚断开 VPN 后系统代理/虚拟网卡还没恢复，都会表现成超时。
-		// 说清楚并说明会自动重试，别让人以为要一直手点。
-		return "与授权服务器的通信超时（网络较慢，或刚断开 VPN 后系统代理/虚拟网卡尚未恢复），稍后会自动重试。"
+		// 只说清楚现象；「会不会自动重试」由视图层按当前状态决定，避免文案与
+		// 实际行为不一致（没有凭据时后台重试只会再返回“请登录”）。
+		return "与授权服务器的通信超时（网络较慢，或刚断开 VPN 后系统代理/虚拟网卡尚未恢复）。"
 	case errors.Is(err, license.ErrDesktopLicense):
 		// 验签、issuer 或 claims 与本机配置对不上。这不是网络问题，把「请检查
 		// 网络连接」换成能指向根本原因的文案，否则只会让人反复重试。

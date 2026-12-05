@@ -318,9 +318,10 @@ func TestLocalLicenseFailureIsNotReportedAsNetworkProblem(t *testing.T) {
 			t.Fatalf("%v should point at the log: %q", err, message)
 		}
 	}
-	// 超时单独说清楚，并且明确会自动重试。
-	if message := desktopAuthError(context.DeadlineExceeded); !strings.Contains(message, "超时") || !strings.Contains(message, "自动重试") {
-		t.Fatalf("timeout message is not actionable: %q", message)
+	// 超时单独说清楚；「会不会自动重试」由视图层按有没有凭据决定，不写在错误文案里。
+	if message := desktopAuthError(context.DeadlineExceeded); !strings.Contains(message, "超时") ||
+		strings.Contains(message, "自动重试") {
+		t.Fatalf("timeout message should describe the cause only: %q", message)
 	}
 	// 真正的传输层失败（连不上）仍然要保留「检查网络」。
 	if message := desktopAuthError(errors.New("dial tcp 1.2.3.4:443: connect: connection timed out")); !strings.Contains(message, "检查网络连接") {
@@ -534,5 +535,43 @@ func TestDesktopOptionalFeatureSummary(t *testing.T) {
 	}
 	if got := desktopOptionalFeatures(view, false); strings.Contains(got, "清理") {
 		t.Fatalf("non-Windows permission summary: %q", got)
+	}
+}
+
+// 超时后要不要“自动重试”取决于有没有可用凭据：没有凭据时后台重试只会再返回
+// “请登录”，文案不能承诺会自动重试（日志里出现过承诺了但实际不动）。
+func TestTimeoutMessageMatchesRetryBehaviour(t *testing.T) {
+	timeout := context.DeadlineExceeded
+
+	anonymous := desktopDeviceView(desktopAuthResult{err: timeout}, false)
+	if anonymous.autoRetry {
+		t.Fatal("anonymous timeout still schedules background retries")
+	}
+	if !anonymous.canLogin || !strings.Contains(anonymous.message, "在浏览器中登录") {
+		t.Fatalf("anonymous timeout should ask for a new login: %+v", anonymous)
+	}
+	if strings.Contains(anonymous.message, "稍后会自动重试") {
+		t.Fatal("anonymous timeout still promises automatic retries")
+	}
+
+	signedIn := desktopDeviceView(desktopAuthResult{err: timeout}, true)
+	if !signedIn.autoRetry {
+		t.Fatal("signed-in timeout stopped retrying")
+	}
+	if !strings.Contains(signedIn.message, "稍后会自动重试") {
+		t.Fatalf("signed-in timeout lost the retry hint: %q", signedIn.message)
+	}
+	if signedIn.canLogin {
+		t.Fatal("signed-in timeout should not ask for a new login")
+	}
+}
+
+// 登录进行中，「退出授权」其实是取消这次登录。
+func TestSignOutLabelWhileSigningIn(t *testing.T) {
+	if got := signOutLabel(desktopAuthView{signingIn: true}); got != "取消登录" {
+		t.Fatalf("label while signing in = %q", got)
+	}
+	if got := signOutLabel(desktopAuthView{}); got != "退出授权" {
+		t.Fatalf("idle label = %q", got)
 	}
 }

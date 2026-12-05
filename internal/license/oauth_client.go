@@ -19,10 +19,10 @@ const (
 	// 单次 HTTPS 请求的预算。客户端与 cf-auth 常常跨区（Worker 在 WNAM/DFW，
 	// 客户端在国内），一次 TLS 握手 + D1 查询超过 5 秒并不罕见；5 秒会把正常的
 	// 慢请求变成 context deadline exceeded，表现为「授权服务器不可达」。
-	oauthHTTPBudget = 10 * time.Second
+	oauthHTTPBudget = 15 * time.Second
 	// 一个流程里要连续多次往返时用这个预算：设备登记是「查设备 + 挑战 + 登记」，
 	// 许可签发是「挑战 + 签发」，共用一个 5 秒预算时第二次请求很容易撞超时。
-	oauthFlowBudget = 25 * time.Second
+	oauthFlowBudget = 40 * time.Second
 	oauthBodyLimit  = 64 << 10
 )
 

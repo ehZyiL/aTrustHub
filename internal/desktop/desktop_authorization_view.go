@@ -79,7 +79,7 @@ func (a *app) desktopAuthActions(c *ui.Context, view desktopAuthView) {
 		if view.canResetDevice && ui.Button(c, "重置此设备身份").Clicked() {
 			a.desktopResetAsk = true
 		}
-		if view.canSignOut && ui.Button(c, "退出授权").Clicked() {
+		if view.canSignOut && ui.Button(c, signOutLabel(view)).Clicked() {
 			a.desktopAuth.submit(desktopAuthSignOut)
 		}
 	})
@@ -117,4 +117,12 @@ func (a *app) desktopResetView(c *ui.Context) {
 	if !open {
 		a.desktopResetAsk = false
 	}
+}
+
+// signOutLabel 区分「取消登录」与「退出授权」：登录流程还没结束时点它只是取消。
+func signOutLabel(view desktopAuthView) string {
+	if view.signingIn {
+		return "取消登录"
+	}
+	return "退出授权"
 }

@@ -105,6 +105,7 @@ docs/
 | [review/android-lan-sharing-review-2026-11-29.md](review/android-lan-sharing-review-2026-11-29.md) | 分享功能第三轮审查的 12 项发现、逐项判断与修复状态 |
 | [review/lan-relay-sharing-review-e888e47-2026-11-24.md](review/lan-relay-sharing-review-e888e47-2026-11-24.md) | 局域网分享合并前的 10 项审查发现（S1–S3、R1–R7）与复现方式 |
 | [review/lan-relay-sharing-remediation-e888e47-2026-11-24.md](review/lan-relay-sharing-remediation-e888e47-2026-11-24.md) | 上述 10 项的处理方案、约束与验收用例 |
+| [releases/](releases/) | 每个版本的 Release 正文（`v<版本>.md`，由 `Release Notes` 工作流回填到 GitHub Release） |
 | [roadmap.md](roadmap.md) | 哪些"未完成"是代码可判定的、哪些只能等实机 |
 | [plans/component-boundaries-2026-11-26.md](plans/component-boundaries-2026-11-26.md) | 从分享分支推进结构重构的阶段、组件边界、资源预算和验收方式（P0/P1 已有实现，后续待实施） |
 | [plans/android-support-2026-11-26.md](plans/android-support-2026-11-26.md) | Android 原生壳与独立 Go 核心方案、A0–A5 依赖/估算/验收；W07–W14 已实现，当前状态与边界以 [../android/README.md](../android/README.md) 为准，门禁未整体通过 |

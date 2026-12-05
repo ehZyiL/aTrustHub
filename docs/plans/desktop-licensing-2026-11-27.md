@@ -287,6 +287,8 @@ sequenceDiagram
 
 Linux 常驻助手可以继续待命，但到期必须释放业务接管；恢复 cached DNS 原出口所需的有界日志/保护可继续存在，它不能继续提供 VPN 授权。所有恢复仍受原资源所有权、UID、路径和备份验证约束。
 
+清理恢复的入口只在设置 →「维护」：授权页（`locked`/`degraded`）是登录前的界面，只保留登录、状态、诊断与退出，不再摆需要提权的维护动作。恢复动作本身仍不要求许可，重新取得授权后在维护页即可执行。
+
 Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由本机提权组件创建并保护，校验记录来源、原任务和用户归属、允许恢复的准确目标、载荷完整性以及路径重解析。现有 `--restore` 和任务协议都经同一验证入口。旧版备份如需迁移，也必须核验目标和载荷。`cmd/app-cleanup/main.go:126`、`internal/cleanup/service/checkpoint.go:70` 和 `internal/cleanup/service/restore_windows.go:77` 为此次改造位置。
 
 ### 5.2 局域网分享必须覆盖两端

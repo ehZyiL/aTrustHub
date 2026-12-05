@@ -54,15 +54,8 @@ func (a *app) desktopAuthPage(c *ui.Context) {
 				a.desktopAuthActions(c, view)
 			})
 		})
-		// 清理恢复是唯一不需要许可的业务操作（方案 §5.1），锁定态下设置页进不去，
-		// 所以这里保留一个入口；但它属于维护动作，不放在页头跟「退出应用」并列。
-		if supportsCleanup() {
-			ui.Column(c).Center().Children(func() {
-				if ui.Button(c, "恢复此电脑上的清理备份（不需要授权）").FontSize(11).Clicked() {
-					a.cleanup.recoveryOpen = true
-				}
-			})
-		}
+		// 清理恢复只放在设置 → 维护里：授权页是登录前的界面，不该摆需要提权的
+		// 维护动作。恢复本身仍然不需要许可，只是入口不在这一页。
 		a.desktopResetView(c)
 	})
 }

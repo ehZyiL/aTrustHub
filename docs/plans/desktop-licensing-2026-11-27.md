@@ -415,7 +415,10 @@ Windows Cleanup 的免许可恢复须在提权侧统一验证。恢复记录由�
 - 计费、付费、按量计费与订阅管理。
 - 反破解承诺：用户掌握本机与源码时可绕过本地检查（§1 已声明）。
 - 追溯禁用已分发的无授权旧版本。
-- 同级 `connect-hub` 等其他产品不纳入本次改造。
+- 同级 `connect-hub` 等其他产品不纳入本次改造。多产品化（同一授权服务器给多个软件发许可）
+  由 cf-auth 的 `docs/desktop-licensing-multi-product.md` 承接：P0–P4 已实现，
+  Hub 侧只换了构建配置（`product` / `audience` / `features` / `maxTtlSeconds` / `docsUrl`），
+  内核 `hublicense` 的许可约定改为可配置（`kernel_commit` = 8b95972）。
 - cf-auth 本身不提供的多租户、SAML、跨产品共享 Cookie 等能力。
 
 ## 13. 补充核查文件清单

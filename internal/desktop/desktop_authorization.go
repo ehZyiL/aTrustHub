@@ -501,6 +501,14 @@ func (auth *desktopAuthorization) loop(transition func(license.DesktopRunState),
 				pollRun = retryableDesktopError(result.err)
 				view.canTakeover = false
 				occupiedRun = occupiedRunID(result.err)
+				// 静默换身份：服务端回收了这个 run（常见于上次退出的释放请求成功、
+				// 响应丢了），客户端换新身份立刻重试，界面不用掉回锁定态。
+				if result.err != nil && view.state != license.DesktopRunLocked {
+					var stale *license.DesktopAPIError
+					if errors.As(result.err, &stale) && (stale.Code == "desktop_run_stale" || stale.Code == "desktop_run_expired") {
+						auth.logf("运行许可身份已被服务端回收（%s），已换新身份重试，界面保持运行", stale.Code)
+					}
+				}
 				if view.state == license.DesktopRunLocked && result.err != nil {
 					auth.logFailure("运行许可检查失败", result.err, run.Describe())
 					autoTook = auth.tryAutoTakeover(run, result.err)

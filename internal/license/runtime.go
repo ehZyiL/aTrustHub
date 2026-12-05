@@ -380,10 +380,22 @@ func (run *DesktopRun) applyLease(clockEpoch uint64, token string, claims Deskto
 			run.request.TakeoverRunID = ""
 		}
 		if response.Code == "desktop_run_expired" || response.Code == "desktop_run_stale" {
-			run.lock()
+			// 这个运行身份已被服务端回收（典型：上次退出的释放请求成功了、响应丢了）。
+			// 换一个新的立刻重试，而不是先掉回 locked：那会停掉统一入口、重启一次，
+			// 正在用的连接跟着断，而恢复只需要一秒。
+			claims, token := run.claims, run.token
+			run.identity.clearLease()
 			if replacementErr := run.newRunIdentity(); replacementErr != nil {
+				run.lock()
 				return replacementErr
 			}
+			// 换身份期间旧许可仍在有效期内：继续用它签证明，免得组件在这一秒里
+			// 集体报「许可无效」。序号由服务端按设备递增，新的只会更大。
+			if !run.deadline.IsZero() && now.Before(run.deadline) {
+				run.claims, run.token = claims, token
+			}
+			run.operation = ""
+			run.request.TakeoverRunID = ""
 			run.nextAttempt = now
 			return err
 		}

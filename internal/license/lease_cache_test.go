@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"net/http"
 	"testing"
 	"time"
 
@@ -315,5 +316,42 @@ func TestUncertainRefreshKeepsCachedLeaseOnColdStart(t *testing.T) {
 	}
 	if view := restored.View(); view.State != DesktopRunDegraded {
 		t.Fatalf("state = %v, want degraded (kept running on cached lease)", view.State)
+	}
+}
+
+// 服务端回收了这个 run（典型：上次退出的释放请求成功、响应丢了）时，换新身份
+// 立刻重试，不要先掉回 locked：那会停掉统一入口并重启，正在用的连接断一下。
+func TestStaleRunRotatesIdentityWithoutLocking(t *testing.T) {
+	fixture := newLeaseCacheFixture(t)
+	now := *fixture.now
+	run := fixture.run
+	oldRunID := "00000000-0000-4000-8000-0000000000cd"
+	run.request.RunID = oldRunID
+	run.request.RunKey = fixture.runKey
+	run.token = fixture.sign(now, 70*time.Minute, nil)
+	_, deviceJKT, err := desktopDeviceKey(fixture.deviceKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.claims = DesktopLeaseClaims{Sequence: 5, Expires: now.Add(70 * time.Minute).Unix(),
+		DeviceJKT: deviceJKT, Features: []string{"desktop.use"}}
+	run.deadline = now.Add(70 * time.Minute)
+	run.phase = DesktopRunActive
+
+	err = run.applyLease(0, "", DesktopLeaseClaims{}, &DesktopAPIError{Status: http.StatusConflict, Code: "desktop_run_stale"})
+	if err == nil {
+		t.Fatal("stale error should be reported so the caller can log it")
+	}
+	if view := run.View(); view.State != DesktopRunActive {
+		t.Fatalf("state = %v, want active (no lock flicker)", view.State)
+	}
+	if run.request.RunID == oldRunID {
+		t.Fatal("run identity was not rotated")
+	}
+	if run.token == "" {
+		t.Fatal("old lease was dropped: components would report invalid license during the swap")
+	}
+	if run.identity.lastRunID() == oldRunID {
+		t.Fatal("released run was recorded as last run: it must not be auto-taken-over later")
 	}
 }

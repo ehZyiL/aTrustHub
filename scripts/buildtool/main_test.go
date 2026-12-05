@@ -278,6 +278,30 @@ func TestDesktopLicenseMissingConfigFailsReleaseBuild(t *testing.T) {
 	}
 }
 
+// 非桌面 profile 不能因为仓库里存在授权配置就失败：android-core 的正式构建
+// 也走 buildtool，而授权配置只属于桌面 profile（CI 上真实踩过）。
+func TestNonDesktopProfileIgnoresLicenseConfig(t *testing.T) {
+	for _, target := range []options{
+		{action: "build", profile: "android-core", targetOS: "android"},
+		{action: "build", profile: "android-core", targetOS: "android", development: true},
+	} {
+		data, err := desktopLicenseBuildData(target, repoRoot(t))
+		if err != nil {
+			t.Fatalf("profile %q: %v", target.profile, err)
+		}
+		if data != "" {
+			t.Fatalf("profile %q embedded a desktop license config", target.profile)
+		}
+	}
+	// 显式传了配置却用非桌面 profile：仍然要拒绝，避免把桌面许可嵌进别的产物。
+	if _, err := desktopLicenseBuildData(options{
+		action: "build", profile: "android-core", targetOS: "android",
+		desktopLicensePath: "packaging/desktop-license/hub-license.json",
+	}, repoRoot(t)); err == nil {
+		t.Fatal("android profile accepted an explicit desktop license config")
+	}
+}
+
 // repoRoot 返回本仓库根目录（main_test.go 位于 scripts/buildtool）。
 func repoRoot(t *testing.T) string {
 	t.Helper()

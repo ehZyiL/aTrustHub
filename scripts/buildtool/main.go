@@ -229,7 +229,10 @@ const defaultDesktopLicensePath = "packaging/desktop-license/hub-license.json"
 
 func desktopLicenseBuildData(o options, root string) (string, error) {
 	path := o.desktopLicensePath
-	if path == "" && !o.development {
+	// 授权配置只属于桌面 profile。Android 等 profile 既不该默认读取这份文件，
+	// 也不该因为仓库里存在它而失败（那会让 android-core 的正式构建直接报错）。
+	desktopProfile := o.profile == "desktop" && o.targetOS != "android"
+	if path == "" && !o.development && desktopProfile {
 		// 只有正式包默认嵌入：开发构建保持「不具备许可」的本地调试形态，
 		// 想调试授权流程就显式传 -desktop-license-config。
 		if _, err := os.Stat(fromRoot(root, defaultDesktopLicensePath)); err == nil {

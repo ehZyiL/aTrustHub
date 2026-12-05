@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"github.com/ehzyil/connect-hub/internal/license"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,5 +51,21 @@ func TestQuickstartPathsPreferInstallDir(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(quickstartPaths(exeDir, resources), "|"), "QUICKSTART") {
 		t.Fatal("development fallback to docs/*QUICKSTART.md is missing")
+	}
+}
+
+// 产品声明了在线使用说明时，按钮应打开它，而不是随包 README：
+// 同一个客户端骨架装成不同软件时，文档由授权服务器按产品下发。
+func TestQuickstartPrefersProductDocsURL(t *testing.T) {
+	a := testApp(t)
+	if got := a.quickstartDocsURL(); got != "" {
+		t.Fatalf("test app unexpectedly declares docs url: %q", got)
+	}
+	// 直接构造：newDesktopAuthorization("") 返回 nil，而这里只需要配置里的地址。
+	a.desktopAuth = &desktopAuthorization{config: license.DesktopBuildConfig{
+		DocsURL: "https://example.com/demo/quickstart",
+	}}
+	if got := a.quickstartDocsURL(); got != "https://example.com/demo/quickstart" {
+		t.Fatalf("docs url = %q", got)
 	}
 }

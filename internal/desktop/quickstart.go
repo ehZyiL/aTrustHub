@@ -41,9 +41,26 @@ func firstExisting(paths []string) string {
 	return ""
 }
 
-// openQuickstart 打开随包发布的使用说明。找不到就提示去项目主页，而不是让
-// 按钮点下去没反应。
+// quickstartDocsURL 返回构建配置里声明的产品使用说明地址。多产品化之后同一个
+// 客户端骨架可以装成不同软件，说明文档由授权服务器按产品下发，不必改代码。
+func (a *app) quickstartDocsURL() string {
+	if a.desktopAuth == nil {
+		return ""
+	}
+	return a.desktopAuth.config.DocsURL
+}
+
+// openQuickstart 打开使用说明：产品声明了在线地址就用它，否则用随包 README。
+// 两条路都不通时提示去项目主页，而不是让按钮点下去没反应。
 func (a *app) openQuickstart() {
+	if url := a.quickstartDocsURL(); url != "" {
+		if err := mygo.Shell.OpenExternal(url); err == nil {
+			return
+		} else {
+			a.toast = "打不开使用说明：" + err.Error()
+			return
+		}
+	}
 	exeDir := ""
 	if exe, err := os.Executable(); err == nil {
 		exeDir = filepath.Dir(exe)

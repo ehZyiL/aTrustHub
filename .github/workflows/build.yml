@@ -403,6 +403,16 @@ jobs:
     needs: [build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
     steps:
+      # 正文优先用仓库里的 docs/releases/<tag>.md：发布者的 PAT 通常没有 Release
+      # 写权限，而 CI 的 GITHUB_TOKEN 有；把文案放进仓库还能走评审。
+      - name: 检出版本说明
+        uses: actions/checkout@v4
+        with:
+          path: notes
+          sparse-checkout: docs/releases
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: 下载全部构建产物
         uses: actions/download-artifact@v4
         with:
@@ -411,6 +421,19 @@ jobs:
 
       - name: 列出已准备产物
         run: ls -lh dist/
+
+      - name: 选择版本说明
+        id: notes
+        run: |
+          set -euo pipefail
+          tag="${{ steps.release_tag.outputs.tag }}"
+          file="notes/docs/releases/$tag.md"
+          if [[ -f "$file" ]]; then
+            printf 'body=%s\n' "$file" >> "$GITHUB_OUTPUT"
+            printf '使用仓库里的版本说明：%s\n' "$file"
+          else
+            printf '没有 docs/releases/%s.md，退回自动生成的变更清单\n' "$tag"
+          fi
 
       - name: 确定 Release 标签版本
         id: release_tag
@@ -458,6 +481,9 @@ jobs:
             dist/*.exe
             dist/*.dmg
             dist/connect-hub-android-*.apk
-          generate_release_notes: true
+          # 有仓库版本说明就用它（body_path 为空时 action 会忽略），否则退回
+          # GitHub 自动生成的变更清单。
+          body_path: ${{ steps.notes.outputs.body }}
+          generate_release_notes: ${{ steps.notes.outputs.body == '' }}
           draft: false
           prerelease: false

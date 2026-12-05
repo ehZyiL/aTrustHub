@@ -51,7 +51,7 @@ func confirmHelperCleanup(id string, probe helperCleanupProbe) error {
 		return fmt.Errorf("确认网络助手退出：%w", err)
 	}
 	if active {
-		return errors.New("网络助手仍在运行，等待退出后重试清理")
+		return errors.New("网络助手仍在运行（helper_active=true），等待退出后重试清理")
 	}
 	interfaces, err := probe.interfaces()
 	if err != nil {
@@ -59,7 +59,7 @@ func confirmHelperCleanup(id string, probe helperCleanupProbe) error {
 	}
 	for _, iface := range interfaces {
 		if iface.Name == "ECH-"+id[:12] {
-			return errors.New("接管网卡尚未移除，请重试清理")
+			return fmt.Errorf("接管网卡尚未移除（iface=%s），请重试清理", iface.Name)
 		}
 	}
 	// The elevated watchdog removes this journal only after compare-and-remove
@@ -70,7 +70,7 @@ func confirmHelperCleanup(id string, probe helperCleanupProbe) error {
 		return fmt.Errorf("确认 DNS 恢复完成：%w", err)
 	}
 	if pending {
-		return errors.New("DNS 恢复尚未完成，请重试清理")
+		return errors.New("DNS 恢复尚未完成（journal_pending=true），请重试清理")
 	}
 	return nil
 }

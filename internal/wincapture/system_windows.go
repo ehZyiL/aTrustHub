@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"sync"
@@ -31,12 +32,21 @@ func (s *Session) EnableSystem(ctx context.Context, upstream Upstream) (func() e
 	}
 	var mu sync.Mutex
 	stopped := false
+	// 停止可能被 ticker 或控制器在同一秒里反复调用。失败后退避，别把同一次失败
+	// 刷成几十行日志，也给助手留出真正退出的时间。
+	attempts := 0
+	var nextAttempt time.Time
+	var lastErr error
 	stop := func() error {
 		mu.Lock()
 		defer mu.Unlock()
 		if stopped {
 			return nil
 		}
+		if lastErr != nil && time.Now().Before(nextAttempt) {
+			return lastErr
+		}
+		attempts++
 		_, err := s.request(context.Background(), frame{Type: "system_off"})
 		if err != nil {
 			runtime := s
@@ -55,8 +65,15 @@ func (s *Session) EnableSystem(ctx context.Context, upstream Upstream) (func() e
 			default:
 			}
 		}
-		stopped = err == nil
-		return err
+		if err != nil {
+			backoff := stopRetryBackoff(attempts)
+			nextAttempt = time.Now().Add(backoff)
+			lastErr = fmt.Errorf("停止系统捕获失败（第 %d 次，%s 后重试）：%w", attempts, backoff, err)
+			stopped = false
+			return lastErr
+		}
+		stopped, lastErr = true, nil
+		return nil
 	}
 	// A failed enable may still own rules whose rollback failed. Keep its
 	// cleanup capability until the helper acknowledges removal, or its exit

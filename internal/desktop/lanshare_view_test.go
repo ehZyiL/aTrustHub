@@ -1145,3 +1145,30 @@ func TestRemovedNodeLateSnapshotDoesNotBlockPublicTraffic(t *testing.T) {
 		t.Fatalf("public traffic was blocked after the deleted node's callback: %+v", decision)
 	}
 }
+
+// 没有 relay.share / relay.join 时，「开启共享…」「导入同事分享…」置灰，
+// 原因直接写在按钮下面，而不是让人点进去再看到一句英文错误。
+func TestLanShareButtonsDisabledWhenUnlicensed(t *testing.T) {
+	a := testApp(t)
+	withLANShare(t, a)
+	a.desktopAuth = newDesktopAuthorization("invalid-embedded-config", nil)
+	tester := ui.NewTester(a.lanShareSection, 1120, 800)
+	texts := strings.Join(tester.Texts(), "|")
+	for _, want := range []string{"开启共享", "导入同事分享", "无法开启局域网分享"} {
+		if !strings.Contains(texts, want) {
+			t.Fatalf("missing %q in: %q", want, texts)
+		}
+	}
+	if err := tester.Click("开启共享…"); err != nil {
+		t.Fatalf("share button not found: %v", err)
+	}
+	if a.lanShareUI.open {
+		t.Fatal("disabled share button still opened the panel")
+	}
+	if err := tester.Click("导入同事分享…"); err != nil {
+		t.Fatalf("import button not found: %v", err)
+	}
+	if a.relayImport.open {
+		t.Fatal("disabled import button still opened the dialog")
+	}
+}

@@ -216,11 +216,18 @@ func (a *app) editorView(c *ui.Context) {
 				})
 			})
 			// 底部：删除在左，取消与保存在右。
+			joinHint := ""
+			if d.editingID == "" {
+				joinHint = a.relayJoinLicenseHint()
+			}
+			if joinHint != "" {
+				ui.Text(c, joinHint).FontSize(11).TextColor(t.Warning).Wrap()
+			}
 			dialogFooter(c, func() {
 				if d.editingID == "" {
 					// The other source of an access point: a LAN relay node
 					// imported from a colleague's share code.
-					if ui.Button(c, "导入同事分享…").FontSize(11).Clicked() {
+					if ui.Button(c, "导入同事分享…").FontSize(11).Disabled(joinHint != "").Clicked() {
 						d.open = false
 						a.openRelayImport()
 					}

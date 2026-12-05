@@ -112,14 +112,18 @@ func (a *app) emptyState(c *ui.Context) {
 			TextColor(t.TextMuted).Wrap().MaxWidth(460)
 		ui.Text(c, "多个接入点可以填同一账号的不同网关，也可以填不同账号。").
 			FontSize(13).TextColor(t.TextMuted).Wrap().MaxWidth(460)
+		joinHint := a.relayJoinLicenseHint()
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.PrimaryButton(c, "添加第一个接入点").Clicked() {
 				a.openNewEditor()
 			}
-			if ui.Button(c, "导入同事分享").FontSize(11).Clicked() {
+			if ui.Button(c, "导入同事分享").FontSize(11).Disabled(joinHint != "").Clicked() {
 				a.openRelayImport()
 			}
 		})
+		if joinHint != "" {
+			ui.Text(c, joinHint).FontSize(11).TextColor(t.Warning).Wrap().MaxWidth(460)
+		}
 	})
 }
 

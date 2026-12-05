@@ -204,6 +204,10 @@ func TestMaintenanceShowsDisabledScanWhenUnlicensed(t *testing.T) {
 	if !strings.Contains(texts, "查询备份") {
 		t.Fatal("backup lookup should stay available")
 	}
+	// 文案与「局域网分享」一致：告诉用户下一步点哪里，而不是只报缺什么。
+	if !strings.Contains(texts, "检查授权") {
+		t.Fatalf("hint does not point at 桌面授权: %q", texts)
+	}
 }
 
 // 捕获停止失败时同一句错误会在一秒内刷几十次；合并后只留一条并标注次数，

@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -78,14 +79,20 @@ func (a *app) lanShareSection(c *ui.Context) {
 			})
 			return
 		}
+		// 没权限就别让人点进去再看到一句英文错误：按钮置灰，原因写在按钮下面。
+		shareHint := a.lanShareLicenseHint()
+		joinHint := a.relayJoinLicenseHint()
 		ui.Row(c).Gap(8).Children(func() {
-			if ui.PrimaryButton(c, "开启共享…").FontSize(11).Clicked() {
+			if ui.PrimaryButton(c, "开启共享…").FontSize(11).Disabled(shareHint != "").Clicked() {
 				a.openLANShare()
 			}
-			if ui.Button(c, "导入同事分享…").FontSize(11).Clicked() {
+			if ui.Button(c, "导入同事分享…").FontSize(11).Disabled(joinHint != "").Clicked() {
 				a.openRelayImport()
 			}
 		})
+		for _, hint := range dedupeHints(shareHint, joinHint) {
+			ui.Text(c, hint).FontSize(11).TextColor(t.Warning).Wrap()
+		}
 	})
 }
 
@@ -422,4 +429,16 @@ func boolLabel(v bool) string {
 		return "是"
 	}
 	return "否"
+}
+
+// dedupeHints 去掉空提示与重复提示：整个许可不可用时，两个按钮的原因往往是同一句。
+func dedupeHints(hints ...string) []string {
+	out := make([]string, 0, len(hints))
+	for _, hint := range hints {
+		if hint == "" || slices.Contains(out, hint) {
+			continue
+		}
+		out = append(out, hint)
+	}
+	return out
 }

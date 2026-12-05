@@ -263,6 +263,9 @@ jobs:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
+            # Robolectric 运行时从 Maven 现拉 android-all jar，镜像抖动会让
+            # :app:testDebugUnitTest 直接失败（真实发生过），一并缓存。
+            ~/.m2/repository/org/robolectric
           key: gradle-${{ runner.os }}-${{ hashFiles('connect-hub/android/**/*.gradle*', 'connect-hub/android/gradle/wrapper/gradle-wrapper.properties', 'connect-hub/packaging/build-inputs.json') }}
           restore-keys: |
             gradle-${{ runner.os }}-
@@ -413,14 +416,16 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: 下载全部构建产物
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: 列出已准备产物
-        run: ls -lh dist/
+      - name: 确定 Release 标签版本
+        id: release_tag
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
+          elif [[ -n "${{ inputs.custom_tag }}" ]]; then
+            echo "tag=${{ inputs.custom_tag }}" >> $GITHUB_OUTPUT
+          else
+            echo "tag=v0.1.0-$(date +'%Y%m%d%H%M')" >> $GITHUB_OUTPUT
+          fi
 
       - name: 选择版本说明
         id: notes
@@ -435,16 +440,14 @@ jobs:
             printf '没有 docs/releases/%s.md，退回自动生成的变更清单\n' "$tag"
           fi
 
-      - name: 确定 Release 标签版本
-        id: release_tag
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
-          elif [[ -n "${{ inputs.custom_tag }}" ]]; then
-            echo "tag=${{ inputs.custom_tag }}" >> $GITHUB_OUTPUT
-          else
-            echo "tag=v0.1.0-$(date +'%Y%m%d%H%M')" >> $GITHUB_OUTPUT
-          fi
+      - name: 下载全部构建产物
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 列出已准备产物
+        run: ls -lh dist/
 
       - name: 清理旧资产（只保留发布需要的文件）
         if: startsWith(steps.release_tag.outputs.tag, 'v')

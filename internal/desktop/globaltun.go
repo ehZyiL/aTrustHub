@@ -53,11 +53,30 @@ func shQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// captureLogRepeatWindow 内完全相同的捕获日志只记一次，等到下一条不同日志时
+// 再补一行「（重复 N 次）」。停止失败时同一句错误会在同一秒里刷几十次。
+const captureLogRepeatWindow = 5 * time.Second
+
 // tunLogf records capture lifecycle messages in the shared log bus and app.log.
 func (a *app) tunLogf(format string, args ...any) {
-	if a.bus != nil {
-		a.bus.Add(logCaptureSource, fmt.Sprintf(format, args...))
+	if a.bus == nil {
+		return
 	}
+	line := fmt.Sprintf(format, args...)
+	a.captureLogMu.Lock()
+	repeated := line == a.captureLogLast && time.Since(a.captureLogAt) < captureLogRepeatWindow
+	if repeated {
+		a.captureLogHits++
+		a.captureLogMu.Unlock()
+		return
+	}
+	hits := a.captureLogHits
+	a.captureLogLast, a.captureLogAt, a.captureLogHits = line, time.Now(), 0
+	a.captureLogMu.Unlock()
+	if hits > 0 {
+		a.bus.Add(logCaptureSource, fmt.Sprintf("上一条日志重复 %d 次（已合并）", hits))
+	}
+	a.bus.Add(logCaptureSource, line)
 }
 
 // tunPointConfig mirrors cmd/multitun's per-point configuration.

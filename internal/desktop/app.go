@@ -281,6 +281,12 @@ type app struct {
 	// stop.
 	tickersStop chan struct{}
 	tunLogsDone <-chan struct{}
+	// captureLog* 用来合并捕获子系统的高频重复日志：停止失败时同一句错误会在一秒内
+	// 打印几十次，把真正的信息淹掉。
+	captureLogMu   sync.Mutex
+	captureLogLast string
+	captureLogAt   time.Time
+	captureLogHits int
 	// loadWarnings holds what loading the configuration had to correct, so
 	// start() can show it once the log sink exists.
 	loadWarnings []string

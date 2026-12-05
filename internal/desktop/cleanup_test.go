@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -202,5 +203,27 @@ func TestMaintenanceShowsDisabledScanWhenUnlicensed(t *testing.T) {
 	}
 	if !strings.Contains(texts, "查询备份") {
 		t.Fatal("backup lookup should stay available")
+	}
+}
+
+// 捕获停止失败时同一句错误会在一秒内刷几十次；合并后只留一条并标注次数，
+// 否则真正的信息（最后失败原因）会被淹掉。
+func TestCaptureLogMergesRepeats(t *testing.T) {
+	a := testApp(t)
+	var sink bytes.Buffer
+	a.bus.SetSink(&sink)
+	for i := 0; i < 6; i++ {
+		a.tunLogf("invalid Connect Hub runtime license")
+	}
+	a.tunLogf("授权失效后未能完成系统捕获清理")
+	out := sink.String()
+	if got := strings.Count(out, "invalid Connect Hub runtime license"); got != 1 {
+		t.Fatalf("repeated capture line was not merged: %d occurrences\n%s", got, out)
+	}
+	if !strings.Contains(out, "重复 5 次") {
+		t.Fatalf("merged line lost its repeat count:\n%s", out)
+	}
+	if !strings.Contains(out, "授权失效后未能完成系统捕获清理") {
+		t.Fatalf("next distinct line was dropped:\n%s", out)
 	}
 }

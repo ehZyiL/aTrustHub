@@ -14,9 +14,29 @@
 | 字段 | 必须等于 cf-auth 的 |
 |---|---|
 | `issuer` | `wrangler.toml` 的 `PUBLIC_BASE_URL`（无尾斜杠） |
-| `clientId` | `DESKTOP_OAUTH_CLIENT_ID` |
+| `clientId` | 产品行的 `oauth_client_id`（单产品时是 `DESKTOP_OAUTH_CLIENT_ID`） |
 | `build` | 候选包的构建号（cf-auth 用 `DESKTOP_MIN_BUILD` 拒旧构建） |
-| `publicKeys[].kid` | `DESKTOP_LICENSE_KID`（RFC 7638 缩略图） |
+| `publicKeys[].kid` | 产品行的 `license_kid`，留空则用 `DESKTOP_LICENSE_KID`（RFC 7638 缩略图） |
+
+## 多产品字段（可选，缺省即 Connect Hub）
+
+cf-auth 可以给多个软件发许可（见 cf-auth 的 `docs/desktop-licensing-multi-product.md`）。
+换一份本文件就能把同一个客户端骨架装成另一个软件，不改代码：
+
+| 字段 | 含义 | 缺省 |
+|---|---|---|
+| `product` | 服务端的 `service_id`；客户端据此生成证明载荷 | `connect-hub-desktop` |
+| `serviceId` | 同 `product`，内核用它判定许可的 `service_id` 声明 | 由 `product` 补全 |
+| `audience` | 许可的 `aud`，产品之间互不认账 | `connect-hub-runtime` |
+| `features` | 该产品允许的 feature 目录，必须包含 `desktop.use` | Connect Hub 的四个 scope |
+| `maxTtlSeconds` | 允许的最长许可有效期 | `4200` |
+| `docsUrl` | 「关于 → 使用说明」优先打开的地址，**只接受 https** | 退回落包的 `README.md` |
+
+只写 `product` 也可以：解析时会把它补成内核的 `serviceId`。但 `product` 与 `serviceId`
+同时出现且不一致会被拒绝——两份不同的值必然有一边是错的。
+
+`audience` / `serviceId` / `features` 只允许小写字母、数字与 `. - _ + /`（内核加载时校验），
+写错会让客户端直接报「授权配置无效」，所以在管理台改完这些值要跑一次上面的 `license:key` 校验。
 
 对不上时客户端不会报「配置错」，而是登录成功后一直停在「无法完成授权检查」——因为客户端
 每拿到一份许可都会判为无效。所以改这里之后请跑一次：

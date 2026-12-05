@@ -57,6 +57,16 @@ func ParseDesktopBuildConfig(raw []byte) (DesktopBuildConfig, error) {
 	if config.DocsURL != "" && !validDocsURL(config.DocsURL) {
 		return zero, ErrDesktopBuildConfig
 	}
+	// product 与 serviceId 是同一个值：只写 product 时把它补进交给内核的那份配置。
+	// 否则内核仍按 Connect Hub 判 service_id，第二产品签发的许可会被全部拒收，
+	// 而客户端只报「无法完成授权检查」，查不出原因。
+	if config.Product != "" && config.ServiceID == "" {
+		patched, err := injectServiceID(raw, config.Product)
+		if err != nil {
+			return zero, ErrDesktopBuildConfig
+		}
+		raw = patched
+	}
 	trust, err := hublicense.ParseEmbeddedTrust(base64.RawURLEncoding.EncodeToString(raw))
 	if err != nil {
 		return zero, ErrDesktopBuildConfig
@@ -69,6 +79,26 @@ func ParseDesktopBuildConfig(raw []byte) (DesktopBuildConfig, error) {
 		Issuer: config.Issuer, ClientID: config.ClientID, Build: config.Build, Trust: trust,
 		Product: product, DocsURL: config.DocsURL,
 	}, nil
+}
+
+// injectServiceID 在交给内核之前把 serviceId 补成产品标识。重新编码是为了让
+// 「只写 product」的配置也能被内核正确解析；字段顺序无关紧要，内核只校验
+// 结构、重复字段与值本身。
+func injectServiceID(raw []byte, serviceID string) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, ErrDesktopBuildConfig
+	}
+	value, err := json.Marshal(serviceID)
+	if err != nil {
+		return nil, err
+	}
+	fields["serviceId"] = value
+	patched, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	return patched, nil
 }
 
 // validDocsURL 只接受带主机的 https 链接：文档地址会交给系统浏览器打开，

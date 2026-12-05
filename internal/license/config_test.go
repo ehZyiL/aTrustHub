@@ -45,6 +45,65 @@ func buildConfigJSON(t *testing.T, extra map[string]any) []byte {
 
 // 多产品接入只需要换一份配置：product / audience / docsUrl 都要落到结构体里，
 // 否则「关于 → 使用说明」和产品名只能写死在代码里。
+// 只写 product（照方案文档的示例）也必须能用：客户端把它补成内核的 serviceId，
+// 否则第二产品签发的许可会被内核按 Connect Hub 判为无效。
+func TestParseDesktopBuildConfigInfersServiceIDFromProduct(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwk, err := json.Marshal(map[string]string{"kty": "RSA", "n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kid := base64.RawURLEncoding.EncodeToString(func() []byte { sum := sha256.Sum256(jwk); return sum[:] }())
+	// 文档示例的字段集合：有 product、audience，没有 serviceId。
+	raw, err := json.Marshal(map[string]any{
+		"issuer": testIssuer, "clientId": "demo-client", "build": 2,
+		"publicKeys": []string{string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))},
+		"product":    "demo-studio-desktop", "audience": "demo-studio-runtime",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := ParseDesktopBuildConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1800000000, 0)
+	claims := map[string]any{
+		"iss": testIssuer, "aud": "demo-studio-runtime", "sub": "account", "service_id": "demo-studio-desktop",
+		"device_id": "00000000-0000-4000-8000-000000000001", "run_id": "00000000-0000-4000-8000-000000000002",
+		"cnf":        map[string]string{"jkt": base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))},
+		"device_jkt": base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)),
+		"features":   []string{"desktop.use"}, "lease_seq": 1, "policy_revision": 1,
+		"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Unix() + 4200,
+		"jti": "00000000-0000-4000-8000-000000000003",
+	}
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := `{"alg":"RS256","kid":"` + kid + `","typ":"connect-hub-license+jwt"}`
+	unsigned := base64.RawURLEncoding.EncodeToString([]byte(header)) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	digest := sha256.Sum256([]byte(unsigned))
+	signature, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Trust.Verify(unsigned+"."+base64.RawURLEncoding.EncodeToString(signature), now); err != nil {
+		t.Fatalf("product-only config rejected its own licence: %v", err)
+	}
+	if config.Product != "demo-studio-desktop" {
+		t.Fatalf("product = %q", config.Product)
+	}
+}
+
 func TestParseDesktopBuildConfigCarriesProductFields(t *testing.T) {
 	raw := buildConfigJSON(t, map[string]any{
 		"product":   "demo-studio-desktop",

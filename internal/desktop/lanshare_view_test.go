@@ -1154,7 +1154,7 @@ func TestLanShareButtonsDisabledWhenUnlicensed(t *testing.T) {
 	a.desktopAuth = newDesktopAuthorization("invalid-embedded-config", nil)
 	tester := ui.NewTester(a.lanShareSection, 1120, 800)
 	texts := strings.Join(tester.Texts(), "|")
-	for _, want := range []string{"开启共享", "导入同事分享", "无法开启局域网分享"} {
+	for _, want := range []string{"开启共享", "导入同事分享", "无法开启或加入局域网分享"} {
 		if !strings.Contains(texts, want) {
 			t.Fatalf("missing %q in: %q", want, texts)
 		}
@@ -1170,5 +1170,12 @@ func TestLanShareButtonsDisabledWhenUnlicensed(t *testing.T) {
 	}
 	if a.relayImport.open {
 		t.Fatal("disabled import button still opened the dialog")
+	}
+	// 两个按钮被拦的原因只差一个动词：合成一段话，不要同一句提示出现两遍。
+	if got := strings.Count(texts, "请联系管理员"); got != 1 {
+		t.Fatalf("hint repeated %d times: %q", got, texts)
+	}
+	if !strings.Contains(texts, "无法开启或加入局域网分享") {
+		t.Fatalf("hints were not merged: %q", texts)
 	}
 }

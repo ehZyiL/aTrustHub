@@ -198,8 +198,9 @@ func TestMaintenanceShowsDisabledScanWhenUnlicensed(t *testing.T) {
 	if !strings.Contains(texts, "扫描残留") {
 		t.Fatal("scan button disappeared instead of being disabled")
 	}
-	if !strings.Contains(texts, "cleanup.run") {
-		t.Fatalf("missing scope hint: %q", texts)
+	// 文案只说到「找管理员开通 + 点检查授权」，不把 scope 名字塞给用户。
+	if strings.Contains(texts, "cleanup.run") {
+		t.Fatalf("hint leaks the scope name: %q", texts)
 	}
 	if !strings.Contains(texts, "查询备份") {
 		t.Fatal("backup lookup should stay available")

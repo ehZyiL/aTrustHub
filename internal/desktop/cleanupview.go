@@ -21,8 +21,7 @@ func (a *app) maintenanceSection(c *ui.Context) {
 			ui.Text(c, "正在查看备份与恢复；关闭恢复面板后可以继续扫描和清理。").FontSize(12).TextColor(t.TextMuted).Wrap()
 		case !licensed:
 			// 按钮留在原位但置灰：直接藏掉会让人以为功能被删了，而不是「没权限」。
-			ui.Text(c, "当前许可无法执行扫描与清理。请联系管理员开通 cleanup.run，"+
-				"再到「桌面授权」点「检查授权」。备份查询与恢复不受影响，随时可用。").
+			ui.Text(c, "当前许可无法执行扫描与清理。请联系管理员开通，再到「桌面授权」点「检查授权」。").
 				FontSize(12).TextColor(t.Warning).Wrap()
 		default:
 			ui.Text(c, "扫描和清理按任务运行。先卸载官方客户端，再检查残留；深度项默认不选。").FontSize(12).TextColor(t.TextMuted).Wrap()

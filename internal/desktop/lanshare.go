@@ -305,6 +305,12 @@ func (a *app) relayJoinLicenseHint() string {
 }
 
 func (a *app) relayLicenseHint(feature, action string) string {
+	return a.relayLicenseHintFor([]string{feature}, action)
+}
+
+// relayLicenseHintFor 一次判多个 scope：两个入口都被拦时用同一段话说明原因，
+// 而不是把「开启」和「加入」各写一遍。
+func (a *app) relayLicenseHintFor(features []string, action string) string {
 	if a.desktopAuth == nil {
 		return ""
 	}
@@ -327,8 +333,10 @@ func (a *app) relayLicenseHint(feature, action string) string {
 	if !desktopRunAllows(view, "desktop.use") {
 		return unavailable
 	}
-	if !desktopRunAllows(view, feature) {
-		return "当前许可无法" + action + "。请联系管理员开通，再到「桌面授权」点「检查授权」。"
+	for _, feature := range features {
+		if !desktopRunAllows(view, feature) {
+			return "当前许可无法" + action + "。请联系管理员开通，再到「桌面授权」点「检查授权」。"
+		}
 	}
 	return ""
 }

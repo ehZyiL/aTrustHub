@@ -77,8 +77,20 @@ type lanDiscoveryUI struct {
 	// searchWindow is how long an empty list reads as "still looking". It is a
 	// variable so tests can shorten it.
 	searchWindow time.Duration
-	starting     bool
-	generation   uint64
+	// now is time.Now in production. Tests inject a clock so the window is
+	// decided by an explicit instant, not by how loaded the machine is: a
+	// budget measured in tens of milliseconds is not reproducible on CI.
+	now        func() time.Time
+	starting   bool
+	generation uint64
+}
+
+// clockNow is the UI-thread clock behind the "still looking" window.
+func (u *lanDiscoveryUI) clockNow() time.Time {
+	if u.now != nil {
+		return u.now()
+	}
+	return time.Now()
 }
 
 type lanBrowseRequest struct {
@@ -334,7 +346,7 @@ func (a *app) startLANDiscoveryBrowsing() {
 	d.ui.snap = discovery.Snapshot{}
 	d.ui.searching = true
 	d.ui.starting = true
-	d.ui.startedAt = time.Now()
+	d.ui.startedAt = d.ui.clockNow()
 	d.mu.Lock()
 	if d.shutDown {
 		d.mu.Unlock()
@@ -540,7 +552,7 @@ func (a *app) drainLANDiscovery() {
 	if window <= 0 {
 		window = 5 * time.Second
 	}
-	d.ui.searching = len(d.ui.cands) == 0 && time.Since(d.ui.startedAt) < window
+	d.ui.searching = len(d.ui.cands) == 0 && d.ui.clockNow().Sub(d.ui.startedAt) < window
 	d.mu.Lock()
 	d.frameWanted = d.ui.searching
 	if !d.ui.searching {

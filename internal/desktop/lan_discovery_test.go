@@ -592,11 +592,39 @@ func TestAcceptanceMacPackageDeclaresDiscovery(t *testing.T) {
 	}
 }
 
+// lanTestClock is the injected clock behind the "still looking" window. The
+// window used to be measured with time.Since against a 40ms budget, so the
+// same code passed locally and failed on a loaded CI runner.
+type lanTestClock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func newLANTestClock() *lanTestClock {
+	return &lanTestClock{at: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+}
+
+func (c *lanTestClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.at
+}
+
+// advance moves the clock past the window, which is what the old sleep tried to
+// wait for.
+func (c *lanTestClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = c.at.Add(d)
+}
+
 // A9/E30 (spec §9.1.3): the first seconds must read as "still searching", not
 // as "there is nothing", and the transition must happen without a user action.
 func TestAcceptanceFirstSecondsReadAsSearching(t *testing.T) {
 	a, _, _, _ := discoveryApp(t)
-	a.lanDisc.ui.searchWindow = 40 * time.Millisecond
+	clock := newLANTestClock()
+	a.lanDisc.ui.now = clock.now
+	a.lanDisc.ui.searchWindow = 5 * time.Second
 	a.openRelayImport()
 	a.relayImport.tab = 0
 	a.drainLANDiscovery()
@@ -609,7 +637,7 @@ func TestAcceptanceFirstSecondsReadAsSearching(t *testing.T) {
 		t.Fatalf("首轮过早判定没有分享：%s", texts)
 	}
 	// After the window, the honest empty state takes over on the next frame.
-	time.Sleep(60 * time.Millisecond)
+	clock.advance(6 * time.Second)
 	a.drainLANDiscovery()
 	a.invalidate()
 	tt = ui.NewTester(a.view, 1120, 800)
@@ -920,13 +948,16 @@ func TestIdleDiscoveryIsFree(t *testing.T) {
 		t.Fatal("兜底 tick 触发了重绘")
 	}
 	// While the page is open and still searching, one frame per tick is
-	// expected, and it stops once the window expires.
+	// expected, and it stops once the window expires. The clock is injected so
+	// the window is an explicit instant instead of a race with a loaded runner.
+	clock := newLANTestClock()
+	a.lanDisc.ui.now = clock.now
+	a.lanDisc.ui.searchWindow = 10 * time.Millisecond
 	a.openLANDiscovery()
 	if !a.lanDiscoveryNeedsFrame() {
 		t.Fatal("搜索窗口内应当允许刷新搜索提示")
 	}
-	a.lanDisc.ui.searchWindow = 10 * time.Millisecond
-	time.Sleep(20 * time.Millisecond)
+	clock.advance(20 * time.Millisecond)
 	a.drainLANDiscovery()
 	if a.lanDiscoveryNeedsFrame() {
 		t.Fatal("搜索窗口结束后不应继续请求帧")

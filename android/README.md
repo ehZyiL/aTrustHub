@@ -32,7 +32,7 @@ Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Window
 | 诊断 | 入口在设置里打开**独立弹窗页面**（不内联撑长设置页），最多 200 条：界面按 `HH:mm:ss`（非当天带日期）显示，操作名/结果码本地化为中文（原码以括号保留）；同类记录聚合为 `×N`；失败 `✕` 红、自愈类（`stale`/`busy`/`timeout`/`canceled`/`network_transient`）`⚠` 琥珀（暗色主题 `primary` 与正文同色，故用独立 warning 色）；可“仅失败”筛选，最新失败被挤出窗口时置顶；点一组看详情（原始值、次数与最早时间、一句处理建议、复制该组全部原始记录）；导出写到系统 **下载/ConnectHub/**（MediaStore，无需存储权限）并显示文件名（只有这一个出口）；导出内容只含逐条原始 `time/operation/code`（`ui/Diagnostics.kt`、`ui/DiagnosticText.kt`） |
 | 局域网分享接收端 | 发现浏览（仅私网候选、过滤本机与已添加的分享）+ v2 邀请码配对（核对码 → 对方批准 → 先保存凭据再 Ack）+ v1 口令导入（解析预览、已添加提示、拒绝用口令覆盖配对节点）：进程内 relay 客户端、按分享身份去重、token/设备私钥经 Keystore 密钥加密后存私有文件、资源历史写 `relay-known/`（写失败拒绝授权、丢失后保持历史门）、启动先灌历史；接收端资源进入 VpnService 捕获，映射 DNS 复用桌面路径（`internal/androidcore/relay_*.go`、`ui/RelayDiscoveryPage.kt`、`ui/RelayImportPage.kt`） |
 | 局域网分享（主机侧） | 手机作主机把已登录网关分享给同网段设备：进程内 `relay.Controller` + TLS/CONNECT 服务、v1 口令、DNS-SD 发布、v2 邀请配对与设备撤销；分享证书私钥与 v1 token 使用 `noBackupFilesDir/app-core/lan-share` 的私有文件后端，不走接收端 vault（`internal/androidcore/share_identity.go`、`ui/SharePage.kt`、`network/LanMonitor.kt`）。已有 Android 14 实机链路记录，完整发布验收未完成，见 §5 |
-| 打包与校验 | debug / unsigned release 候选、外部测试签名入口、两层原生完整性校验、来源收据（见 §3） |
+| 打包与校验 | debug 与 release APK、GitHub Actions 签名、两层原生完整性校验、来源收据（见 §3） |
 
 未实现或未验收（不要按"已支持"引用）：
 
@@ -47,7 +47,7 @@ Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Window
   以及 T11 的映射 DNS/重叠网段/旧 alias 矩阵仍待验。`lan_relay` 接入点依旧不能再被分享（禁止回环）。
 - **Always-on / 系统锁定模式、完整设备与实网矩阵**：G0–G6 未整体通过，见 [W13 记录](../docs/plans/android-w13-delivery-2026-11-28.md)。
 - **实网目标页验收**：早期记录中的 HTTP 403 不代表后续全部链路失败；同日后续记录已有 Android 主机业务目标 `/login` 返回 200，以及 Windows 分享的内网页面在手机正常渲染。应按具体链路引用[后续记录 §八点二](../docs/review/android-lan-sharing-2026-11-29.md)，完整目标与多网关矩阵仍待验。
-- **实际外部签名发布**：签名入口已实现，尚未用真实签名材料执行。
+- **签名发布验收**：本地签名构建已通过验签。仍需验证 GitHub 构建收据与签名包的实机覆盖升级。
 - **覆盖率**：没有采集，不报告覆盖率数字。
 - **IPv6、公网 UDP、Private DNS、IPv6-only 网络**：明确不支持或被拒绝；浏览器 SSO 仍是"外部浏览器 + 手工回填"实验路径。
 
@@ -102,7 +102,7 @@ export GO=/absolute/path/to/go1.27.4/bin/go  # 默认 go 版本不符时显式�
 |---|---|
 | `./scripts/android.sh check` | 只校验工具链与内核是否就位 |
 | `./scripts/android.sh build` | 默认 `--variant debug`：构建原生组件 + `:app:probeReceipt` + APK 并校验 |
-| `./scripts/android.sh build --variant release` | 未签名 release 候选（不自动签名、不发布） |
+| `./scripts/android.sh build --variant release` | 有完整签名配置时生成签名 APK，默认生成 unsigned 候选 |
 | `./scripts/android.sh build --variant all` | 两种候选都构建 |
 | `./scripts/android.sh test --variant all` | 追加 `:app:testDebugUnitTest`、`:app:assembleDebugAndroidTest`、`:app:lintDebug/:app:lintRelease` |
 | `./scripts/android.sh verify --variant all` | 只校验已有 APK 与收据，不需要构建工具链 |
@@ -135,6 +135,31 @@ export GO=/absolute/path/to/go1.27.4/bin/go  # 默认 go 版本不符时显式�
 ```bash
 :app:releaseReceipt -PrequireReleaseSigning=true   # 要求必须产出签名候选
 ```
+
+### GitHub Actions 签名
+
+在发布仓库的 **Settings → Secrets and variables → Actions → Repository secrets** 中配置：
+
+| Secret | 内容 |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | 同一份 `.jks` 或 `.p12` 文件的单行 Base64 文本 |
+| `ANDROID_STORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | 私钥别名 |
+| `ANDROID_KEY_PASSWORD` | 私钥密码。使用同一密码的 PKCS#12 密钥库填写 keystore 密码 |
+
+可在 PowerShell 中将 keystore 编码后直接通过标准输入交给已登录的 GitHub CLI：
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes('C:\path\to\release.p12')) |
+    gh secret set ANDROID_KEYSTORE_BASE64 --repo OWNER/REPO
+```
+
+首次验证时，在 **Actions → Build & Release → Run workflow** 选择包含此配置的分支，保持 `create_release` 关闭。成功后从该次运行的
+`connect-hub-android-arm64` 工件下载 `connect-hub-android-release.apk` 和 `android-release-receipt.json`，收据中的 `signature_verified` 应为 `true`。
+
+推送 `v*` 标签或手动开启 `create_release` 时必须提供四项 Secrets。签名 APK 与收据会随其他平台产物进入 GitHub Release。
+手动运行且关闭 `create_release` 时，如果四项 Secrets 均未配置，工件包含 `connect-hub-android-release-unsigned.apk`。只配置部分 Secrets 会使 Android job 失败。
+后续覆盖升级应继续使用相同的签名证书。
 
 ---
 

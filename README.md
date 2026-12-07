@@ -17,7 +17,7 @@
 
 | | Windows 10/11 | Linux | macOS 11+ | Android |
 |---|---|---|---|---|
-| 分发形态 | 便携包 `.zip` + 安装包 `Setup.exe` | 便携包 `.tar.gz`（含 systemd 助手与桌面图标脚本） | `Connect Hub.app` / `.dmg` / `.tar.gz` | APK（debug / 未签名 release 候选） |
+| 分发形态 | 便携包 `.zip` + 安装包 `Setup.exe` | 便携包 `.tar.gz`（含 systemd 助手与桌面图标脚本） | `Connect Hub.app` / `.dmg` / `.tar.gz` | APK（debug / 签名 release，配置见 [Android 构建说明](android/README.md#github-actions-签名)） |
 | 架构 | amd64 | x86_64（随本机 `GOARCH`，可交叉编译） | arm64、amd64 | arm64 |
 | 构建入口 | `scripts/package-windows.sh` | `scripts/package-linux.sh` | `scripts/package-mac.sh` | `scripts/android.sh` |
 | 验收状态 | 已实机验证；少数项见 [roadmap](docs/roadmap.md) B 类 | 已实机验证（应用接管 + 分享） | 构建与打包可用，功能未逐项实机验收 | 开发/候选版，G0–G6 未整体通过 |

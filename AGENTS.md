@@ -158,7 +158,7 @@ go run ./internal/workeripc/cmd/protogen -check \
 - 新标签必须落在实际构建的提交上：release 步骤已设 `target_commitish: ${{ github.sha }}`，
   否则 GitHub 会把标签指到默认分支，Release 的源码包和产物就对不上。
 - Release 资产：Windows zip + Setup.exe、Linux tar.gz、macOS 两个 arch 的 dmg + tar.gz、
-  Android debug/unsigned 两个 APK、三份收据与依赖清单。
+  Android debug/签名 release 两个 APK、三份收据与依赖清单。Android 发布需要 [四项签名 Secrets](android/README.md#github-actions-签名)。
 - 内核提交先推 fork 再推产品分支，否则 CI 检出子模块失败。
 
 ## 10. 文档维护

@@ -215,8 +215,10 @@ jobs:
           if-no-files-found: error
 
   build-android:
-    name: 构建 Android 候选 APK (arm64)
+    name: 构建 Android APK (arm64)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: 检出 Connect Hub (主仓库)
         uses: actions/checkout@v4
@@ -224,6 +226,7 @@ jobs:
           path: connect-hub
           submodules: recursive
           token: ${{ secrets.GH_PAT || github.token }}
+          persist-credentials: false
 
       - name: 读取固定构建输入
         id: inputs
@@ -296,20 +299,48 @@ jobs:
           "$manager" --install "platforms;android-${{ steps.inputs.outputs.compile_sdk }}" "build-tools;${{ steps.inputs.outputs.build_tools }}"
           [[ -f "$sdk/$platform" && -f "$sdk/$signer" ]]
 
-      - name: 构建 debug 与未签名 release 候选
+      - name: 构建并校验 Android APK
         working-directory: connect-hub
+        env:
+          REQUIRE_ANDROID_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release) }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          CONNECT_HUB_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          CONNECT_HUB_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          CONNECT_HUB_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          release_apk=app-release-unsigned.apk
+          release_suffix=release-unsigned
+          if [[ "$REQUIRE_ANDROID_SIGNING" == true || -n "$ANDROID_KEYSTORE_BASE64$CONNECT_HUB_ANDROID_STORE_PASSWORD$CONNECT_HUB_ANDROID_KEY_ALIAS$CONNECT_HUB_ANDROID_KEY_PASSWORD" ]]; then
+            if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$CONNECT_HUB_ANDROID_STORE_PASSWORD" || -z "$CONNECT_HUB_ANDROID_KEY_ALIAS" || -z "$CONNECT_HUB_ANDROID_KEY_PASSWORD" ]]; then
+              echo '::error::Android 签名需要配置 ANDROID_KEYSTORE_BASE64、ANDROID_STORE_PASSWORD、ANDROID_KEY_ALIAS 和 ANDROID_KEY_PASSWORD。'
+              exit 1
+            fi
+            signing_dir=$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")
+            export CONNECT_HUB_ANDROID_KEYSTORE="$signing_dir/release.keystore"
+            trap 'rm -f -- "$CONNECT_HUB_ANDROID_KEYSTORE"; rmdir -- "$signing_dir"' EXIT
+            if ! (umask 077; printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$CONNECT_HUB_ANDROID_KEYSTORE"); then
+              echo '::error::ANDROID_KEYSTORE_BASE64 不是有效的 Base64。'
+              exit 1
+            fi
+            export ORG_GRADLE_PROJECT_requireReleaseSigning=true
+            release_apk=app-release.apk
+            release_suffix=release
+          else
+            unset CONNECT_HUB_ANDROID_STORE_PASSWORD CONNECT_HUB_ANDROID_KEY_ALIAS CONNECT_HUB_ANDROID_KEY_PASSWORD
+          fi
+          unset ANDROID_KEYSTORE_BASE64
           ./scripts/android.sh test --variant all
+          unset CONNECT_HUB_ANDROID_STORE_PASSWORD CONNECT_HUB_ANDROID_KEY_ALIAS CONNECT_HUB_ANDROID_KEY_PASSWORD
           # 全部摊平到同一目录：upload-artifact 按路径的公共前缀决定产物内部层级，
           # 摊平后 release 端拿到的就是不带子目录的文件名。
           assets=build/release-assets
           mkdir -p "$assets"
           install -m 0644 android/app/build/outputs/apk/debug/app-debug.apk "$assets/connect-hub-android-debug.apk"
-          install -m 0644 android/app/build/outputs/apk/release/app-release-unsigned.apk "$assets/connect-hub-android-release-unsigned.apk"
+          install -m 0644 "android/app/build/outputs/apk/release/$release_apk" "$assets/connect-hub-android-$release_suffix.apk"
           install -m 0644 build/android/core/build-manifest.json "$assets/android-native-receipt.json"
           install -m 0644 build/android/core/apk-receipt.json "$assets/android-debug-receipt.json"
-          install -m 0644 build/android/core/apk-release-receipt.json "$assets/android-release-unsigned-receipt.json"
+          install -m 0644 build/android/core/apk-release-receipt.json "$assets/android-$release_suffix-receipt.json"
           install -m 0644 build/android/core/android-dependencies.json "$assets/android-dependencies.json"
           ls -l "$assets"
 
@@ -462,7 +493,7 @@ jobs:
           fi
           # 发布集合：各平台安装包/便携包 + Android APK + Android 的三份收据与
           # 依赖清单（AGENTS.md §9 列明的资产）。其余中间产物一并清掉。
-          keep='^(connect-hub[^/]*\.(zip|tar\.gz|exe|dmg)|connect-hub-android[^/]*\.apk|android-[a-z-]+-receipt\.json|android-dependencies\.json)$'
+          keep='^(connect-hub[^/]*\.(zip|tar\.gz|exe|dmg)|connect-hub-android-(debug|release)\.apk|android-(native|debug|release)-receipt\.json|android-dependencies\.json)$'
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
           while IFS= read -r name; do
             [[ -z "$name" ]] && continue
@@ -484,7 +515,8 @@ jobs:
             dist/*.tar.gz
             dist/*.exe
             dist/*.dmg
-            dist/connect-hub-android-*.apk
+            dist/connect-hub-android-debug.apk
+            dist/connect-hub-android-release.apk
             dist/android-*-receipt.json
             dist/android-dependencies.json
           # 有仓库版本说明就用它（body_path 为空时 action 会忽略），否则退回

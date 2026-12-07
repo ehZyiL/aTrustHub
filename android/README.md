@@ -7,7 +7,7 @@ Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Window
 功能、体验及数据兼容边界见[桌面与 Android 对照](../docs/design/platform-differences.md)。
 
 - 应用 ID：`io.github.ehzyil.connecthub`
-- `versionCode 3` / `versionName 0.2.3`（`android/app/build.gradle.kts`）
+- `versionCode 4` / `versionName 0.2.4`（`android/app/build.gradle.kts`）
 - 构建输入唯一真源：[`packaging/build-inputs.json`](../packaging/build-inputs.json)（Go、JDK、SDK、Gradle 及依赖版本）
 - 当前定位：**开发 / 候选构建**。所有 APK 收据均 `release_approved=false`，不构成发行批准。
 

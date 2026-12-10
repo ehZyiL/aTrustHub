@@ -65,16 +65,20 @@ func (s *Stack) Start() error {
 		return errors.New(err.String())
 	}
 	s.stack.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: 1}})
+	// The window must cover a bandwidth-delay product worth of data. Upstream
+	// gVisor defaults to 1 MiB; 256 KiB capped a single TCP flow at
+	// 256 KiB / RTT (about 34 Mbps at 60 ms), and application takeover passed
+	// through this buffer once per direction.
 	rcvOpt := tcpip.TCPReceiveBufferSizeRangeOption{
 		Min:     4096,
-		Default: 32768,
-		Max:     262144,
+		Default: 65536,
+		Max:     1 << 20,
 	}
 	s.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &rcvOpt)
 	sndOpt := tcpip.TCPSendBufferSizeRangeOption{
 		Min:     4096,
-		Default: 32768,
-		Max:     262144,
+		Default: 65536,
+		Max:     1 << 20,
 	}
 	s.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &sndOpt)
 	if err := s.stack.SetSpoofing(1, true); err != nil {

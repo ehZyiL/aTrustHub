@@ -15,7 +15,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -499,24 +501,88 @@ var copyBufPool = sync.Pool{
 	},
 }
 
+// relayThroughput is a diagnostic for a slow direction. It answers whether the
+// local entry already only receives the reported rate (the client paces, or a
+// layer above this one throttles) or whether it pushes much more than the
+// tunnel delivers. Enabled with EASYCONNECT_TUNNEL_STATS=1 or a file path.
+var relayThroughput struct {
+	once     sync.Once
+	enabled  atomic.Bool
+	upload   atomic.Uint64
+	download atomic.Uint64
+	active   atomic.Int64
+}
+
+func startRelayStats() {
+	relayThroughput.once.Do(func() {
+		if os.Getenv("EASYCONNECT_TUNNEL_STATS") == "" {
+			return
+		}
+		relayThroughput.enabled.Store(true)
+		go func() {
+			ticker := time.NewTicker(5 * time.Second)
+			defer ticker.Stop()
+			var lastUpload, lastDownload uint64
+			for range ticker.C {
+				upload, download := relayThroughput.upload.Load(), relayThroughput.download.Load()
+				log.Printf("proxy relay stats: upload %.1f KB/s download %.1f KB/s active=%d",
+					float64(upload-lastUpload)/5/1024, float64(download-lastDownload)/5/1024,
+					relayThroughput.active.Load())
+				lastUpload, lastDownload = upload, download
+			}
+		}()
+	})
+}
+
 // pipe copies both ways until both directions finish. A write half-close
 // lets the peer see the end of the request or the response without cutting
 // the other direction short.
+// countingReader reports bytes as they move. io.CopyBuffer returns its count
+// only at EOF, so counting the return value would report every byte at the end
+// of the connection and show a live rate of zero the whole way through.
+type countingReader struct {
+	r       io.Reader
+	counter *atomic.Uint64
+}
+
+func (c countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.counter.Add(uint64(n))
+	}
+	return n, err
+}
+
+// copyDirection moves src to dst. The counting wrapper is only installed when
+// stats are on: wrapping hides the source's WriteTo, which is what lets a
+// *net.TCPConn use splice instead of copying through user space.
+func copyDirection(dst io.Writer, src io.Reader, counter *atomic.Uint64, buf []byte, count bool) {
+	if count {
+		_, _ = io.CopyBuffer(dst, countingReader{r: src, counter: counter}, buf)
+		return
+	}
+	_, _ = io.CopyBuffer(dst, src, buf)
+}
+
 func pipe(a, b net.Conn) {
+	startRelayStats()
+	relayThroughput.active.Add(1)
+	defer relayThroughput.active.Add(-1)
+	count := relayThroughput.enabled.Load()
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		buf := copyBufPool.Get().(*[]byte)
 		defer copyBufPool.Put(buf)
-		_, _ = io.CopyBuffer(b, a, *buf)
+		copyDirection(b, a, &relayThroughput.upload, *buf, count)
 		closeWrite(b)
 	}()
 	go func() {
 		defer wg.Done()
 		buf := copyBufPool.Get().(*[]byte)
 		defer copyBufPool.Put(buf)
-		_, _ = io.CopyBuffer(a, b, *buf)
+		copyDirection(a, b, &relayThroughput.download, *buf, count)
 		closeWrite(a)
 	}()
 	wg.Wait()

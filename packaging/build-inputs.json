@@ -1,7 +1,7 @@
 {
   "go": "1.27.4",
   "kernel_repository": "ehZyiL/zju-connect",
-  "kernel_commit": "eb09d27b8990f9a4b8b9382138e0a84720c88313",
+  "kernel_commit": "993a15bcf953c75c75b95beb93920ddd6d9f2f15",
   "android": {
     "min_sdk": 29,
     "compile_sdk": 36,

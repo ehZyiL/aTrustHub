@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"io"
@@ -270,5 +271,62 @@ func TestHTTPConnectProxy(t *testing.T) {
 	}
 	if string(got) != "echo:" {
 		t.Fatalf("echo = %q", got)
+	}
+}
+
+// writerToSource records whether the relay used the source's WriteTo fast path.
+// *net.TCPConn implements it with splice on Linux, so wrapping the source for
+// statistics silently downgrades every relayed connection to user-space copies.
+type writerToSource struct {
+	payload []byte
+	fast    int
+}
+
+func (s *writerToSource) Read(p []byte) (int, error) {
+	if len(s.payload) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, s.payload)
+	s.payload = s.payload[n:]
+	return n, nil
+}
+
+func (s *writerToSource) WriteTo(w io.Writer) (int64, error) {
+	s.fast++
+	n, err := w.Write(s.payload)
+	s.payload = s.payload[n:]
+	return int64(n), err
+}
+
+type sinkWriter struct{ written bytes.Buffer }
+
+func (w *sinkWriter) Write(p []byte) (int, error) { return w.written.Write(p) }
+
+// With statistics off, relay must keep the fast path: the previous change
+// wrapped every source in a counting reader, which hides WriteTo even when
+// nobody reads the counters.
+func TestCopyDirectionKeepsFastPathWhenStatsOff(t *testing.T) {
+	src := &writerToSource{payload: []byte("payload")}
+	dst := &sinkWriter{}
+	copyDirection(dst, src, &relayThroughput.upload, make([]byte, 16), false)
+	if src.fast != 1 {
+		t.Fatalf("WriteTo used %d times with stats off, want 1", src.fast)
+	}
+	if dst.written.String() != "payload" {
+		t.Fatalf("relayed %q, want %q", dst.written.String(), "payload")
+	}
+}
+
+// With statistics on the wrapper is expected, and it must still count live.
+func TestCopyDirectionCountsWhenStatsOn(t *testing.T) {
+	before := relayThroughput.download.Load()
+	src := &writerToSource{payload: []byte("payload")}
+	dst := &sinkWriter{}
+	copyDirection(dst, src, &relayThroughput.download, make([]byte, 16), true)
+	if got := relayThroughput.download.Load() - before; got != 7 {
+		t.Fatalf("counted %d bytes, want 7", got)
+	}
+	if dst.written.String() != "payload" {
+		t.Fatalf("relayed %q, want %q", dst.written.String(), "payload")
 	}
 }

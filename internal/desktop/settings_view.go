@@ -49,6 +49,7 @@ const (
 	settingLogs
 	settingAbout
 	settingMaintenance
+	settingBackup
 )
 
 // settingsPage 是整页设置：顶部切换分区，改动即时生效。
@@ -71,6 +72,7 @@ func (a *app) settingsPage(c *ui.Context) {
 			if supportsCleanup() {
 				labels = append(labels, "维护")
 			}
+			labels = append(labels, "备份")
 			ui.Segmented(c, &d.section, labels...).Label("设置分类").Background(t.SurfaceHover).Radius(8)
 		})
 		ui.Divider(c)
@@ -87,6 +89,8 @@ func (a *app) settingsPage(c *ui.Context) {
 					a.aboutSection(c)
 				case settingMaintenance:
 					a.maintenanceSection(c)
+				case settingBackup:
+					a.backupSection(c)
 				default:
 					a.generalSection(c)
 				}

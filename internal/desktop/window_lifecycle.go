@@ -116,6 +116,7 @@ func (a *app) start(restoreEnvironment func()) {
 	// 窗口藏在托盘时也照跑，只是不画。
 	go a.startStateTicker()
 	a.startUpdateScheduler()
+	a.startBackupScheduler()
 	// 自动安装发生在上一进程退出之后，结果只能下次启动时读。
 	a.reportPendingUpdateResult()
 

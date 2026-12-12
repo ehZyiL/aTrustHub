@@ -1,0 +1,566 @@
+package desktop
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/backup"
+	"github.com/ehzyil/connect-hub/internal/model"
+)
+
+// 备份同步用到的凭据键。WebDAV 密码与备份口令都进系统凭据库，
+// 不进 config.json，也不进备份包本身。
+const (
+	secretBackupPassword   = "backup.webdav.password"
+	secretBackupPassphrase = "backup.passphrase"
+)
+
+// backupPanel 是设置页「备份」分区的界面状态。
+//
+// 后台操作只改这里，再用 a.win.Update 通知 UI 线程重画；面板每帧只读快照，
+// 避免后台 goroutine 和渲染抢同一份字段。
+type backupPanel struct {
+	mu        sync.Mutex
+	svc       *backup.Service
+	svcKey    string
+	busy      bool
+	message   string
+	failure   string
+	plan      *backup.Plan
+	snapshots []backup.Snapshot
+	status    backup.Status
+	loaded    bool
+
+	// 草稿值：地址、账号、远端目录、密码、口令。
+	endpoint    string
+	user        string
+	password    string
+	remoteDir   string
+	passphrase  string
+	remember    bool
+	showSecrets bool
+}
+
+// backupView 是渲染用的只读快照。
+type backupView struct {
+	busy       bool
+	message    string
+	failure    string
+	plan       *backup.Plan
+	snapshots  []backup.Snapshot
+	status     backup.Status
+	endpoint   string
+	user       string
+	password   string
+	remoteDir  string
+	passphrase string
+	remember   bool
+	show       bool
+}
+
+func (a *app) viewBackup() backupView {
+	p := &a.backupPanel
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return backupView{busy: p.busy, message: p.message, failure: p.failure, plan: p.plan,
+		snapshots: append([]backup.Snapshot(nil), p.snapshots...), status: p.status,
+		endpoint: p.endpoint, user: p.user, password: p.password, remoteDir: p.remoteDir,
+		passphrase: p.passphrase, remember: p.remember, show: p.showSecrets}
+}
+
+// loadBackupDrafts 第一次进设置页时把已保存的地址与凭据读进草稿。
+func (a *app) loadBackupDrafts() {
+	p := &a.backupPanel
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.loaded {
+		return
+	}
+	p.loaded = true
+	p.endpoint = a.cfg.Settings.BackupEndpoint
+	p.user = a.cfg.Settings.BackupUser
+	p.remoteDir = a.cfg.Settings.BackupRemoteDir
+	if value, err := a.store.Secret(secretBackupPassword); err == nil {
+		p.password = value
+	}
+	if value, err := a.store.Secret(secretBackupPassphrase); err == nil {
+		p.passphrase = value
+		p.remember = value != ""
+	}
+	if service, err := a.backupService(); err == nil {
+		p.status = service.Status()
+		if items, err := service.Snapshots().List(); err == nil {
+			p.snapshots = items
+		}
+	}
+}
+
+// backupService 按当前设置构造服务；地址变了就重建。
+func (a *app) backupService() (*backup.Service, error) {
+	p := &a.backupPanel
+	settings := a.cfg.Settings
+	key := settings.BackupEndpoint + "|" + settings.BackupUser + "|" + settings.BackupRemoteDir
+	if p.svc != nil && p.svcKey == key {
+		return p.svc, nil
+	}
+	password := ""
+	if value, err := a.store.Secret(secretBackupPassword); err == nil {
+		password = value
+	}
+	service, err := backup.NewService(a.store, backup.Options{
+		DataDir:    a.dir,
+		DeviceName: deviceDisplayName(),
+		WebDAV: backup.WebDAVConfig{Endpoint: settings.BackupEndpoint,
+			Username: settings.BackupUser, Password: password,
+			Dir: settings.BackupRemoteDir},
+	})
+	if err != nil {
+		return nil, err
+	}
+	p.svc = service
+	p.svcKey = key
+	return service, nil
+}
+
+// deviceDisplayName 是写进备份包的设备名，冲突副本里也会看到它。
+func deviceDisplayName() string {
+	return appName
+}
+
+// backupPassphrase 取本次操作要用的口令：勾了记住就用凭据库里的。
+func (a *app) backupPassphrase() string {
+	p := &a.backupPanel
+	p.mu.Lock()
+	remember := p.remember
+	draft := strings.TrimSpace(p.passphrase)
+	p.mu.Unlock()
+	if remember {
+		if value, err := a.store.Secret(secretBackupPassphrase); err == nil && value != "" {
+			return value
+		}
+	}
+	return draft
+}
+
+// backupRun 在后台跑一次操作：置忙、执行、回写结果，最后刷新状态。
+func (a *app) backupRun(label string, fn func(ctx context.Context, svc *backup.Service) (string, error)) {
+	p := &a.backupPanel
+	p.mu.Lock()
+	if p.busy {
+		p.mu.Unlock()
+		return
+	}
+	p.busy = true
+	p.failure = ""
+	p.message = label
+	p.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		message := ""
+		var failure string
+		service, err := a.backupService()
+		if err != nil {
+			failure = err.Error()
+		} else if result, err := fn(ctx, service); err != nil {
+			failure = err.Error()
+		} else {
+			message = result
+		}
+		if a.win == nil {
+			return
+		}
+		a.win.Update(func() {
+			p.mu.Lock()
+			p.busy = false
+			p.failure = failure
+			p.message = message
+			if service != nil {
+				p.status = service.Status()
+				if items, err := service.Snapshots().List(); err == nil {
+					p.snapshots = items
+				}
+			}
+			p.mu.Unlock()
+		})
+	}()
+}
+
+// backupSection 是设置页的「备份」分区。
+func (a *app) backupSection(c *ui.Context) {
+	t := c.Theme()
+	a.loadBackupDrafts()
+	view := a.viewBackup()
+	p := &a.backupPanel
+
+	settingsGroup(c, "WebDAV 远端", func() {
+		ui.Field(c, "服务器地址", func() {
+			e := ui.TextInput(c, &p.endpoint).Placeholder("https://example.com/dav/user/webdav").Width(360)
+			if e.Submitted() || e.PressedOutside() {
+				a.saveBackupSettings()
+			}
+		})
+		ui.Row(c).Gap(12).AlignItems(ui.End).Wrap().Children(func() {
+			ui.Field(c, "用户名", func() {
+				e := ui.TextInput(c, &p.user).Width(180)
+				if e.Submitted() || e.PressedOutside() {
+					a.saveBackupSettings()
+				}
+			})
+			ui.Field(c, "密码", func() {
+				input := ui.TextInput(c, &p.password).Width(220)
+				if !view.show {
+					input = input.Password()
+				}
+				if input.Submitted() || input.PressedOutside() {
+					a.saveBackupSettings()
+				}
+			})
+			ui.Field(c, "远端目录", func() {
+				e := ui.TextInput(c, &p.remoteDir).Placeholder("/connect-hub").Width(160)
+				if e.Submitted() || e.PressedOutside() {
+					a.saveBackupSettings()
+				}
+			})
+		})
+		ui.Text(c, "地址、账号、密码只存在本机，不进备份包；坚果云一类服务要用应用专用密码。").
+			FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+	})
+
+	settingsGroup(c, "备份口令", func() {
+		ui.Row(c).Gap(12).AlignItems(ui.End).Wrap().Children(func() {
+			ui.Field(c, "口令", func() {
+				input := ui.TextInput(c, &p.passphrase).Width(240)
+				if !view.show {
+					input = input.Password()
+				}
+				if input.Submitted() || input.PressedOutside() {
+					a.saveBackupSettings()
+				}
+			})
+			ui.Column(c).Gap(4).Children(func() {
+				if ui.Checkbox(c, &p.remember, "记住口令（存在系统凭据库，用于启动后自动同步）").Changed() {
+					a.saveBackupSettings()
+				}
+				ui.Checkbox(c, &p.showSecrets, "显示密码")
+			})
+		})
+		ui.Text(c, "备份包整包加密，口令丢了就解不开，请自己记牢；口令只参与派生密钥，不会上传。").
+			FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+	})
+
+	settingsGroup(c, "操作", func() {
+		ui.Row(c).Gap(8).Wrap().Children(func() {
+			if ui.Button(c, "立即本地备份").FontSize(12).Clicked() {
+				a.backupLocalAction()
+			}
+			syncLabel := "同步到云端"
+			if view.busy {
+				syncLabel = "处理中…"
+			}
+			if ui.Button(c, syncLabel).FontSize(12).Clicked() {
+				a.backupSyncAction(false)
+			}
+			if ui.Button(c, "从云端恢复").FontSize(12).Clicked() {
+				a.backupPreviewRemoteAction()
+			}
+			if ui.Button(c, "刷新状态").FontSize(12).Clicked() {
+				a.backupRefreshAction()
+			}
+		})
+		ui.Text(c, a.backupStatusLine(view)).FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+		if view.message != "" {
+			ui.Text(c, view.message).FontSize(12)
+		}
+		if view.failure != "" {
+			ui.Text(c, view.failure).FontSize(12).TextColor(t.Danger).Wrap()
+		}
+	})
+
+	if view.plan != nil {
+		a.backupPlanSection(c, view)
+	}
+	if len(view.snapshots) > 0 {
+		settingsGroup(c, "本地备份", func() {
+			limit := len(view.snapshots)
+			if limit > 5 {
+				limit = 5
+			}
+			for _, item := range view.snapshots[:limit] {
+				row := item
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("%s · %s", row.ModTime.Format("2006-01-02 15:04"), humanSize(row.Size))).
+						FontSize(11).TextColor(t.TextMuted).Grow(1).MinWidth(0).Wrap()
+					if ui.Button(c, "恢复").FontSize(11).Clicked() {
+						a.backupPreviewSnapshotAction(row.Name)
+					}
+				})
+			}
+			ui.Text(c, "保留最近 10 份，另外每天留一份最多 30 天。").
+				FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+		})
+	}
+}
+
+func (a *app) backupStatusLine(view backupView) string {
+	parts := make([]string, 0, 4)
+	if view.status.Points > 0 {
+		parts = append(parts, fmt.Sprintf("本机 %d 个接入点", view.status.Points))
+	}
+	if view.status.Rev > 0 {
+		parts = append(parts, fmt.Sprintf("版本 %d", view.status.Rev))
+	}
+	if view.status.LastSyncAt > 0 {
+		parts = append(parts, "上次同步 "+time.UnixMilli(view.status.LastSyncAt).Format("01-02 15:04"))
+	}
+	if view.status.Conflicts > 0 {
+		parts = append(parts, fmt.Sprintf("%d 条待处理冲突", view.status.Conflicts))
+	}
+	if view.status.Remote == "" {
+		parts = append(parts, "还没有配置远端")
+	}
+	if len(parts) == 0 {
+		return "还没有备份记录"
+	}
+	return strings.Join(parts, " · ")
+}
+
+// backupPlanSection 是恢复预览：先说清楚会改什么，再让用户决定。
+func (a *app) backupPlanSection(c *ui.Context, view backupView) {
+	t := c.Theme()
+	plan := view.plan
+	settingsGroup(c, "恢复预览", func() {
+		ui.Text(c, plan.Source).FontSize(11).TextColor(t.TextMuted).Wrap()
+		if plan.DeviceName != "" {
+			ui.Text(c, "来自 "+plan.DeviceName).FontSize(11).TextColor(t.TextMuted)
+		}
+		ui.Text(c, fmt.Sprintf("新增 %d · 删除 %d · 修改 %d · 设置变更 %v · 密码变更 %d",
+			len(plan.Added), len(plan.Removed), len(plan.Changed), plan.SettingsChanged, plan.SecretsChanged)).
+			FontSize(11).TextColor(t.TextMuted).Wrap()
+		for _, item := range plan.Added {
+			ui.Text(c, "＋ "+item.Name).FontSize(11)
+		}
+		for _, item := range plan.Removed {
+			ui.Text(c, "－ "+item.Name).FontSize(11).TextColor(t.Danger)
+		}
+		for _, item := range plan.Changed {
+			ui.Text(c, "～ "+item.Name).FontSize(11)
+		}
+		for _, conflict := range plan.Conflicts {
+			ui.Text(c, "冲突："+conflict.Detail).FontSize(11).TextColor(t.TextMuted).Wrap()
+		}
+		ui.Row(c).Gap(8).Children(func() {
+			if ui.Button(c, "确认恢复").FontSize(12).Clicked() {
+				a.backupApplyAction()
+			}
+			if ui.Button(c, "取消").FontSize(12).Clicked() {
+				a.backupCancelPlan()
+			}
+		})
+	})
+}
+
+func humanSize(size int64) string {
+	switch {
+	case size >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(size)/(1<<20))
+	case size >= 1<<10:
+		return fmt.Sprintf("%.0f KB", float64(size)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", size)
+	}
+}
+
+// saveBackupSettings 把草稿落盘：地址与账号进配置，密码与口令进凭据库。
+func (a *app) saveBackupSettings() {
+	p := &a.backupPanel
+	p.mu.Lock()
+	settings := a.cfg.Settings
+	settings.BackupEndpoint = strings.TrimSpace(p.endpoint)
+	settings.BackupUser = strings.TrimSpace(p.user)
+	settings.BackupRemoteDir = strings.TrimSpace(p.remoteDir)
+	password := p.password
+	passphrase := strings.TrimSpace(p.passphrase)
+	remember := p.remember
+	p.mu.Unlock()
+
+	_ = a.store.SetSecret(secretBackupPassword, password)
+	if remember {
+		_ = a.store.SetSecret(secretBackupPassphrase, passphrase)
+	} else {
+		_ = a.store.SetSecret(secretBackupPassphrase, "")
+	}
+	if _, err := a.commitConfig(func(next *model.Config) error {
+		next.Settings.BackupEndpoint = settings.BackupEndpoint
+		next.Settings.BackupUser = settings.BackupUser
+		next.Settings.BackupRemoteDir = settings.BackupRemoteDir
+		return nil
+	}); err != nil {
+		p.mu.Lock()
+		p.failure = "保存备份设置失败：" + err.Error()
+		p.mu.Unlock()
+		return
+	}
+	// 地址或账号变了，下一次操作要重建客户端。
+	p.mu.Lock()
+	p.svc = nil
+	p.mu.Unlock()
+}
+
+func (a *app) backupLocalAction() {
+	passphrase := a.backupPassphrase()
+	if passphrase == "" {
+		a.setBackupFailure("请先设置备份口令")
+		return
+	}
+	a.backupRun("正在生成本地备份…", func(ctx context.Context, svc *backup.Service) (string, error) {
+		result, err := svc.BackupLocal(passphrase)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("已生成本地备份 %s（%s）", result.Name, humanSize(int64(result.Size))), nil
+	})
+}
+
+func (a *app) backupSyncAction(force bool) {
+	passphrase := a.backupPassphrase()
+	if passphrase == "" {
+		a.setBackupFailure("请先设置备份口令")
+		return
+	}
+	if a.viewBackup().endpoint == "" {
+		a.setBackupFailure("请先填写 WebDAV 地址")
+		return
+	}
+	a.backupRun("正在同步…", func(ctx context.Context, svc *backup.Service) (string, error) {
+		result, err := svc.Sync(ctx, passphrase, force)
+		if err != nil {
+			return "", err
+		}
+		message := result.Message
+		if message == "" {
+			message = fmt.Sprintf("同步完成：上传 %v，新增 %d，删除 %d，修改 %d",
+				result.Uploaded, result.Added, result.Removed, result.Changed)
+		}
+		if len(result.Conflicts) > 0 {
+			message += fmt.Sprintf("；%d 条冲突已保留两份", len(result.Conflicts))
+		}
+		return message, nil
+	})
+}
+
+func (a *app) backupPreviewRemoteAction() {
+	passphrase := a.backupPassphrase()
+	if passphrase == "" {
+		a.setBackupFailure("请先设置备份口令")
+		return
+	}
+	a.backupRun("正在读取远端备份…", func(ctx context.Context, svc *backup.Service) (string, error) {
+		plan, err := svc.PreviewRemote(ctx, passphrase)
+		if err != nil {
+			return "", err
+		}
+		p := &a.backupPanel
+		p.mu.Lock()
+		p.plan = &plan
+		p.mu.Unlock()
+		return "已生成恢复预览，确认后才会改动本机配置", nil
+	})
+}
+
+func (a *app) backupPreviewSnapshotAction(name string) {
+	passphrase := a.backupPassphrase()
+	if passphrase == "" {
+		a.setBackupFailure("请先设置备份口令")
+		return
+	}
+	a.backupRun("正在读取本地备份…", func(ctx context.Context, svc *backup.Service) (string, error) {
+		plan, err := svc.PreviewSnapshot(passphrase, name)
+		if err != nil {
+			return "", err
+		}
+		p := &a.backupPanel
+		p.mu.Lock()
+		p.plan = &plan
+		p.mu.Unlock()
+		return "已生成恢复预览，确认后才会改动本机配置", nil
+	})
+}
+
+func (a *app) backupApplyAction() {
+	passphrase := a.backupPassphrase()
+	p := &a.backupPanel
+	p.mu.Lock()
+	plan := p.plan
+	p.mu.Unlock()
+	if plan == nil {
+		return
+	}
+	a.backupRun("正在恢复…", func(ctx context.Context, svc *backup.Service) (string, error) {
+		saved, err := svc.Apply(passphrase, *plan)
+		if err != nil {
+			return "", err
+		}
+		p.mu.Lock()
+		p.plan = nil
+		p.mu.Unlock()
+		// 后台改了配置，让 UI 线程重读 Store 再渲染。
+		a.requestConfigReload()
+		return fmt.Sprintf("恢复完成，改动前已留下保护性备份 %s", saved.Name), nil
+	})
+}
+
+func (a *app) backupCancelPlan() {
+	p := &a.backupPanel
+	p.mu.Lock()
+	p.plan = nil
+	p.message = "已取消恢复"
+	p.mu.Unlock()
+}
+
+func (a *app) backupRefreshAction() {
+	a.backupRun("正在刷新…", func(ctx context.Context, svc *backup.Service) (string, error) {
+		return "状态已刷新", nil
+	})
+}
+
+func (a *app) setBackupFailure(message string) {
+	p := &a.backupPanel
+	p.mu.Lock()
+	p.failure = message
+	p.mu.Unlock()
+}
+
+// backupAutoSync 在启动后台静默同步一次：只在用户打开了自动同步、
+// 记住了口令、又填了地址时才动作。
+func (a *app) backupAutoSync() {
+	settings := a.cfg.Settings
+	if !settings.BackupAutoSync || strings.TrimSpace(settings.BackupEndpoint) == "" {
+		return
+	}
+	passphrase := a.backupPassphrase()
+	if passphrase == "" {
+		return
+	}
+	a.backupSyncAction(false)
+}
+
+// startBackupScheduler 在启动后延迟一次自动同步。
+//
+// 只在用户打开「自动同步」、记住口令、填了地址时才动作；失败也只是在设置页
+// 里留一条提示，不打扰主流程。
+func (a *app) startBackupScheduler() {
+	go func() {
+		select {
+		case <-a.tickersStop:
+			return
+		case <-time.After(30 * time.Second):
+		}
+		a.backupAutoSync()
+	}()
+}

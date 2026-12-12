@@ -96,6 +96,9 @@ type app struct {
 	// to tear.
 	cfg   model.Config
 	cfgMu sync.RWMutex
+	// backupPanel 是设置页「备份」分区的状态：远端配置、口令、正在跑的操作
+	// 与恢复预览。后台只改这里，UI 线程每帧读快照。
+	backupPanel backupPanel
 	// cfgReload asks the UI thread to re-read the Store because a background
 	// write made the in-memory copy stale. It is a flag, not a queued value: a
 	// queued snapshot could overwrite an edit the user saved in the meantime.

@@ -247,6 +247,18 @@ func (s *Store) Save() error {
 	return saveJSON(filepath.Join(s.dir, "config.json"), s.cfg)
 }
 
+// Secret 按 key 读取任意密钥。备份同步的 WebDAV 密码与口令走这里，
+// 不进 config.json，也不进备份包。
+func (s *Store) Secret(key string) (string, error) { return s.sec.Get(key) }
+
+// SetSecret 写入任意密钥；空值等于删除。
+func (s *Store) SetSecret(key, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return s.sec.Delete(key)
+	}
+	return s.sec.Set(key, value)
+}
+
 // Password returns the cred of an access point.
 func (s *Store) Password(id string) (string, error) { return s.sec.Get(PasswordKey(id)) }
 

@@ -425,6 +425,14 @@ type Settings struct {
 	// RelayClipboardDetection watches the clipboard for share codes. It is off
 	// by default and reads nothing until the user turns it on.
 	RelayClipboardDetection bool `json:"relayClipboardDetection,omitempty"`
+	// BackupEndpoint 是这台设备连的 WebDAV 地址。它和账号一起属于设备本地设置，
+	// 不跟着备份包漫游；密码与口令进系统凭据库，不落在配置里。
+	BackupEndpoint string `json:"backupEndpoint,omitempty"`
+	BackupUser     string `json:"backupUser,omitempty"`
+	// BackupRemoteDir 是远端根目录，默认 /connect-hub。
+	BackupRemoteDir string `json:"backupRemoteDir,omitempty"`
+	// BackupAutoSync 打开后启动时会自动同步一次（需要记住口令）。
+	BackupAutoSync bool `json:"backupAutoSync,omitempty"`
 }
 
 // Secret store choices.

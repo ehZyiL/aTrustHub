@@ -55,6 +55,10 @@ func DeviceLocalSettings(s model.Settings) model.Settings {
 	s.TunPointID = ""
 	s.HideDock = false
 	s.QuitOnClose = false
+	s.BackupEndpoint = ""
+	s.BackupUser = ""
+	s.BackupRemoteDir = ""
+	s.BackupAutoSync = false
 	return s
 }
 
@@ -68,6 +72,10 @@ func KeepDeviceLocal(incoming, local model.Settings) model.Settings {
 	incoming.TunPointID = local.TunPointID
 	incoming.HideDock = local.HideDock
 	incoming.QuitOnClose = local.QuitOnClose
+	incoming.BackupEndpoint = local.BackupEndpoint
+	incoming.BackupUser = local.BackupUser
+	incoming.BackupRemoteDir = local.BackupRemoteDir
+	incoming.BackupAutoSync = local.BackupAutoSync
 	return incoming
 }
 

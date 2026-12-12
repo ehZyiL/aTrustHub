@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
  * 设置页里的更新入口：启动时的静默检查之外，用户需要一个能主动点的地方。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w360dp-h2000dp")
+@Config(sdk = [34], qualifiers = "w360dp-h2600dp")
 class HubSettingsUpdateTest {
     @get:Rule
     val compose = createComposeRule()

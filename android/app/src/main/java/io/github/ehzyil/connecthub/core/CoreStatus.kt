@@ -80,6 +80,7 @@ data class CoreSnapshot(
     val captureFailure: String = "",
     val nextRetryAt: Long = 0,
     val share: ShareSnapshot = ShareSnapshot(),
+    val backup: BackupSnapshot = BackupSnapshot(),
     val shareSupported: Boolean = false,
     val shareCode: String = "",
     val sharePair: SharePairSnapshot? = null,
@@ -227,6 +228,16 @@ object CoreStatus {
         controller()?.relayPairStart(host, port, shareID, name, pin, device) ?: unavailable("relay.pair.start", "")
     fun relayPairCancel() { controller()?.relayPairCancel() }
     fun relayPairFinish(): String = controller()?.relayPairFinish() ?: unavailable("relay.pair.finish", "")
+    // 备份同步。手机上没有记住口令的选项，每次操作都要现输。
+    fun backupConfigure(endpoint: String, user: String, password: String, dir: String) {
+        controller()?.backupConfigure(endpoint.trim(), user.trim(), password, dir.trim())
+    }
+    fun backupLocal(passphrase: String) { controller()?.backupLocal(passphrase) }
+    fun backupSync(passphrase: String, force: Boolean = false) { controller()?.backupSync(passphrase, force) }
+    fun backupPreview(passphrase: String, snapshot: String = "") { controller()?.backupPreview(passphrase, snapshot) }
+    fun backupApply(passphrase: String) { controller()?.backupApply(passphrase) }
+    fun backupCancel() { controller()?.backupCancel() }
+
     fun shareClearCode() { controller()?.shareClearCode() }
     fun shareClearPair() { controller()?.shareClearPair() }
 }

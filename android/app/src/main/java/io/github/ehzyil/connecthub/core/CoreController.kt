@@ -236,6 +236,7 @@ internal class CoreController(
                 relaySupported = process?.relayCapable == true,
                 relay = relayState ?: current.relay,
                 shareSupported = process?.shareCapable == true,
+                backup = parseBackupSnapshot(snapshot.optJSONObject("backup")) ?: current.backup,
                 shareCode = if (share?.view?.running == true) current.shareCode else "")
         }
         share?.let { syncMulticast(it, relayState?.discovery?.browsing == true) }
@@ -818,6 +819,54 @@ internal class CoreController(
     }
 
     private fun shareSupported(): Boolean = process?.shareCapable == true
+
+    // 备份同步：同步与预览在 core 里后台跑（网络可能超过一次请求的预算），
+    // 这里只负责提交请求并刷新一次状态，进展靠 state_poll 带回来。
+    fun backupConfigure(endpoint: String, user: String, password: String, dir: String) = submit("backup.configure") {
+        val payload = core().request("backup.configure", JSONObject().put("endpoint", endpoint)
+            .put("user", user).put("password", password).put("dir", dir), timeoutMS = 15000)
+            .getJSONObject("payload")
+        applyBackupReply(payload)
+    }
+
+    fun backupLocal(passphrase: String) = submit("backup.local") {
+        requireCore(passphrase.isNotBlank(), "backup_passphrase_required")
+        val payload = core().request("backup.local", JSONObject().put("passphrase", passphrase), timeoutMS = 60000)
+            .getJSONObject("payload")
+        applyBackupReply(payload)
+    }
+
+    fun backupSync(passphrase: String, force: Boolean) = submit("backup.sync") {
+        requireCore(passphrase.isNotBlank(), "backup_passphrase_required")
+        val payload = core().request("backup.sync",
+            JSONObject().put("passphrase", passphrase).put("force", force), timeoutMS = 15000)
+            .getJSONObject("payload")
+        applyBackupReply(payload)
+    }
+
+    fun backupPreview(passphrase: String, snapshot: String) = submit("backup.preview") {
+        requireCore(passphrase.isNotBlank(), "backup_passphrase_required")
+        val payload = core().request("backup.preview",
+            JSONObject().put("passphrase", passphrase).put("snapshot", snapshot), timeoutMS = 15000)
+            .getJSONObject("payload")
+        applyBackupReply(payload)
+    }
+
+    fun backupApply(passphrase: String) = submit("backup.apply") {
+        requireCore(passphrase.isNotBlank(), "backup_passphrase_required")
+        val payload = core().request("backup.apply", JSONObject().put("passphrase", passphrase), timeoutMS = 60000)
+            .getJSONObject("payload")
+        applyBackupReply(payload)
+    }
+
+    fun backupCancel() = submit("backup.cancel") {
+        applyBackupReply(core().request("backup.cancel").getJSONObject("payload"))
+    }
+
+    private fun applyBackupReply(payload: JSONObject) {
+        val next = parseBackupSnapshot(payload.optJSONObject("backup")) ?: return
+        CoreStatus.update(this) { it.copy(backup = next) }
+    }
 
     fun shareEnable(pointID: String, interfaceName: String, ipv4: String, port: Int, discovery: Boolean, name: String) = submit("share.enable") {
         requireCore(shareSupported(), "share_unavailable")

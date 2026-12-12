@@ -210,6 +210,8 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 	tunnel := NewTUNController(work, manager, options.Network, func() uint64 { _, revision := st.ConfigSnapshot(); return revision })
 	defer tunnel.Close()
 	objects := coreipc.NewObjects()
+	backupRunnerState := newBackupRunner(st, options.Directory, deviceName())
+	backupRunnerState.refresh()
 	slots := make(chan struct{}, 4)
 	for {
 		request, err := connection.Next(ctx)
@@ -259,8 +261,9 @@ func RunControl(ctx context.Context, input io.ReadCloser, output io.WriteCloser,
 			operation, cancel := context.WithTimeout(work, budget)
 			defer cancel()
 			payload, operationErr, _ := controlCommand(operation, request, controlDeps{
-				store: st, service: service, authentication: authentication, objects: objects,
-				tunnel: tunnel, share: share, discovery: receiverDiscovery, pairing: receiverPairing,
+				store: st, backup: backupRunnerState, service: service, authentication: authentication,
+				objects: objects, tunnel: tunnel, share: share, discovery: receiverDiscovery,
+				pairing: receiverPairing,
 			}, options)
 			if err := connection.Reply(request, payload, controlFault(operationErr)); err != nil {
 				connection.Close(err)
@@ -322,6 +325,7 @@ func offered(objects *coreipc.Objects, value any) (any, error) {
 // can supply exactly what the command under test needs).
 type controlDeps struct {
 	store          *store.Store
+	backup         *backupRunner
 	service        *appcore.Service
 	authentication *appcore.Authentication
 	objects        *coreipc.Objects
@@ -334,6 +338,7 @@ type controlDeps struct {
 func controlCommand(ctx context.Context, request coreipc.Message, deps controlDeps, options ...ControlOptions) (any, error, bool) {
 	st, service, authentication, objects := deps.store, deps.service, deps.authentication, deps.objects
 	tunnel, share, discovery, pairing := deps.tunnel, deps.share, deps.discovery, deps.pairing
+	backupRunnerState := deps.backup
 	if err := ctx.Err(); err != nil {
 		return nil, err, false
 	}
@@ -350,6 +355,10 @@ func controlCommand(ctx context.Context, request coreipc.Message, deps controlDe
 			return value, &coreipc.Fault{Code: appcore.LibraryErrorCode(err), Retryable: errors.Is(err, library.ErrConflict)}, false
 		}
 		return value, nil, false
+	case "backup.configure", "backup.local", "backup.sync", "backup.preview",
+		"backup.apply", "backup.cancel":
+		value, err, _ := backupCommand(ctx, request, backupRunnerState)
+		return value, err, false
 	case "gateway.inspect":
 		if len(options) != 1 {
 			return nil, coreipc.ErrProtocol, false
@@ -398,12 +407,17 @@ func controlCommand(ctx context.Context, request coreipc.Message, deps controlDe
 		// poll is the synchronization point that lets the applied revision catch
 		// up before the host plans a capture against it.
 		service.SyncConfig()
+		var backupView BackupSnapshot
+		if backupRunnerState != nil {
+			backupView = backupRunnerState.snapshot()
+		}
 		value, err := offered(objects, struct {
 			appcore.Snapshot
-			TUN   TUNStatus   `json:"tun"`
-			Share ShareStatus `json:"share"`
-			Relay RelayStatus `json:"relay"`
-		}{service.Snapshot(), tunnel.Snapshot(), share.Status(), relayStatus(discovery, pairing)})
+			TUN    TUNStatus      `json:"tun"`
+			Share  ShareStatus    `json:"share"`
+			Relay  RelayStatus    `json:"relay"`
+			Backup BackupSnapshot `json:"backup"`
+		}{service.Snapshot(), tunnel.Snapshot(), share.Status(), relayStatus(discovery, pairing), backupView})
 		return value, err, false
 	case "vpn.prepare":
 		status := service.Snapshot().Config

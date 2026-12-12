@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -54,6 +55,7 @@ import io.github.ehzyil.connecthub.core.CredentialUpdate
 import io.github.ehzyil.connecthub.core.PointStatus
 import io.github.ehzyil.connecthub.core.ProbeSnapshot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import io.github.ehzyil.connecthub.core.LibrarySnapshot
 import io.github.ehzyil.connecthub.core.LibraryMutation
 import io.github.ehzyil.connecthub.core.readLibraryPreview
@@ -86,15 +88,30 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
     val siteWrite = siteOperation.isNotEmpty() && siteResult?.state !in listOf("accepted", "failed")
     val canSaveLibrary = state.ready && state.library.ready && !siteWrite
     var localFailure by remember { mutableStateOf("") }
-    // 更新提示：启动后查一次签名清单，只提示、不自动安装。
-    var availableUpdate by remember { mutableStateOf<AvailableUpdate?>(null) }
+    // 更新提示：启动时静默查一次，设置页里还能手动查。只提示、不自动安装。
+    var updateUi by remember { mutableStateOf(UpdateUiState()) }
+    val updateScope = rememberCoroutineScope()
+    fun runUpdateCheck(manual: Boolean) {
+        if (updateUi.checking) return
+        updateUi = updateUi.copy(checking = true, message = "")
+        updateScope.launch {
+            val found = withContext(Dispatchers.IO) { runCatching { UpdateCheck.check() }.getOrNull() }
+            updateUi = when {
+                found == null -> UpdateUiState(message = "检查更新失败，请稍后重试")
+                !UpdateCheck.isNewer(found.version, BuildConfig.VERSION_NAME) ->
+                    UpdateUiState(message = "当前已是最新版本 v${BuildConfig.VERSION_NAME}")
+                else -> UpdateUiState(available = found,
+                    message = if (manual) "发现新版本 v${found.version}" else "")
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         // 调试构建不查更新：开发包里没意义，也会让 UI 测试依赖外网。
         if (BuildConfig.DEBUG) return@LaunchedEffect
+        val found = withContext(Dispatchers.IO) { runCatching { UpdateCheck.check() }.getOrNull() }
         val dismissed = UpdateCheck.dismissedVersion(context)
-        val found = runCatching { withContext(Dispatchers.IO) { UpdateCheck.check() } }.getOrNull()
         if (found != null && UpdateCheck.shouldPrompt(found.version, BuildConfig.VERSION_NAME, dismissed)) {
-            availableUpdate = found
+            updateUi = UpdateUiState(available = found)
         }
     }
     var destinationName by rememberSaveable { mutableStateOf(Destination.Points.name) }
@@ -156,6 +173,10 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
         else -> previews
     }
     val sorted = library.ordered(displayed)
+    fun openUpdateDownload(info: AvailableUpdate) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.url))) }
+            .onFailure { localFailure = "打不开浏览器，请手动访问 ${info.url}" }
+    }
     fun connect(point: PointStatus, credentialsConfirmed: Boolean = false) {
         if (!state.ready) { pendingAction = point.id; pendingCredentialsConfirmed = credentialsConfirmed; start(); return }
         val auth = configuration[point.id]?.optString("authMode", "psw").orEmpty()
@@ -246,17 +267,13 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                         item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     }
                     if (localFailure.isNotEmpty()) item { Text(localFailure, color = MaterialTheme.colorScheme.error) }
-                    availableUpdate?.let { info ->
+                    updateUi.available?.let { info ->
                         item(key = "update-banner") {
                             UpdateBanner(info,
-                                onDownload = {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.url)))
-                                    }.onFailure { localFailure = "打不开浏览器，请手动访问 ${info.url}" }
-                                },
+                                onDownload = { openUpdateDownload(info) },
                                 onDismiss = {
                                     UpdateCheck.dismiss(context, info.version)
-                                    availableUpdate = null
+                                    updateUi = updateUi.copy(available = null)
                                 })
                         }
                     }
@@ -352,7 +369,10 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                                 openService = { url, point -> open(url, pointID = point) })
                         }
                         Destination.Settings -> item(key = Destination.Settings.name) {
-                            HubSettingsPage(state, probe, enabled, start, { explicitlyStopped = true; stop() }, retry, startProbe, notifications, darkTheme, changeTheme)
+                            HubSettingsPage(state, probe, enabled, start, { explicitlyStopped = true; stop() }, retry, startProbe, notifications, darkTheme, changeTheme,
+                                currentVersion = BuildConfig.VERSION_NAME, updateUi = updateUi,
+                                onCheckUpdate = { runUpdateCheck(true) },
+                                onDownloadUpdate = { openUpdateDownload(it) })
                         }
                     }
                 }

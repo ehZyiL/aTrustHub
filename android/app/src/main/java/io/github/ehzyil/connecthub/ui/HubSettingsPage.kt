@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.ehzyil.connecthub.BuildConfig
 import io.github.ehzyil.connecthub.core.CoreSnapshot
 import io.github.ehzyil.connecthub.core.CoreStatus
 import io.github.ehzyil.connecthub.core.ProbeSnapshot
@@ -30,7 +31,11 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun HubSettingsPage(state: CoreSnapshot, probe: ProbeSnapshot, enabled: Boolean, start: () -> Unit, stop: () -> Unit,
                             retry: () -> Unit, startProbe: () -> Unit, notifications: (() -> Unit)?,
-                            darkTheme: Boolean = true, changeTheme: ((Boolean) -> Boolean)? = null) {
+                            darkTheme: Boolean = true, changeTheme: ((Boolean) -> Boolean)? = null,
+                            currentVersion: String = BuildConfig.VERSION_NAME,
+                            updateUi: UpdateUiState = UpdateUiState(),
+                            onCheckUpdate: (() -> Unit)? = null,
+                            onDownloadUpdate: ((AvailableUpdate) -> Unit)? = null) {
     var tools by rememberSaveable { mutableStateOf(false) }
     var confirmingStop by rememberSaveable { mutableStateOf(false) }
     var remaining by remember(state.nextRetryAt) { mutableLongStateOf(0L) }
@@ -69,6 +74,24 @@ internal fun HubSettingsPage(state: CoreSnapshot, probe: ProbeSnapshot, enabled:
         SectionCard("诊断", "遇到问题时，查看操作结果或导出诊断记录。") { DiagnosticPanel(state) }
         SectionCard("Connect Hub", "Android · EasyConnect / aTrust") {
             HubActionRow(if (tools) "收起开发工具" else "开发工具", "平台状态与路由预览", onClick = { tools = !tools }, icon = Icons.Outlined.Settings)
+            // 更新检查：启动时静默查一次，这里给出「当前版本」和手动入口。
+            Text("当前版本 v$currentVersion", style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
+            if (updateUi.message.isNotEmpty()) {
+                Text(updateUi.message, style = MaterialTheme.typography.bodySmall)
+            }
+            onCheckUpdate?.let { check ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = check, enabled = !updateUi.checking) {
+                        Text(if (updateUi.checking) "正在检查…" else "检查更新")
+                    }
+                    val available = updateUi.available
+                    if (available != null && onDownloadUpdate != null) {
+                        TextButton(onClick = { onDownloadUpdate(available) }) {
+                            Text("去下载 v${available.version}")
+                        }
+                    }
+                }
+            }
         }
         if (tools) {
             SectionCard("平台与核心状态") {

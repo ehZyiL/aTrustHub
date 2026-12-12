@@ -24,6 +24,16 @@ import java.util.Base64
 data class AvailableUpdate(val version: String, val url: String, val notes: String, val size: Long)
 
 /**
+ * 更新提示的界面状态：启动时的静默检查与设置页的手动检查共用一份，
+ * 免得两处各自记「有没有新版」。
+ */
+data class UpdateUiState(
+    val checking: Boolean = false,
+    val available: AvailableUpdate? = null,
+    val message: String = "",
+)
+
+/**
  * 检查更新：拉签名清单、验签、和本机版本比较。
  *
  * 清单由 cf-auth 用许可私钥签 RS256（typ=connect-hub-update+jwt），公钥来自

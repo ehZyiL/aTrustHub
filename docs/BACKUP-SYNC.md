@@ -75,7 +75,7 @@
 ## 入口
 
 - 桌面：设置 →「备份」分区。地址/账号/远端目录进配置，WebDAV 密码与备份口令进系统凭据库；打开「自动同步」且记住口令时启动 30 秒后同步一次。
-- Android：设置 →「备份与同步」。口令不落盘，每次操作现输；同步与预览在 core 里后台跑，进展随 `state_poll` 的 `backup` 字段回到界面。
+- Android：设置里只有一行「备份与同步」入口（和「诊断记录」同样的形态），点进去是独立整屏页面：远端配置、密码与口令、恢复预览、本地备份列表都在页面里，主操作固定在页脚。口令与 WebDAV 密码都不落盘，每次操作现输；同步与预览在 core 里后台跑，进展随 `state_poll` 的 `backup` 字段回到界面。
 - 协议：`backup.configure` / `backup.local` / `backup.sync` / `backup.preview` / `backup.apply` / `backup.cancel`（`internal/androidcore/backup.go`）。
 
 ## 验证证据
@@ -83,6 +83,7 @@
 - `internal/backup`：信封、合并、WebDAV 客户端（含「覆盖不截断」「MOVE 不支持」「DELETE 403」「上传被篡改」四种坏服务端）、滚动备份、服务编排。
 - `internal/desktop`：分区渲染、远端表单、恢复预览、凭据不落 `config.json`、以及「点按钮 → 后台跑 → 状态回写」的整条路径。
 - `internal/androidcore`：`backup.*` 命令与状态。
+- Android 真机：debug 候选包在 NX721J（Android 14 / arm64）上确认设置页入口与独立页面渲染、页面内字段与按钮齐全。
 - 真实服务器（需环境变量打开）：`internal/backup/backup_live_test.go`、`internal/desktop/backup_panel_test.go` 的 `TestBackupPanelLiveWebDAV`。
 
 ```sh

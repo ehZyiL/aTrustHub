@@ -170,9 +170,13 @@ object UpdateCheck {
     }
 
     private fun importPublicKey(pem: String): PublicKey {
-        val der = Base64.getDecoder().decode(pem.filterNot { it.isWhitespace() }
-            .removePrefix("-----BEGIN PUBLIC KEY-----")
-            .removeSuffix("-----END PUBLIC KEY-----"))
+        // 先去掉带空格的 PEM 头尾，再清掉换行：顺序反了会把 "BEGIN PUBLIC KEY"
+        // 之间的空格也吃掉，armor 就匹配不上了。
+        val body = pem
+            .replace("-----BEGIN PUBLIC KEY-----", "")
+            .replace("-----END PUBLIC KEY-----", "")
+            .filterNot { it.isWhitespace() }
+        val der = Base64.getDecoder().decode(body)
         return KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der))
     }
 

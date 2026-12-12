@@ -1,5 +1,6 @@
 package io.github.ehzyil.connecthub.ui
 
+import io.github.ehzyil.connecthub.BuildConfig
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -168,6 +169,19 @@ class UpdateCheckTest {
                 product = "connect-hub-desktop", channel = "stable", publicKey = publicPem(),
             ) { body })
         }
+    }
+
+    // Gradle 从 packaging/desktop-license/hub-license.json 生成这三个字段。这里把它们
+    // 钉住：配置没读进来时 UPDATE_ENDPOINT 会是空串，检查更新会静默不生效，
+    // 而其它用例都显式传参，只有这条能发现。
+    @Test
+    fun buildConfigCarriesTheProductionUpdateSource() {
+        assertTrue(UpdateCheck.enabled())
+        assertEquals("https://cf-auth.ehzyil.cc.cd/api/public/desktop-updates", BuildConfig.UPDATE_ENDPOINT)
+        assertEquals("connect-hub-desktop", BuildConfig.UPDATE_PRODUCT)
+        assertEquals("stable", BuildConfig.UPDATE_CHANNEL)
+        assertTrue(BuildConfig.UPDATE_PUBLIC_KEY.startsWith("-----BEGIN PUBLIC KEY-----"))
+        assertTrue(BuildConfig.UPDATE_PUBLIC_KEY.contains("-----END PUBLIC KEY-----"))
     }
 
     @Test

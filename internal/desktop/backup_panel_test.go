@@ -228,3 +228,58 @@ func (a *app) backupServiceOrNil() *backup.Service {
 	}
 	return service
 }
+
+// TestAutoSyncDebounce 覆盖两个时机：启动后推一次，改完配置静默一会儿再推一次。
+func TestAutoSyncDebounce(t *testing.T) {
+	startDelay, debounce := BackupStartDelay, BackupDebounce
+	BackupStartDelay, BackupDebounce = 10*time.Millisecond, 40*time.Millisecond
+	defer func() { BackupStartDelay, BackupDebounce = startDelay, debounce }()
+
+	a := testApp(t)
+	dav := &desktopDAV{files: map[string][]byte{}}
+	server := httptest.NewServer(dav)
+	defer server.Close()
+
+	if _, err := a.store.Update(func(cfg *model.Config) error {
+		cfg.Points = append(cfg.Points, model.AccessPoint{ID: "p1", Name: "接入点 A",
+			Server: "a.example.com", Port: 443, Username: "u", InPool: true})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.setConfig(a.store.Config())
+	configureBackupForTest(t, a, server.URL+"/dav", "u1", "dav-pw", "口令123")
+
+	// 打开自动同步。
+	p := &a.backupPanel
+	p.mu.Lock()
+	p.autoSync = true
+	p.mu.Unlock()
+	a.saveBackupSettings()
+	if !a.store.Config().Settings.BackupAutoSync {
+		t.Fatal("自动同步开关没写进配置")
+	}
+
+	a.startBackupScheduler()
+	first := waitBackup(t, a, 30*time.Second, func(view backupView) bool {
+		return view.status.LastSyncAt > 0
+	})
+	if first.failure != "" {
+		t.Fatalf("启动后自动同步失败：%s", first.failure)
+	}
+	revAfterStart := first.status.Rev
+
+	// 改一次配置，防抖到点后应再推一次（rev 变大）。
+	if _, err := a.commitConfig(func(cfg *model.Config) error {
+		cfg.Points[0].Server = "changed.example.com"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	second := waitBackup(t, a, 30*time.Second, func(view backupView) bool {
+		return view.status.Rev > revAfterStart
+	})
+	if second.failure != "" {
+		t.Fatalf("改动后的自动同步失败：%s", second.failure)
+	}
+}

@@ -102,6 +102,8 @@ func newBackupTestRunner(t *testing.T) (*backupRunner, *store.Store, *httptest.S
 	return newBackupRunner(st, dir, "测试机"), st, server
 }
 
+func dirOf(st *store.Store) string { return st.Dir() }
+
 func backupReq(t *testing.T, operation string, body any) coreipc.Message {
 	t.Helper()
 	payload, err := json.Marshal(body)
@@ -133,6 +135,18 @@ func TestBackupCommandConfigureAndLocal(t *testing.T) {
 	}
 	if view := runner.snapshot(); !view.Configured {
 		t.Fatalf("状态应显示已配置：%+v", view)
+	}
+	// 必须落盘：core 重启后远端配置不能丢。
+	secrets2, err := store.NewFileSecrets(dirOf(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Open(dirOf(st), secrets2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Config().Settings.BackupEndpoint; got != server.URL+"/dav" {
+		t.Fatalf("远端地址没落盘：%q", got)
 	}
 
 	if _, err, _ := backupCommand(ctx, backupReq(t, "backup.local", map[string]string{}), runner); err == nil {

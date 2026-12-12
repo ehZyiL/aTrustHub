@@ -74,7 +74,7 @@
 
 ## 入口
 
-- 桌面：设置 →「备份」分区。地址/账号/远端目录进配置，WebDAV 密码与备份口令进系统凭据库；打开「自动同步」且记住口令时启动 30 秒后同步一次。
+- 桌面：设置 →「备份」分区。地址/账号/远端目录进配置，WebDAV 密码与备份口令进系统凭据库。打开「自动同步」并记住口令后有两个时机：启动 30 秒后一次，以及每次改完配置静默 5 分钟后一次（防抖，连续改动只推最后状态）。
 - Android：设置里只有一行「备份与同步」入口（和「诊断记录」同样的形态），点进去是独立整屏页面：远端配置、密码与口令、恢复预览、本地备份列表都在页面里，主操作固定在页脚。口令与 WebDAV 密码都不落盘，每次操作现输；同步与预览在 core 里后台跑，进展随 `state_poll` 的 `backup` 字段回到界面。
 - 协议：`backup.configure` / `backup.local` / `backup.sync` / `backup.preview` / `backup.apply` / `backup.cancel`（`internal/androidcore/backup.go`）。
 
@@ -91,6 +91,19 @@ CONNECT_HUB_BACKUP_ENDPOINT=https://<host>/dav/<user>/webdav \
 CONNECT_HUB_BACKUP_USER=<user> CONNECT_HUB_BACKUP_PASSWORD=<pass> \
 go test ./internal/backup -run TestLive -v
 ```
+
+## 真机验证记录（NX721J / Android 14 / arm64）
+
+用 debug 候选包在真机上跑完整链路（本机起一个带 Basic 认证的 WebDAV，用 adb reverse 暴露给手机）：
+
+| 步骤 | 证据 |
+|---|---|
+| 设置页入口与独立页面 | UI 树里有「打开备份与同步」「WebDAV 地址」「备份口令」「本地备份/同步/从云端恢复」 |
+| 保存远端 | 诊断里 `backup.configure` accepted；页面转为「账号 u」并显示地址 |
+| 本地备份 | 状态行变为「版本 2 · 1 份本地备份」，数据目录出现 `backups/20261212T133247.enc.json` |
+| 同步 | 服务端依次收到 `GET → MKCOL → PUT(临时文件) → MOVE → GET(回读)`，落盘 1191 字节信封 |
+| 跨端解密 | 把手机上传的那份拷回桌面，用同一口令解出 `设备=Android 版本=1 接入点=0` |
+| 恢复预览 | 页面出现「恢复预览 · WebDAV · connect-hub.enc.json」与「确认恢复/取消」 |
 
 ## 已知限制
 

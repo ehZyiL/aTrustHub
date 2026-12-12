@@ -34,6 +34,8 @@ type backupPanel struct {
 	snapshots []backup.Snapshot
 	status    backup.Status
 	loaded    bool
+	// dirty 是「配置刚被改过」的信号，自动同步的防抖计时器读它。
+	dirty chan struct{}
 
 	// 草稿值：地址、账号、远端目录、密码、口令。
 	endpoint    string
@@ -42,6 +44,7 @@ type backupPanel struct {
 	remoteDir   string
 	passphrase  string
 	remember    bool
+	autoSync    bool
 	showSecrets bool
 }
 
@@ -59,6 +62,7 @@ type backupView struct {
 	remoteDir  string
 	passphrase string
 	remember   bool
+	autoSync   bool
 	show       bool
 }
 
@@ -69,7 +73,8 @@ func (a *app) viewBackup() backupView {
 	return backupView{busy: p.busy, message: p.message, failure: p.failure, plan: p.plan,
 		snapshots: append([]backup.Snapshot(nil), p.snapshots...), status: p.status,
 		endpoint: p.endpoint, user: p.user, password: p.password, remoteDir: p.remoteDir,
-		passphrase: p.passphrase, remember: p.remember, show: p.showSecrets}
+		passphrase: p.passphrase, remember: p.remember, autoSync: p.autoSync,
+		show: p.showSecrets}
 }
 
 // loadBackupDrafts 第一次进设置页时把已保存的地址与凭据读进草稿。
@@ -84,6 +89,7 @@ func (a *app) loadBackupDrafts() {
 	p.endpoint = a.cfg.Settings.BackupEndpoint
 	p.user = a.cfg.Settings.BackupUser
 	p.remoteDir = a.cfg.Settings.BackupRemoteDir
+	p.autoSync = a.cfg.Settings.BackupAutoSync
 	if value, err := a.store.Secret(secretBackupPassword); err == nil {
 		p.password = value
 	}
@@ -288,6 +294,11 @@ func (a *app) backupSection(c *ui.Context) {
 				a.backupRefreshAction()
 			}
 		})
+		ui.Column(c).Gap(4).Children(func() {
+			if ui.Checkbox(c, &p.autoSync, "自动同步（启动后 30 秒，以及改完配置静默 5 分钟后各推一次；需要记住口令）").Changed() {
+				a.saveBackupSettings()
+			}
+		})
 		ui.Text(c, a.backupStatusLine(view)).FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 		if view.message != "" {
 			ui.Text(c, view.message).FontSize(12)
@@ -402,6 +413,7 @@ func (a *app) saveBackupSettings() {
 	password := p.password
 	passphrase := strings.TrimSpace(p.passphrase)
 	remember := p.remember
+	autoSync := p.autoSync
 	p.mu.Unlock()
 
 	_ = a.store.SetSecret(secretBackupPassword, password)
@@ -414,6 +426,7 @@ func (a *app) saveBackupSettings() {
 		next.Settings.BackupEndpoint = settings.BackupEndpoint
 		next.Settings.BackupUser = settings.BackupUser
 		next.Settings.BackupRemoteDir = settings.BackupRemoteDir
+		next.Settings.BackupAutoSync = autoSync
 		return nil
 	}); err != nil {
 		p.mu.Lock()
@@ -552,31 +565,80 @@ func (a *app) setBackupFailure(message string) {
 	p.mu.Unlock()
 }
 
-// backupAutoSync 在启动后台静默同步一次：只在用户打开了自动同步、
-// 记住了口令、又填了地址时才动作。
+// BackupStartDelay 是启动后第一次自动同步的等待时间：等网络与界面都稳下来。
+// 变量是为了让测试能把它调短。
+var BackupStartDelay = 30 * time.Second
+
+// BackupDebounce 是「改完配置后多久推一次」。可被测试改成更短的值。
+var BackupDebounce = 5 * time.Minute
+
+// markBackupDirty 在配置写成功后调用：只记一个信号，不阻塞写路径。
+func (a *app) markBackupDirty() {
+	p := &a.backupPanel
+	p.mu.Lock()
+	ch := p.dirty
+	p.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// startBackupScheduler 管两个时机：启动后 30 秒同步一次，以及改完配置后
+// 静默 5 分钟再推一次。只在用户打开自动同步、记住了口令、填了地址时才动作。
+func (a *app) startBackupScheduler() {
+	p := &a.backupPanel
+	p.mu.Lock()
+	if p.dirty == nil {
+		p.dirty = make(chan struct{}, 1)
+	}
+	dirty := p.dirty
+	p.mu.Unlock()
+
+	go func() {
+		select {
+		case <-a.tickersStop:
+			return
+		case <-time.After(BackupStartDelay):
+		}
+		a.backupAutoSync()
+
+		timer := time.NewTimer(time.Hour)
+		if !timer.Stop() {
+			<-timer.C
+		}
+		defer timer.Stop()
+		for {
+			select {
+			case <-a.tickersStop:
+				return
+			case <-dirty:
+				// 防抖：每次改动都重置计时，安静满 BackupDebounce 才推。
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(BackupDebounce)
+			case <-timer.C:
+				a.backupAutoSync()
+			}
+		}
+	}()
+}
+
+// backupAutoSync 静默同步一次：条件不满足就什么也不做。
 func (a *app) backupAutoSync() {
 	settings := a.configForBackground().Settings
 	if !settings.BackupAutoSync || strings.TrimSpace(settings.BackupEndpoint) == "" {
 		return
 	}
-	passphrase := a.backupPassphrase()
-	if passphrase == "" {
+	if a.backupPassphrase() == "" {
 		return
 	}
 	a.backupSyncAction(false)
-}
-
-// startBackupScheduler 在启动后延迟一次自动同步。
-//
-// 只在用户打开「自动同步」、记住口令、填了地址时才动作；失败也只是在设置页
-// 里留一条提示，不打扰主流程。
-func (a *app) startBackupScheduler() {
-	go func() {
-		select {
-		case <-a.tickersStop:
-			return
-		case <-time.After(30 * time.Second):
-		}
-		a.backupAutoSync()
-	}()
 }

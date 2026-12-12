@@ -2,6 +2,7 @@ package androidcore
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -70,6 +71,26 @@ func (r *backupRunner) service(password string) (*backup.Service, error) {
 	return backup.NewService(r.st, backup.Options{DataDir: r.dir, DeviceName: r.device,
 		WebDAV: backup.WebDAVConfig{Endpoint: cfg.Settings.BackupEndpoint, Username: cfg.Settings.BackupUser,
 			Password: password, Dir: cfg.Settings.BackupRemoteDir}})
+}
+
+// commitSettings 改配置并落盘。并发写入时重试到拿到当前 revision。
+func (r *backupRunner) commitSettings(edit func(*model.Config)) error {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		_, revision := r.st.ConfigSnapshot()
+		_, _, err := r.st.Commit(revision, func(cfg *model.Config) error {
+			edit(cfg)
+			return nil
+		})
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !errors.Is(err, store.ErrConfigConflict) {
+			return err
+		}
+	}
+	return lastErr
 }
 
 // refresh 重新读一次状态与本地备份列表。
@@ -151,13 +172,14 @@ func backupCommand(ctx context.Context, request coreipc.Message, runner *backupR
 		if err := coreipc.Decode(request.Payload, &input); err != nil {
 			return nil, coreipc.ErrProtocol, false
 		}
-		if _, err := runner.st.Update(func(cfg *model.Config) error {
+		// store.Update 只改内存，必须走 Commit 才会落盘；否则 core 重启后
+		// 远端配置就没了。
+		if err := runner.commitSettings(func(cfg *model.Config) {
 			cfg.Settings.BackupEndpoint = strings.TrimSpace(input.Endpoint)
 			cfg.Settings.BackupUser = strings.TrimSpace(input.User)
 			cfg.Settings.BackupRemoteDir = strings.TrimSpace(input.Dir)
-			return nil
 		}); err != nil {
-			return nil, &coreipc.Fault{Code: "backup_configure_failed"}, false
+			return nil, &coreipc.Fault{Code: "backup_configure_failed", Detail: err.Error()}, false
 		}
 		runner.refresh()
 		return map[string]any{"backup": runner.snapshot()}, nil, false

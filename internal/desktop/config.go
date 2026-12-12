@@ -27,6 +27,8 @@ func (a *app) commitConfig(edit func(*model.Config) error) (model.Config, error)
 	}
 	cfg := a.store.Config()
 	a.setConfig(cfg)
+	// 配置变了，告诉自动同步的防抖计时器。
+	a.markBackupDirty()
 	return cfg, nil
 }
 

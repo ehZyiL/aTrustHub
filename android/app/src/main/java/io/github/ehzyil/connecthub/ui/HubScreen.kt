@@ -1,5 +1,7 @@
 package io.github.ehzyil.connecthub.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.ehzyil.connecthub.BuildConfig
 import io.github.ehzyil.connecthub.core.CoreSnapshot
 import io.github.ehzyil.connecthub.core.CoreStatus
 import io.github.ehzyil.connecthub.core.CredentialUpdate
@@ -83,6 +86,17 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
     val siteWrite = siteOperation.isNotEmpty() && siteResult?.state !in listOf("accepted", "failed")
     val canSaveLibrary = state.ready && state.library.ready && !siteWrite
     var localFailure by remember { mutableStateOf("") }
+    // 更新提示：启动后查一次签名清单，只提示、不自动安装。
+    var availableUpdate by remember { mutableStateOf<AvailableUpdate?>(null) }
+    LaunchedEffect(Unit) {
+        // 调试构建不查更新：开发包里没意义，也会让 UI 测试依赖外网。
+        if (BuildConfig.DEBUG) return@LaunchedEffect
+        val dismissed = UpdateCheck.dismissedVersion(context)
+        val found = runCatching { withContext(Dispatchers.IO) { UpdateCheck.check() } }.getOrNull()
+        if (found != null && UpdateCheck.shouldPrompt(found.version, BuildConfig.VERSION_NAME, dismissed)) {
+            availableUpdate = found
+        }
+    }
     var destinationName by rememberSaveable { mutableStateOf(Destination.Points.name) }
     val destination = Destination.valueOf(destinationName)
     val pointsScroll = rememberLazyListState()
@@ -232,6 +246,20 @@ internal fun HubScreen(state: CoreSnapshot, probe: ProbeSnapshot, start: () -> U
                         item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     }
                     if (localFailure.isNotEmpty()) item { Text(localFailure, color = MaterialTheme.colorScheme.error) }
+                    availableUpdate?.let { info ->
+                        item(key = "update-banner") {
+                            UpdateBanner(info,
+                                onDownload = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.url)))
+                                    }.onFailure { localFailure = "打不开浏览器，请手动访问 ${info.url}" }
+                                },
+                                onDismiss = {
+                                    UpdateCheck.dismiss(context, info.version)
+                                    availableUpdate = null
+                                })
+                        }
+                    }
                     if ((siteReadFailure && state.library.revision == 0L) || state.library.code.isNotEmpty()) item {
                         Text(libraryFailureMessage(state.library.code), color = MaterialTheme.colorScheme.error)
                         TextButton(onClick = { siteReadAttempt++; if (state.ready) CoreStatus.retryLibrary() else start() }) { Text("重试读取网站记录") }

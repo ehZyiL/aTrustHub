@@ -1,3 +1,4 @@
+import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -11,6 +12,16 @@ plugins {
 val repositoryRoot = rootDir.parentFile
 val lock = JsonSlurper().parse(repositoryRoot.resolve("packaging/build-inputs.json")) as Map<*, *>
 val mobile = lock["android"] as Map<*, *>
+
+// 更新清单的地址与验签公钥直接来自打包配置，Kotlin 侧只认 BuildConfig，
+// 不把 issuer 和公钥再抄一份（抄两份迟早会有一份忘了改）。
+val updateConfig = runCatching {
+    JsonSlurper().parse(repositoryRoot.resolve("packaging/desktop-license/hub-license.json")) as Map<*, *>
+}.getOrNull()
+val updateIssuer = (updateConfig?.get("issuer") as? String).orEmpty().trimEnd('/')
+val updateProduct = (updateConfig?.get("product") as? String)
+    ?: (updateConfig?.get("serviceId") as? String) ?: "connect-hub-desktop"
+val updatePublicKey = ((updateConfig?.get("publicKeys") as? List<*>)?.firstOrNull() as? String).orEmpty()
 val nativeOutput = repositoryRoot.resolve("build/android/core")
 val signingEnvironment = listOf(
     "CONNECT_HUB_ANDROID_KEYSTORE", "CONNECT_HUB_ANDROID_STORE_PASSWORD",
@@ -84,9 +95,14 @@ android {
         versionCode = 8
         versionName = "0.3.3"
         ndk { abiFilters += "arm64-v8a" }
+        buildConfigField("String", "UPDATE_ENDPOINT", JsonOutput.toJson(
+            if (updateIssuer.isEmpty()) "" else "$updateIssuer/api/public/desktop-updates"))
+        buildConfigField("String", "UPDATE_PRODUCT", JsonOutput.toJson(updateProduct))
+        buildConfigField("String", "UPDATE_PUBLIC_KEY", JsonOutput.toJson(updatePublicKey))
+        buildConfigField("String", "UPDATE_CHANNEL", JsonOutput.toJson("stable"))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

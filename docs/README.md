@@ -167,6 +167,8 @@ Android 单独判定（`android/`、`internal/androidcore`），不套用此表�
 2. **macOS 有全局 TUN，没有应用接管**。这与"Linux/Windows 才有应用接管"的直觉相反。
 
 Android 侧：使用 VpnService 资源接管，不提供用户本地代理入口、系统代理托管或桌面历史“全局 TUN”档位。
+更新走「提示 + 浏览器下载」：release 构建启动后查 cf-auth 的签名清单，有新版本时顶部弹提示条，
+点「去下载」打开 APK 直链，安装由用户完成（不申请应用内安装权限）。
 范围可选“全部应用/仅选择/排除选择”；全部应用不等于全部互联网流量。支持 IPv4 TCP 与 DNS TCP/UDP；
 非 DNS 的内网 UDP 取决于 EasyConnect L3 / worker 能力，aTrust UDP、公网 UDP 原出口与 IPv6 尚不支持。
 局域网分享已接线**主机侧**（手机作主机、进程内 relay、v1 口令 + DNS-SD 发布 + v2 邀请码配对与设备撤销）

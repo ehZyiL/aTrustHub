@@ -81,6 +81,10 @@ Kotlin + Compose 壳（android/app/src/main/java/io/github/ehzyil/connecthub/）
   `internal/androidfd`）。`android-dependencies.json` 记录实际入口审计结果。
 - **两层完整性校验**：Gradle 任务 `probeReceipt` / `releaseReceipt` 校验 `build-manifest.json`、`inputs_sha256` 与每个 `.so` 的 SHA-256；`scripts/android.py verify` 再校验 APK 内的收据、`assets/build-manifest.json` 和三个 `.so` 的摘要。缺探针、核心、Worker 或摘要不匹配时拒绝打包/安装。
 
+- **更新提示**：release 构建启动后查一次 cf-auth 的签名清单（RS256 验签，公钥来自打包配置），
+  有新版时在列表顶部显示提示条，点「去下载」用浏览器打开 APK 直链，安装交给系统；
+  不做应用内安装，也不申请 `REQUEST_INSTALL_PACKAGES`。调试构建不联网检查。
+
 ---
 
 ## 3. 构建

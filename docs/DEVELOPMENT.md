@@ -533,9 +533,12 @@ PUBLISH_DRY_RUN=1 bash scripts/publish-releases.sh build 0.3.0
    签名的 `connect-hub-android-release.apk`（`-debug`、`-unsigned` 与 `-capture` 测试包
    一律跳过）。映射改完用 `bash scripts/test-publish-releases.sh` 校验，它用 dry-run
    跑一遍，不联网。
-3. **Android 不做自动更新**：装 APK 需要 `REQUEST_INSTALL_PACKAGES` 与用户授权「未知来源」，
-   失败路径太多。APK 只是登记到历史版本页，给用户一个免登录的下载入口；客户端里的
-   `updatePlatform()` 也只认 windows/linux/darwin，安卓设备不会去请求清单。
+3. **Android 只提示、不自动安装**：装 APK 需要 `REQUEST_INSTALL_PACKAGES` 与用户授权
+   「未知来源」，失败路径太多。安卓端启动后（仅 release 构建）查一次同一个签名清单，
+   公钥与清单地址由 Gradle 从 `packaging/desktop-license/hub-license.json` 写进
+   `BuildConfig`；发现新版本就在列表顶部显示提示条，点「去下载」交给浏览器，
+   安装由用户完成，点「稍后」按版本记住。桌面客户端的 `updatePlatform()` 仍只认
+   windows/linux/darwin，两边的检查代码互不影响。
 4. 清单只挑「装得上」的形态：Windows 选 `exe`、macOS 选 `dmg`、Linux 选 `tar.gz`、
    Android 选 `apk`。
    同一版本同时发了便携 zip 和安装包时，便携包只出现在历史版本页。**没有指定形态时

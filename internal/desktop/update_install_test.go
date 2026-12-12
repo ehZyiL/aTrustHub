@@ -315,27 +315,19 @@ func TestSummaryLineSkipsMarkdownNoise(t *testing.T) {
 	}
 }
 
-// 更新入口旁边要能跳到本版本的更新日志；历史页按 #v<版本> 分块。
-func TestReleasesPageForAnchorsVersion(t *testing.T) {
-	a := testApp(t)
-	a.desktopAuth = newDesktopAuthorization(testLicenseConfig(t), nil)
-	page := a.releasesPageFor("v0.4.0")
-	for _, want := range []string{"product=connect-hub-desktop", "channel=stable", "#v0.4.0"} {
-		if !strings.Contains(page, want) {
-			t.Fatalf("更新说明链接缺少 %q：%s", want, page)
-		}
-	}
-}
-
-// 发现新版本时，「关于」页与授权页都要能看到「更新说明」。
-func TestUpdateControlsOfferChangelogEntry(t *testing.T) {
+// 有新版本时这一块只留升级动作：更新日志在服务端的「历史版本」页看，
+// 「关于」页已经有「历史版本」入口，这里再放一份只会挤占按钮位置。
+func TestUpdateControlsKeepOnlyUpgradeAction(t *testing.T) {
 	a := testApp(t)
 	a.desktopAuth = newDesktopAuthorization(testLicenseConfig(t), nil)
 	a.update = &updateInfo{Version: "0.4.0", Signed: true, Format: "tar.gz", Notes: "修复上传吞吐"}
 	texts := strings.Join(ui.NewTester(a.updateControls, 900, 400).Texts(), "|")
-	for _, want := range []string{"0.4.0", "更新说明"} {
-		if !strings.Contains(texts, want) {
-			t.Fatalf("更新控件缺少 %q：%q", want, texts)
+	if !strings.Contains(texts, "0.4.0") {
+		t.Fatalf("更新控件应显示版本号：%q", texts)
+	}
+	for _, unwanted := range []string{"更新说明", "修复上传吞吐"} {
+		if strings.Contains(texts, unwanted) {
+			t.Fatalf("更新控件不应展示 %q：%q", unwanted, texts)
 		}
 	}
 }

@@ -66,17 +66,6 @@ func (a *app) releasesPage() string {
 	return strings.TrimSuffix(config.Issuer, "/") + "/desktop-releases.html?" + query.Encode()
 }
 
-// releasesPageFor 指向某个版本的更新日志。历史页按版本分块并带 id="v<版本>"，
-// 打开后浏览器会直接滚到那一段。
-func (a *app) releasesPageFor(version string) string {
-	base := a.releasesPage()
-	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
-	if version == "" {
-		return base
-	}
-	return base + "#v" + url.PathEscape(version)
-}
-
 // releaseSources 是旧链路：没有嵌入授权配置的构建继续查 GitHub。
 // 有配置的构建走 cf-auth 的签名清单，不再依赖任何第三方镜像。
 func releaseSources() []string {

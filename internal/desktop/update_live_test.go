@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"net/http"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -62,9 +63,17 @@ func TestLiveUpdateEndpoint(t *testing.T) {
 		Keys:     []*rsa.PublicKey{key},
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	// 真实安装包有二十多 MB，链路慢的时候 15 秒不够用；默认值保持短超时，
+	// 需要跑真实包时用 CONNECT_HUB_UPDATE_TIMEOUT_SEC 放大。
+	timeoutSec := 15
+	if raw := os.Getenv("CONNECT_HUB_UPDATE_TIMEOUT_SEC"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			timeoutSec = parsed
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec+60)*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: time.Duration(timeoutSec) * time.Second}
 
 	info, err := fetchManifest(ctx, client, source)
 	if err != nil {

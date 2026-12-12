@@ -529,13 +529,21 @@ PUBLISH_DRY_RUN=1 bash scripts/publish-releases.sh build 0.3.0
 
 1. 版本号带 `-`（如 `0.3.0-beta.1`）会进 `beta` 渠道，正式版进 `stable`，与
    `hub-license.json` 的 `updateChannel` 对应不上时客户端查不到这个版本。
-2. 清单只挑「装得上」的形态：Windows 选 `exe`、macOS 选 `dmg`、Linux 选 `tar.gz`。
+2. 产物映射：Windows `exe`/`zip`、macOS `dmg`/`tar.gz`、Linux `tar.gz`、Android 只发
+   签名的 `connect-hub-android-release.apk`（`-debug`、`-unsigned` 与 `-capture` 测试包
+   一律跳过）。映射改完用 `bash scripts/test-publish-releases.sh` 校验，它用 dry-run
+   跑一遍，不联网。
+3. **Android 不做自动更新**：装 APK 需要 `REQUEST_INSTALL_PACKAGES` 与用户授权「未知来源」，
+   失败路径太多。APK 只是登记到历史版本页，给用户一个免登录的下载入口；客户端里的
+   `updatePlatform()` 也只认 windows/linux/darwin，安卓设备不会去请求清单。
+4. 清单只挑「装得上」的形态：Windows 选 `exe`、macOS 选 `dmg`、Linux 选 `tar.gz`、
+   Android 选 `apk`。
    同一版本同时发了便携 zip 和安装包时，便携包只出现在历史版本页。**没有指定形态时
    服务端返回 `release_not_found`，不会退回 zip**：让 Windows 把 zip 当安装器执行只会
    留下一堆半成品文件。客户端 `formatAllowsAutoInstall` 再卡一道。
-3. 上传与登记是两步：Worker 会先 `head` 确认对象在桶里、且大小与登记一致，
+5. 上传与登记是两步：Worker 会先 `head` 确认对象在桶里、且大小与登记一致，
    否则报 `release_artifact_missing` / `release_size_mismatch`。
-4. 发布前 CI 会校验标签与 `internal/desktop/app.go` 的 `version`/`appBuild` 一致，**所有会登记到
+6. 发布前 CI 会校验标签与 `internal/desktop/app.go` 的 `version`/`appBuild` 一致，**所有会登记到
    R2 的入口都硬拦**。手动派发也一样：要么先改 `app.go`，要么把 `custom_tag` 填成
    `v<version>`；不一致时 job 会在这一步失败。
 

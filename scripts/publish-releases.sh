@@ -54,11 +54,18 @@ if [[ "$dry_run" != "1" ]]; then
   done
 fi
 
-# 便携包、安装包、dmg、tar.gz 各对应一种发布形态；APK 与测试包不参与桌面自动更新。
+# 便携包、安装包、dmg、tar.gz、APK 各对应一种发布形态。
+# - 测试包（-capture）与抓包自测包永不发布；
+# - 安卓只发布签名的 release APK：debug 包和 unsigned 候选都不能直接装；
+# - 安卓不做自动更新（需要 REQUEST_INSTALL_PACKAGES 与「未知来源」授权），
+#   登记它只是为了在 cf-auth 的历史版本页给出免登录下载入口。
 mapping() {
   local name=$1
   case "$name" in
     *-capture*) return 1 ;;
+    *-debug.apk) return 1 ;;
+    *-unsigned.apk) return 1 ;;
+    connect-hub-android-release.apk) printf 'android apk' ;;
     connect-hub-setup-windows-*.exe) printf 'windows exe' ;;
     connect-hub-windows-*.zip) printf 'windows zip' ;;
     connect-hub-linux-*.tar.gz) printf 'linux tar.gz' ;;
@@ -84,6 +91,10 @@ for file in "$dist_dir"/*; do
   mapped=$(mapping "$name") || continue
   read -r platform format <<<"$mapped"
   arch=$(artifact_arch "$name")
+  # 安卓产物只有 arm64 一种，文件名里不带架构后缀。
+  if [[ "$platform" == "android" ]]; then
+    arch=arm64
+  fi
   if [[ ! "$arch" =~ ^(amd64|arm64|386)$ ]]; then
     printf '跳过无法识别架构的产物：%s\n' "$name" >&2
     continue

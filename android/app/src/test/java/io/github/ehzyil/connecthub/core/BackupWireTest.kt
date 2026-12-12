@@ -5,8 +5,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
-/** 备份状态解析：Go 侧字段变了要在这里先发现。 */
+/**
+ * 备份状态解析：Go 侧字段变了要在这里先发现。
+ *
+ * 走 Robolectric 是因为纯 JVM 单测里的 org.json 是 android.jar 的桩，
+ * 一调用就抛 "not mocked"。
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class BackupWireTest {
     @Test
     fun parsesConfiguredSnapshotWithFiles() {

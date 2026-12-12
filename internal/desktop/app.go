@@ -31,14 +31,14 @@ import (
 )
 
 // version is the app's version.
-const version = "0.3.4"
+const version = "0.3.5"
 
 const appName = "Connect Hub"
 
 // app is everything the window shows and the manager that does the work.
 // appBuild is shown in the footer and the startup log so an old running
 // instance is easy to tell apart from a freshly built one.
-const appBuild = "0.3.4"
+const appBuild = "0.3.5"
 
 var embeddedAppIcon = appresources.IconPNG
 

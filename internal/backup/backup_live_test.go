@@ -240,3 +240,30 @@ func TestLiveRestorePreview(t *testing.T) {
 		t.Fatal("错误口令应被拒绝")
 	}
 }
+
+func TestLiveWebDAVTestConnection(t *testing.T) {
+	cfg, ok := liveConfig(t)
+	if !ok {
+		return
+	}
+	client, err := NewWebDAV(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := client.Test(ctx); err != nil {
+		t.Fatalf("真实服务器连接测试失败：%v", err)
+	}
+	// 探测文件不该留在服务器上。
+	names, err := client.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name == ProbeFile {
+			t.Fatalf("探测文件没删掉：%v", names)
+		}
+	}
+	t.Logf("真实服务器连接测试通过，目录 %q 现有 %d 个文件", client.Dir(), len(names))
+}

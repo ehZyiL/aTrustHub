@@ -162,7 +162,51 @@ func (c *WebDAV) request(ctx context.Context, method, target string, body []byte
 }
 
 // call 发一次请求并在结束时关掉响应体。
+//
+// 对幂等方法额外重试 5xx：实测的这台服务端会偶发 502（上游网关抖动），
+// 一次抖动不该让用户的「测试连接」直接失败。MOVE 不在此列——它不幂等，
+// 重试可能把临时文件挪丢。
 func (c *WebDAV) call(ctx context.Context, method, target string, body []byte, headers map[string]string) (int, []byte, error) {
+	idempotent := method != "MOVE"
+	attempts := 1
+	if idempotent {
+		attempts = 3
+	}
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return 0, nil, ctx.Err()
+			case <-time.After(time.Duration(attempt) * 400 * time.Millisecond):
+			}
+		}
+		status, data, err := c.callOnce(ctx, method, target, body, headers)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				return 0, nil, ctx.Err()
+			}
+			continue
+		}
+		if idempotent && transientStatus(status) && attempt+1 < attempts {
+			continue
+		}
+		return status, data, nil
+	}
+	if lastErr != nil {
+		return 0, nil, lastErr
+	}
+	return 0, nil, ctx.Err()
+}
+
+// transientStatus 是值得重试的网关抖动。
+func transientStatus(status int) bool {
+	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable ||
+		status == http.StatusGatewayTimeout
+}
+
+func (c *WebDAV) callOnce(ctx context.Context, method, target string, body []byte, headers map[string]string) (int, []byte, error) {
 	resp, err := c.request(ctx, method, target, body, headers)
 	if err != nil {
 		return 0, nil, err

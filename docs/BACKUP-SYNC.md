@@ -51,7 +51,7 @@
 3. **上传后回读校验**：GET 回来比对 sha256，不信 201，也不信 Content-Length。
 4. 逐级 `MKCOL`，已存在返回 405/301 都算成功。
 5. 条件 GET 用 `If-None-Match`，命中返回 304。
-6. 网络层失败重试 2 次（500ms、1000ms），仅对幂等请求。
+6. 网络层失败重试 2 次（500ms、1000ms）；另外对 MKCOL/GET/PROPFIND/PUT/DELETE 的 **502/503/504 也重试**（这台服务端会偶发网关抖动），MOVE 不重试。
 7. `resolve()` 必须保留 endpoint 自带的路径前缀（`/dav/ser8/webdav`），直接覆盖会写到服务器根目录。
 
 ## 合并规则（`internal/backup/merge.go`）

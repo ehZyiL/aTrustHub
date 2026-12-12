@@ -15,8 +15,22 @@
 |---|---|
 | `issuer` | `wrangler.toml` 的 `PUBLIC_BASE_URL`（无尾斜杠） |
 | `clientId` | 产品行的 `oauth_client_id`（单产品时是 `DESKTOP_OAUTH_CLIENT_ID`） |
-| `build` | 候选包的构建号（cf-auth 用 `DESKTOP_MIN_BUILD` 拒旧构建） |
+| `build` | 候选包的构建号（cf-auth 用 `DESKTOP_MIN_BUILD` 拒旧构建，也用清单的 `minBuild` 强制升级） |
 | `publicKeys[].kid` | 产品行的 `license_kid`，留空则用 `DESKTOP_LICENSE_KID`（RFC 7638 缩略图） |
+
+## 更新清单也认这组公钥
+
+`publicKeys` 同时是**更新清单的验签公钥**：cf-auth 用同一把 RSA 私钥分别签发许可
+（`typ=connect-hub-license+jwt`）和清单（`typ=connect-hub-update+jwt`）。所以只需要维护
+一套密钥，客户端也只需要内置一组公钥。清单地址由 `issuer` 推导：
+`<issuer>/api/public/desktop-updates`，不需要额外字段。
+
+| 字段 | 含义 | 缺省 |
+|---|---|---|
+| `updateChannel` | 请求的更新渠道，只能是 `stable` / `beta` | `stable` |
+
+这个渠道要和发布时一致：CI 发 `v0.3.0` 进 `stable`，
+发 `v0.3.0-beta.1` 进 `beta`（由 `scripts/publish-releases.sh` 自动判定）。
 
 ## 多产品字段（可选，缺省即 Connect Hub）
 

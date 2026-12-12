@@ -159,6 +159,7 @@ Android 单独判定（`android/`、`internal/androidcore`），不套用此表�
 | 启动后自动恢复应用接管（开关） | ❌（启动助手每次要过 UAC，`supportsAutoRestoreAppCapture=false`） | ✅（systemd socket 按需启动助手） | ❌（无应用接管） |
 | 局域网分享（宿主侧） | ✅ 需 UAC 建防火墙规则；**网络类别为「公用」时规则不生效**，得先把该网络设为「专用」 | ✅ 端口需自行放行（程序不改防火墙） | 未实机验证（打包脚本已声明 `NSLocalNetworkUsageDescription` / `NSBonjourServices`） |
 | 局域网分享自动发现（DNS-SD 发布/浏览） | ✅ 有同机回环及后续 Windows 主机 → Android 配对/业务记录；防火墙类别与跨机发现完整矩阵待验 | ✅ 同机回环实测；后续有发现 Android 主机及 v2 配对记录，完整网络矩阵待验 | 未测（共享 5353 的权限与 responder 共存未验证） |
+| 桌面自动更新（签名清单） | ⚠️ 待实机：下载校验后静默安装（`Setup.exe /S`）并重启，仅限装在默认目录的安装版；便携版走手动 | 下载校验后由用户完成安装（系统助手在 `/usr/local/libexec`，要 root） | 下载校验后由用户完成安装（`.app` 为 ad-hoc 签名、未公证，静默替换会被 Gatekeeper 拦） |
 
 两个容易搞错的点：
 

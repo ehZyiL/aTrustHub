@@ -59,11 +59,38 @@ func (a *app) desktopAuthPage(c *ui.Context) {
 					})
 				}
 				a.desktopAuthActions(c, view)
+				// 授权页是许可失效时唯一能看到的界面。升级入口必须在这里也有一份：
+				// 服务端抬高最低构建号后，旧客户端只能停在授权页，若升级只放在
+				// 「关于」里，用户就永远走不到那个按钮。清单接口不需要登录。
+				a.desktopAuthUpdateControls(c)
 			})
 		})
 		// 清理恢复只放在设置 → 维护里：授权页是登录前的界面，不该摆需要提权的
 		// 维护动作。恢复本身仍然不需要许可，只是入口不在这一页。
 		a.desktopResetView(c)
+	})
+}
+
+// desktopAuthUpdateControls 是授权页上的更新入口：与「关于」页共用同一套状态
+// 与按钮，不另做一份。
+func (a *app) desktopAuthUpdateControls(c *ui.Context) {
+	theme := c.Theme()
+	ui.Column(c).Gap(6).Width(440).Children(func() {
+		a.updateControls(c)
+		ui.Row(c).Gap(8).Wrap().Center().Children(func() {
+			checkLabel := "检查更新"
+			if a.updateChecking.Load() {
+				checkLabel = "正在检查…"
+			}
+			if ui.Button(c, checkLabel).FontSize(11).Clicked() {
+				go a.checkForUpdate(true)
+			}
+			if a.desktopAuth.config.Issuer != "" && ui.Button(c, "历史版本").FontSize(11).Clicked() {
+				a.openReleases()
+			}
+		})
+		ui.Text(c, "更新不需要登录，安装包由服务端签名。").
+			FontSize(10).TextColor(theme.TextMuted).Wrap()
 	})
 }
 

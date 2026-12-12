@@ -27,3 +27,6 @@ resources/*/zju-connect-multitun.exe
 
 # unipi 本地工作区配置
 .unipi/
+
+# wrangler 本地状态（publish-releases.sh 会在仓库根目录缓存账号信息）
+.wrangler/

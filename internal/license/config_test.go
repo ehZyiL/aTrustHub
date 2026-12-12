@@ -14,6 +14,7 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"os"
 	"testing"
 	"time"
 )
@@ -126,14 +127,75 @@ func TestParseDesktopBuildConfigCarriesProductFields(t *testing.T) {
 	}
 }
 
+func TestParseDesktopBuildConfigCarriesUpdateSource(t *testing.T) {
+	config, err := ParseDesktopBuildConfig(buildConfigJSON(t, map[string]any{"updateChannel": "beta"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 更新清单与许可共用同一组 publicKeys：客户端只需要内置一套公钥，
+	// 服务端只需要维护一把签名私钥。
+	if len(config.UpdateKeys) != 1 {
+		t.Fatalf("updateKeys = %d", len(config.UpdateKeys))
+	}
+	if config.UpdateEndpoint != testIssuer+"/api/public/desktop-updates" {
+		t.Fatalf("endpoint = %q", config.UpdateEndpoint)
+	}
+	if config.UpdateChannel != "beta" {
+		t.Fatalf("channel = %q", config.UpdateChannel)
+	}
+}
+
+func TestParseDesktopBuildConfigDefaultsUpdateChannel(t *testing.T) {
+	config, err := ParseDesktopBuildConfig(buildConfigJSON(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.UpdateChannel != "stable" {
+		t.Fatalf("channel = %q", config.UpdateChannel)
+	}
+}
+
+// 写错的渠道等于把客户端铉定到一个不存在的发布线，打包门禁就该拦住。
+func TestParseDesktopBuildConfigRejectsUnknownUpdateChannel(t *testing.T) {
+	if _, err := ParseDesktopBuildConfig(buildConfigJSON(t, map[string]any{"updateChannel": "nightly"})); err == nil {
+		t.Fatal("未知渠道应当被拒")
+	}
+}
+
 func TestParseDesktopBuildConfigDefaultsToConnectHub(t *testing.T) {
 	config, err := ParseDesktopBuildConfig(buildConfigJSON(t, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 老配置没有 product：留空表示「按服务端缺省产品处理」，不当成错误。
-	if config.Product != "" || config.DocsURL != "" {
+	// 老配置没有 product：按 Connect Hub 的缺省产品处理。这个值与
+	// oauth_client.go 的回退规则一致，也直接参与更新清单请求。
+	if config.Product != DefaultDesktopService || config.DocsURL != "" {
 		t.Fatalf("product=%q docsUrl=%q", config.Product, config.DocsURL)
+	}
+}
+
+// 用仓库里真正会拿去打包的那份配置跑一遍。这里验证的是「正式包到底会请求
+// 哪个 product」：留空会在服务端变成 400，而这个错误只在打包后才会暴露。
+func TestRepositoryLicenseConfigProducesUsableUpdateSource(t *testing.T) {
+	raw, err := os.ReadFile("../../packaging/desktop-license/hub-license.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := ParseDesktopBuildConfig(raw)
+	if err != nil {
+		t.Fatalf("仓库里的正式配置无法解析：%v", err)
+	}
+	if config.Product != "connect-hub-desktop" {
+		t.Fatalf("product = %q，更新清单会拼成 product= 空串", config.Product)
+	}
+	if config.UpdateEndpoint != "https://cf-auth.ehzyil.cc.cd/api/public/desktop-updates" {
+		t.Fatalf("endpoint = %q", config.UpdateEndpoint)
+	}
+	if config.UpdateChannel != "stable" {
+		t.Fatalf("channel = %q", config.UpdateChannel)
+	}
+	if len(config.UpdateKeys) == 0 {
+		t.Fatal("没有更新清单验签公钥")
 	}
 }
 

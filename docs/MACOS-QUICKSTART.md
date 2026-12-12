@@ -157,8 +157,9 @@ rm -rf "$HOME/Library/Application Support/connect-hub"   # 配置与日志
 
 **Q6：「关于」页里的「使用说明」和更新入口？**
 「使用说明」优先打开产品声明的在线文档（打包配置里的 `docsUrl`），没有配置时打开 `.app` 内的
-`Contents/Resources/README.md`。带公司授权配置的包里不提供「检查更新」与「项目主页」——升级由
-管理员分发，自行从其他渠道安装的包会与本机授权对不上。
+`Contents/Resources/README.md`。带公司授权配置的包里，「检查更新」查的是 cf-auth 的签名清单，
+「项目主页」换成同域名下的「历史版本」页（下载不需要登录）。macOS 目前是 ad-hoc 签名、未公证，
+所以不做静默替换：点升级会下载并校验 dmg，挂载后由你把 Connect Hub 拖到「应用程序」覆盖旧版。
 
 ---
 

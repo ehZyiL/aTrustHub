@@ -2,6 +2,7 @@
   "issuer": "https://cf-auth.ehzyil.cc.cd",
   "clientId": "connect-hub-desktop",
   "build": 1,
+  "updateChannel": "stable",
   "publicKeys": [
     "-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA1h6vaKCI5w3JJJtclyZK\nNnQxBByKdVg8raxFpgsH8AQUY0ezwxIkG3uk/ew5nlAPKDlWbtseqbvThXwU0LL3\nb7PihfPZuHFZTfNUlK9JRScu9tgq9cNfIw4hB2r2WQTAFy2mKrHoFlzBQP3WNZlH\nWk34mIoF/uUxwNluPmSNenuPDAR5QBWmdqCIZAIkhlw9D9NnZaNxeVskieooCyF0\ng8P3pmjYN22uYjndnHwVzkE03VFgorcJyHKv8ojMAli4a5nHvfcm70dKKMZ3rria\n7/X5EBtwz9FXmTvPaGevgymsjWv3KvbSaDrG2uwxf7/DCS6xrFci0DA0A3larhjZ\nkcMnpNcw3TLEcvtpq1Sy6cm0W1ZSffGuIwGcuCmZDnsxyzuW6RyjeHp7WLuU5FqB\nStoQ+8pwJMjfHrx/nQlRYLqMQK47JPHDDN9Hs8ZnDUNR44ZURlPFg07rcMuVW4gr\n4zjyQ3lK6VrkU9o0LgDXpcYENqWgodPR0shqzKV1RSkZAgMBAAE=\n-----END PUBLIC KEY-----\n"
   ]

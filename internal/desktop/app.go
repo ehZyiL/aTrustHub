@@ -31,14 +31,14 @@ import (
 )
 
 // version is the app's version.
-const version = "0.3.0"
+const version = "0.3.1"
 
 const appName = "Connect Hub"
 
 // app is everything the window shows and the manager that does the work.
 // appBuild is shown in the footer and the startup log so an old running
 // instance is easy to tell apart from a freshly built one.
-const appBuild = "0.3.0"
+const appBuild = "0.3.1"
 
 var embeddedAppIcon = appresources.IconPNG
 
@@ -185,6 +185,16 @@ type app struct {
 	desktopResetAsk bool
 	// update holds the newer release found at startup, if any.
 	update *updateInfo
+	// 更新下载的进度：正在下载时 updateBusy 为真，UI 直接读百分比与阶段文案。
+	// 下载也可能从后台 goroutine 发起，所以不用普通字段。
+	updateBusy  atomic.Bool
+	updatePct   atomic.Int64
+	updateStage atomic.Pointer[string]
+	// 安装动作的注入点：真实实现会启动安装程序或打开文件管理器，单元测试
+	// 要能断言「回退到手动安装」，不能真去执行它们。
+	applyUpdateFn   func(string, *updateInfo) error
+	manualInstallFn func(string, *updateInfo) string
+	autoInstallFn   func(*updateInfo) bool
 	// tunPoints is the online-point snapshot the helper was started with.
 	tunPoints string
 	// tunDiag rate-limits the rebuild diagnostics to state changes.

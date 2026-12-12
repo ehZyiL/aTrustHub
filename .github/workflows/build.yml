@@ -443,7 +443,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: notes
-          sparse-checkout: docs/releases
+          sparse-checkout: |
+            docs/releases
+            internal/desktop/app.go
+            scripts/publish-releases.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -479,6 +482,53 @@ jobs:
 
       - name: 列出已准备产物
         run: ls -lh dist/
+
+      # R2 登记的版本来自标签，安装包里嵌的版本来自 app.go。两者不一致时，
+      # 用户装完新包还是会看到「有新版本」，同一个版本反复提示升级。
+      # 所有会登记到 R2 的入口都硬拦：手动派发也一样，否则这条校验只是摆设。
+      - name: 校验标签与安装包内部版本一致
+        if: startsWith(steps.release_tag.outputs.tag, 'v')
+        env:
+          TAG: ${{ steps.release_tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          expected="${TAG#v}"
+          code_version=$(sed -n 's/^const version = "\(.*\)"$/\1/p' notes/internal/desktop/app.go)
+          code_build=$(sed -n 's/^const appBuild = "\(.*\)"$/\1/p' notes/internal/desktop/app.go)
+          if [[ -z "$code_version" || -z "$code_build" ]]; then
+            printf '无法从 internal/desktop/app.go 读出 version/appBuild\n' >&2
+            exit 1
+          fi
+          if [[ "$code_version" != "$expected" ]]; then
+            printf '标签是 %s，但 internal/desktop/app.go 的 version 是 %s\n' "$expected" "$code_version" >&2
+            printf '发布前先改 app.go 的 version/appBuild，或把 custom_tag 填成 v%s\n' "$code_version" >&2
+            exit 1
+          fi
+          if [[ "$code_build" != "$code_version" ]]; then
+            printf 'appBuild（%s）与 version（%s）不一致\n' "$code_build" "$code_version" >&2
+            exit 1
+          fi
+          printf '版本一致：%s\n' "$expected"
+
+      # 安装包主渠道从 GitHub Release 换成 cf-auth + R2：用户不再被带去 GitHub
+      # 下载。没配 Secrets 时整步跳过，公开仓库的旧流程不受影响。
+      - name: 发布到 R2 并登记版本
+        if: startsWith(steps.release_tag.outputs.tag, 'v')
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          RELEASE_ENDPOINT: https://cf-auth.ehzyil.cc.cd/api/public/desktop-updates/publish
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          TAG: ${{ steps.release_tag.outputs.tag }}
+          NOTES_FILE: ${{ steps.notes.outputs.body }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_TOKEN:-}" || -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+            printf '未配置 R2 发布凭据，跳过\n'
+            exit 0
+          fi
+          bash notes/scripts/publish-releases.sh dist "${TAG#v}" "${NOTES_FILE:-}"
 
       - name: 清理旧资产（只保留发布需要的文件）
         if: startsWith(steps.release_tag.outputs.tag, 'v')

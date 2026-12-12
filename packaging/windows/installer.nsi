@@ -82,6 +82,13 @@ Section "MainSection" SEC01
     ; 直接指向文件会弹「选择一个应用打开」。
     CreateShortCut "$SMPROGRAMS\Connect Hub\使用说明.lnk" "$WINDIR\notepad.exe" "$\"$INSTDIR\README.md$\""
     CreateShortCut "$SMPROGRAMS\Connect Hub\卸载 Connect Hub.lnk" "$INSTDIR\${UNINST_EXE}" "" "$INSTDIR\${UNINST_EXE}" 0
+
+    ; 自动更新走 /S 静默安装，没有完成页，MUI_FINISHPAGE_RUN 不会执行。
+    ; 这里补一次启动，否则用户升级完会发现应用莫名其妙关掉了。
+    ; 安装器运行时原进程已经退出（客户端用 Wait-Process 等过），不会撞文件锁。
+    IfSilent 0 silent_done
+    Exec '"$INSTDIR\${MAIN_EXE}"'
+    silent_done:
 SectionEnd
 
 ; 卸载段

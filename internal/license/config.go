@@ -1,8 +1,11 @@
 package license
 
 import (
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/url"
 	"strings"
@@ -23,6 +26,14 @@ type DesktopBuildConfig struct {
 	Product string
 	// DocsURL 是该产品的使用说明地址；为空时「关于 → 使用说明」退回随包 README。
 	DocsURL string
+	// UpdateKeys 是更新清单的验签公钥。它和许可公钥是同一组 `publicKeys`：
+	// 服务端用同一把 RSA 私钥分别签发许可与清单（typ 不同），客户端因此只需要
+	// 内置一套公钥，也不需要第二个密钥轮换流程。
+	UpdateKeys []*rsa.PublicKey
+	// UpdateEndpoint 是清单接口地址，由 issuer 推导；为空表示这个构建不做清单检查。
+	UpdateEndpoint string
+	// UpdateChannel 是请求的更新渠道（stable / beta）。
+	UpdateChannel string
 }
 
 func ParseDesktopBuildConfig(raw []byte) (DesktopBuildConfig, error) {
@@ -43,6 +54,8 @@ func ParseDesktopBuildConfig(raw []byte) (DesktopBuildConfig, error) {
 		Features      []string `json:"features"`
 		MaxTTLSeconds int64    `json:"maxTtlSeconds"`
 		DocsURL       string   `json:"docsUrl"`
+		PublicKeys    []string `json:"publicKeys"`
+		UpdateChannel string   `json:"updateChannel"`
 	}
 	if json.Unmarshal(raw, &config) != nil || config.Build < 1 || config.Build > (1<<53)-1 {
 		return zero, ErrDesktopBuildConfig
@@ -75,10 +88,57 @@ func ParseDesktopBuildConfig(raw []byte) (DesktopBuildConfig, error) {
 	if product == "" {
 		product = config.ServiceID
 	}
+	if product == "" {
+		// 与 oauth_client.go 的默认产品保持一致：老配置不写 product 时，
+		// 授权流程按 Connect Hub 处理，更新清单请求也必须用同一个值。
+		// 这里留空会让请求变成 product=（空串），服务端直接 400。
+		product = DefaultDesktopService
+	}
+	channel := strings.TrimSpace(config.UpdateChannel)
+	if channel == "" {
+		channel = "stable"
+	}
+	if channel != "stable" && channel != "beta" {
+		return zero, ErrDesktopBuildConfig
+	}
+	updateKeys, err := parseUpdateKeys(config.PublicKeys)
+	if err != nil {
+		return zero, ErrDesktopBuildConfig
+	}
 	return DesktopBuildConfig{
 		Issuer: config.Issuer, ClientID: config.ClientID, Build: config.Build, Trust: trust,
 		Product: product, DocsURL: config.DocsURL,
+		UpdateKeys:     updateKeys,
+		UpdateEndpoint: strings.TrimSuffix(strings.TrimSpace(config.Issuer), "/") + updateEndpointPath,
+		UpdateChannel:  channel,
 	}, nil
+}
+
+// updateEndpointPath 是 cf-auth 的公开清单接口。它不走 /api/desktop/*：
+// 许可失效的客户端也必须能查到修复版。
+const updateEndpointPath = "/api/public/desktop-updates"
+
+// parseUpdateKeys 与内核的 ParseEmbeddedTrust 采用同一套公钥规则。数据库里的
+// 公钥是攻击面：接受弱密钥或不可解析的 PEM 等于把「验签」变成「谁也不验」。
+func parseUpdateKeys(values []string) ([]*rsa.PublicKey, error) {
+	if len(values) > 4 {
+		return nil, ErrDesktopBuildConfig
+	}
+	keys := make([]*rsa.PublicKey, 0, len(values))
+	for _, value := range values {
+		block, rest := pem.Decode([]byte(value))
+		if block == nil || block.Type != "PUBLIC KEY" || len(rest) != 0 {
+			return nil, ErrDesktopBuildConfig
+		}
+		parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+		key, valid := parsed.(*rsa.PublicKey)
+		if err != nil || !valid || key.N == nil || key.N.Sign() <= 0 || key.N.BitLen() < 2048 ||
+			key.N.BitLen() > 8192 || key.E < 3 || key.E > (1<<31)-1 || key.E%2 == 0 {
+			return nil, ErrDesktopBuildConfig
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
 }
 
 // injectServiceID 在交给内核之前把 serviceId 补成产品标识。重新编码是为了让

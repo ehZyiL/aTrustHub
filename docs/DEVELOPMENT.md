@@ -237,10 +237,12 @@ EASYCONNECT_DESKTOP_LICENSE_CONFIG=packaging/desktop-license/other-product.json 
 `audience` / `serviceId` / `features` 只允许小写字母、数字与 `. - _ + /`；写错时 `ParseDesktopBuildConfig`
 直接失败，而不是等到客户端运行。`docsUrl` 必须是 https，它会成为「关于 → 使用说明」的首选地址。
 
-授权模式（`desktopAuth != nil`）下「关于」页隐藏「检查更新」「项目主页」「自动检查更新」与「下载」，
-换成一句「本安装包由管理员分发」；`internal/desktop/update.go` 的 `updatesHiddenInLicenseMode`
-是唯一的开关，改回 `false` 即恢复。后台更新调度器与 `checkForUpdate` 各自对 `desktopAuth` 提前返回，
-受管包不会访问 GitHub。
+授权模式（`desktopAuth != nil`）下「关于」页不再显示「项目主页」，换成同一域名下的
+「历史版本」页（`<issuer>/desktop-releases.html?product=…&channel=…`）：仓库以后可能闭源，
+把用户带去 GitHub 只会装到不匹配的包。「检查更新」与「自动检查更新」保留，因为更新源已经
+换成 cf-auth。**授权页（许可失效时唯一能看到的界面）也有「检查更新」与「历史版本」**：
+服务端抬高 `DESKTOP_MIN_BUILD` 后，旧客户端只能停在授权页，升级入口必须在那一页上。
+
 外部 `-worker` / `ZJU_CONNECT_ROOT` 路径会被拒绝，避免只更换 Worker。
 授权失败时先看 `app.log` 里的 `[desktop-auth]` 行，它按阶段写明结果，并带上服务端审计
 能对上的 `run=` / `op=` 短 ID：
@@ -396,6 +398,7 @@ Relay 边车协议 `relay-process-v3` 增加本地许可握手、续期及暂停
 | `pwsh scripts/measure-idle.ps1`、`scripts/measure-process-tree.ps1` | 空闲内存与进程树采样（P0/P3/P5/P6 的证据工具） | Windows |
 | `python3 scripts/probe-resolved-namespace.py` | 上面几个脚本的 resolved 隔离执行器 | 一般由脚本调用 |
 | `python3 scripts/measure-tun-performance.py` | TUN 吞吐对照；只在 `package-windows.sh` 的 test 包里携带 | Python 3 + curl，受控 HTTP 对照 |
+| `CONNECT_HUB_UPDATE_ENDPOINT=… CONNECT_HUB_UPDATE_KEY_FILE=… go test -run TestLiveUpdateEndpoint ./internal/desktop/` | 对着真实 cf-auth 取清单 → 验签 → 下载 → 校验摘要（`internal/desktop/update_live_test.go`） | 本机起 `npx wrangler dev --port 8787`，先在 R2 里放好产物并发布一个版本；换一把公钥进去应当报「更新清单校验失败」 |
 
 `scripts/buildtool/` 是 Go 包（构建器），`scripts/diagnostics/share_ui_test.go.txt` 是供 `-overlay` 使用的测试源，两者都不是普通脚本。
 
@@ -479,6 +482,81 @@ GitHub Actions 自动化流水线：
 （key 取 `android/**/*.gradle*`、wrapper 属性与 `packaging/build-inputs.json` 的哈希），冷启动不必每次重下
 全部依赖。缓存只影响下载量，不参与完整性校验：APK、收据与 `android-dependencies.json` 仍由
 `scripts/buildtool` 与 `scripts/android.py verify_apk` 现场生成并校验。
+
+### 8.6 桌面更新与安装包分发
+
+桌面更新不再查 GitHub，链路是 **cf-auth 签名清单 + R2 私有桶**：
+
+| 环节 | 位置 |
+|---|---|
+| 字节存储 | R2 桶 `cf-auth-releases`（staging 用 `cf-auth-releases-staging`），键 `releases/<product>/<version>/<platform>-<arch>/<file>` |
+| 发布记录 | D1 表 `desktop_releases`（迁移 `0023_desktop_releases.sql`），只存元数据，`yanked` 控制下架 |
+| 清单签发 | `cf-auth` 的 `src/desktop-releases.mjs`，RS256 JWS，`typ=connect-hub-update+jwt`，密钥就是 `DESKTOP_LICENSE_RSA_PRIVATE_KEY` |
+| 公开接口 | `GET /api/public/desktop-updates`（清单）、`/versions`（历史）、`/download`（字节，不要求登录） |
+| 发布接口 | `POST /api/public/desktop-updates/publish`（登记安装包）、`/notes`（登记版本更新日志），都用 `X-Release-Token` 对比 `RELEASE_TOKEN` |
+| 客户端 | `internal/desktop/update_manifest.go`（查询与验签）、`update_install.go`（下载与安装） |
+
+客户端行为：验签通过才采信版本号；`minBuild` 高于本机构建号或 `forceUpdate` 为真时
+提示必须升级。**只有 Windows 安装版会静默升级**（`update_apply_windows.go`：写一份 PowerShell
+脚本，用 `WaitForExit` 等本进程退出后再跑安装包 `/S`）。两个容易踩的点：
+
+1. 脚本文件必须带 UTF-8 BOM（`windowsScriptBytes`）。PowerShell 5.1 对无 BOM 的 `.ps1`
+   按本地 ANSI 码页解码，中文用户名下的路径会变成乱码，安装器找不到、结果也写不回。
+2. 失败时由脚本自己交付安装包：用 Explorer 选中安装包并弹一个提示框，同时把结果写回
+   `%TEMP%\connect-hub-update-result.json`。只靠「下次启动时提示」不行——那时应用已经退出，
+   用户不解压、不重开就永远看不到（`update_result.go` 下次启动仍会再提示一次）。
+
+便携版（可执行文件不在 `%LOCALAPPDATA%\Programs\ConnectHub`）与
+macOS、Linux 一律走「下载 + 打开安装包」：`.app` 目前是 ad-hoc 签名未公证，Linux 的系统助手要 root。
+Windows 手动路径**故意不直接启动安装包**：
+本进程还在占用 `connect-hub.exe`，此时跑 NSIS 只会得到写入失败。
+
+发布一个版本：
+
+```bash
+# GitHub Actions 的 release job 会自动执行；本地手动发布时：
+CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… \
+R2_BUCKET=cf-auth-releases \
+RELEASE_ENDPOINT=https://cf-auth.${DOMAIN}/api/public/desktop-updates/publish \
+RELEASE_TOKEN=… \
+bash scripts/publish-releases.sh build 0.3.0 docs/releases/v0.3.0.md   # 第三参数会把说明一并登记
+
+# 只检查文件名映射与摘要，不联网：
+PUBLISH_DRY_RUN=1 bash scripts/publish-releases.sh build 0.3.0
+```
+
+注意三点：
+
+1. 版本号带 `-`（如 `0.3.0-beta.1`）会进 `beta` 渠道，正式版进 `stable`，与
+   `hub-license.json` 的 `updateChannel` 对应不上时客户端查不到这个版本。
+2. 清单只挑「装得上」的形态：Windows 选 `exe`、macOS 选 `dmg`、Linux 选 `tar.gz`。
+   同一版本同时发了便携 zip 和安装包时，便携包只出现在历史版本页。**没有指定形态时
+   服务端返回 `release_not_found`，不会退回 zip**：让 Windows 把 zip 当安装器执行只会
+   留下一堆半成品文件。客户端 `formatAllowsAutoInstall` 再卡一道。
+3. 上传与登记是两步：Worker 会先 `head` 确认对象在桶里、且大小与登记一致，
+   否则报 `release_artifact_missing` / `release_size_mismatch`。
+4. 发布前 CI 会校验标签与 `internal/desktop/app.go` 的 `version`/`appBuild` 一致，**所有会登记到
+   R2 的入口都硬拦**。手动派发也一样：要么先改 `app.go`，要么把 `custom_tag` 填成
+   `v<version>`；不一致时 job 会在这一步失败。
+
+排错：
+
+- 更新日志按「产品 + 版本 + 渠道」存在 `desktop_release_notes` 表里，CI 用
+  `docs/releases/v<tag>.md` 的内容登记；历史页用 `public/markdown-lite.js` 渲染成
+  HTML（先转义再替换，链接只放行 http(s)）。清单里的 `notes` 是同一份原文，客户端
+  只取第一行正文当摘要，「更新说明」按钮跳到 `…/desktop-releases#v<版本>`。
+- 「我的设备」页（`desktop-devices.html` 与个人中心里的同名页签）在产品切换栏里
+  多一个「下载客户端」，按当前产品拼 `/desktop-releases?product=…&channel=stable`，
+  下载不要求登录。
+- `app.log` 里的 `更新检查：…` 行写明了是哪个来源、哪一步失败；验签失败一律
+  丢弃清单（`更新清单校验失败`），不会退回「按版本号猜」。
+- 服务端 404（`release_not_found`）与网络失败分开处理：前者清掉界面上的升级按钮，
+  后者保留上一次查到的版本，避免一次瞬时超时把已经看到的新版弄没。
+- 想临时下掉一个坏版本，在 `/desktop-releases.html` 用管理员会话点「下架」，
+  字节留在桶里，恢复时不用重传。下架属于高危操作，超过近期验证时限时会弹出
+  重新验证对话框，验证后自动重试。
+- `desktop_releases` 里的 `min_build` 与 cf-auth 的 `DESKTOP_MIN_BUILD` 是两回事：
+  前者让客户端主动升级，后者直接拒发许可。
 
 ---
 

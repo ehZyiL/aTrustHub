@@ -363,44 +363,38 @@ func (a *app) aboutSection(c *ui.Context) {
 	d := &a.settings
 	settingsGroup(c, "版本与链接", func() {
 		ui.Text(c, appName+" "+appBuild).FontSize(13).TextColor(t.TextMuted).Wrap()
-		// 授权模式下更新与项目主页入口被暂时屏蔽（见 updatesHiddenInLicenseMode）：
-		// 受管安装包由管理员分发，界面上不留点了没反应、或把人带去装错包的按钮。
-		managed := a.updatesManagedByAdmin()
-		if managed {
-			ui.Text(c, "本安装包由管理员分发；需要新版本请先联系管理员，不要自行从其他渠道安装。").
-				FontSize(12).TextColor(t.TextMuted).Wrap()
-		} else {
-			ui.Column(c).Gap(4).Children(func() {
-				if ui.Checkbox(c, &d.autoCheckUpdate, "自动检查更新（启动时及之后每天检查一次，发现新版本时在状态栏提示）").Changed() {
-					a.applySettingsIfChanged()
-				}
-			})
-		}
+		ui.Column(c).Gap(4).Children(func() {
+			if ui.Checkbox(c, &d.autoCheckUpdate, "自动检查更新（启动时及之后每天检查一次，发现新版本时在状态栏提示）").Changed() {
+				a.applySettingsIfChanged()
+			}
+		})
 		ui.Row(c).Gap(8).Wrap().Children(func() {
-			if !managed {
-				checkLabel := "检查更新"
-				if a.updateChecking.Load() {
-					checkLabel = "正在检查…"
-				}
-				if ui.Button(c, checkLabel).FontSize(12).Clicked() {
-					go a.checkForUpdate(true)
-				}
+			checkLabel := "检查更新"
+			if a.updateChecking.Load() {
+				checkLabel = "正在检查…"
+			}
+			if ui.Button(c, checkLabel).FontSize(12).Clicked() {
+				go a.checkForUpdate(true)
 			}
 			if ui.Button(c, "使用说明").FontSize(12).Clicked() {
 				a.openQuickstart()
 			}
-			if !managed && ui.Button(c, "项目主页").FontSize(12).Clicked() {
-				a.openProject()
+			// 授权构建不再把人带去 GitHub：项目可能已经闭源，那里只会装错包。
+			// 换成同一个域名下的历史版本页，下载不再要求登录。
+			if a.projectPageVisible() {
+				if ui.Button(c, "项目主页").FontSize(12).Clicked() {
+					a.openProject()
+				}
+			} else if ui.Button(c, "历史版本").FontSize(12).Clicked() {
+				a.openReleases()
 			}
 			if ui.Button(c, "打开数据目录").FontSize(12).Clicked() {
 				if err := mygo.Shell.OpenPath(a.dir); err != nil {
 					a.toast = "打不开数据目录：" + err.Error()
 				}
 			}
-			if !managed && a.update != nil && ui.PrimaryButton(c, "下载 v"+a.update.Version).FontSize(12).Clicked() {
-				a.openUpdate()
-			}
 		})
+		a.updateControls(c)
 	})
 	settingsGroup(c, "退出应用", func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {

@@ -9,6 +9,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,6 +53,16 @@ internal fun BackupPanel(backup: BackupSnapshot, enabled: Boolean) {
 @Composable
 internal fun BackupPage(backup: BackupSnapshot, enabled: Boolean, dismiss: () -> Unit) {
     var editing by rememberSaveable { mutableStateOf(!backup.configured) }
+    var testing by rememberSaveable { mutableStateOf(false) }
+    // 连接测试通过后 state_poll 会带回新地址；那一刻才收起表单。
+    LaunchedEffect(backup.endpoint, backup.failure, backup.configured) {
+        if (testing) {
+            testing = false
+            if (backup.configured && backup.endpoint == endpoint.trim()) {
+                editing = false
+            }
+        }
+    }
     var endpoint by rememberSaveable(backup.endpoint) { mutableStateOf(backup.endpoint) }
     var user by rememberSaveable(backup.user) { mutableStateOf(backup.user) }
     var remoteDir by rememberSaveable(backup.remoteDir) { mutableStateOf(backup.remoteDir) }
@@ -97,10 +108,17 @@ internal fun BackupPage(backup: BackupSnapshot, enabled: Boolean, dismiss: () ->
                 label = { Text("用户名") }, singleLine = true, enabled = enabled)
             OutlinedTextField(remoteDir, { remoteDir = it.take(256) }, modifier = Modifier.fillMaxWidth().testTag("backup-dir"),
                 label = { Text("远端目录（默认 /connect-hub）") }, singleLine = true, enabled = enabled)
-            HubButton(enabled = enabled && endpoint.isNotBlank(), onClick = {
-                CoreStatus.backupConfigure(endpoint, user, remoteDir)
-                editing = false
-            }, modifier = Modifier.fillMaxWidth().testTag("backup-save")) { Text("保存远端配置") }
+            OutlinedTextField(password, { password = it.take(256) }, modifier = Modifier.fillMaxWidth().testTag("backup-password-config"),
+                label = { Text("WebDAV 密码（用于连接测试）") }, singleLine = true, enabled = enabled,
+                visualTransformation = PasswordVisualTransformation())
+            HubButton(enabled = enabled && endpoint.isNotBlank() && !testing, onClick = {
+                testing = true
+                CoreStatus.backupConfigure(endpoint, user, password, remoteDir)
+            }, modifier = Modifier.fillMaxWidth().testTag("backup-save")) {
+                Text(if (testing) "正在测试连接…" else "测试连接并保存")
+            }
+            Text("先连上、写得进、读得回，才保存这份远端配置。",
+                style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
         } else {
             Text(backup.endpoint, style = MaterialTheme.typography.bodySmall)
             if (backup.user.isNotEmpty()) {

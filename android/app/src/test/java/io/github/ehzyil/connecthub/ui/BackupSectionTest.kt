@@ -49,6 +49,8 @@ class BackupSectionTest {
         compose.onNodeWithTag("backup-open").performClick()
         compose.onNodeWithText("WebDAV 地址").assertIsDisplayed()
         compose.onNodeWithTag("backup-save").assertIsDisplayed()
+        compose.onNodeWithText("测试连接并保存").assertIsDisplayed()
+        compose.onNodeWithTag("backup-password-config").assertIsDisplayed()
         compose.onNodeWithTag("backup-passphrase").assertIsDisplayed()
         compose.onNodeWithTag("backup-sync").assertIsDisplayed()
     }

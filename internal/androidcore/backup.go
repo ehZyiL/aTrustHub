@@ -73,6 +73,13 @@ func (r *backupRunner) service(password string) (*backup.Service, error) {
 			Password: password, Dir: cfg.Settings.BackupRemoteDir}})
 }
 
+// setFailure 把最近一次失败原因写进状态，界面直接显示。
+func (r *backupRunner) setFailure(message string) {
+	r.mu.Lock()
+	r.failure = message
+	r.mu.Unlock()
+}
+
 // commitSettings 改配置并落盘。并发写入时重试到拿到当前 revision。
 func (r *backupRunner) commitSettings(edit func(*model.Config)) error {
 	var lastErr error
@@ -167,11 +174,25 @@ func backupCommand(ctx context.Context, request coreipc.Message, runner *backupR
 		var input struct {
 			Endpoint string `json:"endpoint"`
 			User     string `json:"user"`
+			Password string `json:"password"`
 			Dir      string `json:"dir"`
 		}
 		if err := coreipc.Decode(request.Payload, &input); err != nil {
 			return nil, coreipc.ErrProtocol, false
 		}
+		// 先测连接：连不上、写不进、读不回都不许保存。
+		client, err := backup.NewWebDAV(backup.WebDAVConfig{Endpoint: strings.TrimSpace(input.Endpoint),
+			Username: strings.TrimSpace(input.User), Password: input.Password,
+			Dir: strings.TrimSpace(input.Dir)})
+		if err != nil {
+			runner.setFailure(err.Error())
+			return nil, &coreipc.Fault{Code: "backup_test_failed", Detail: err.Error()}, false
+		}
+		if err := client.Test(ctx); err != nil {
+			runner.setFailure(err.Error())
+			return nil, &coreipc.Fault{Code: "backup_test_failed", Detail: err.Error()}, false
+		}
+		runner.setFailure("")
 		// store.Update 只改内存，必须走 Commit 才会落盘；否则 core 重启后
 		// 远端配置就没了。
 		if err := runner.commitSettings(func(cfg *model.Config) {

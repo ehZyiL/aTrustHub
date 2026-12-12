@@ -118,7 +118,7 @@ func TestBackupCommandConfigureAndLocal(t *testing.T) {
 	ctx := context.Background()
 
 	value, err, _ := backupCommand(ctx, backupReq(t, "backup.configure", map[string]string{
-		"endpoint": server.URL + "/dav", "user": "u1", "dir": "/connect-hub"}), runner)
+		"endpoint": server.URL + "/dav", "user": "u1", "password": "dav-pw", "dir": "/connect-hub"}), runner)
 	if err != nil {
 		t.Fatalf("配置失败：%v", err)
 	}
@@ -169,7 +169,7 @@ func TestBackupCommandSyncPreviewApply(t *testing.T) {
 	runner, st, server := newBackupTestRunner(t)
 	ctx := context.Background()
 	if _, err, _ := backupCommand(ctx, backupReq(t, "backup.configure", map[string]string{
-		"endpoint": server.URL + "/dav", "user": "u1"}), runner); err != nil {
+		"endpoint": server.URL + "/dav", "user": "u1", "password": "dav-pw"}), runner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err, _ := backupCommand(ctx, backupReq(t, "backup.sync", map[string]string{"passphrase": "口令123", "password": "dav-pw"}), runner); err != nil {
@@ -237,3 +237,30 @@ func waitIdle(t *testing.T, runner *backupRunner, timeout time.Duration) {
 }
 
 var _ = bytes.Equal
+
+func TestBackupConfigureRequiresPassingTest(t *testing.T) {
+	runner, st, server := newBackupTestRunner(t)
+	ctx := context.Background()
+	// 先连一个不存在的端口：必须失败，且配置不能落盘。
+	_, err, _ := backupCommand(ctx, backupReq(t, "backup.configure", map[string]string{
+		"endpoint": "http://127.0.0.1:1/dav", "user": "u", "password": "p"}), runner)
+	if err == nil {
+		t.Fatal("连不上时不该保存")
+	}
+	fault, ok := err.(*coreipc.Fault)
+	if !ok || fault.Code != "backup_test_failed" {
+		t.Fatalf("应返回 backup_test_failed：%v", err)
+	}
+	if got := st.Config().Settings.BackupEndpoint; got != "" {
+		t.Fatalf("测试没过却保存了：%q", got)
+	}
+
+	// 连得上才保存。
+	if _, err, _ := backupCommand(ctx, backupReq(t, "backup.configure", map[string]string{
+		"endpoint": server.URL + "/dav", "user": "u", "password": "p"}), runner); err != nil {
+		t.Fatalf("连得上时应该保存：%v", err)
+	}
+	if got := st.Config().Settings.BackupEndpoint; got != server.URL+"/dav" {
+		t.Fatalf("没保存地址：%q", got)
+	}
+}

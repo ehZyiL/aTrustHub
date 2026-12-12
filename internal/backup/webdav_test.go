@@ -25,6 +25,7 @@ type fakeDAV struct {
 	// buggyTruncate 复现「覆盖写不截断」：新内容更短时，尾部残留旧字节。
 	buggyTruncate bool
 	denyMove      bool
+	denyPut       bool
 	denyDelete    bool
 	manglePut     bool
 	requireAuth   bool
@@ -77,6 +78,10 @@ func (f *fakeDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write(data)
 	case "PUT":
+		if f.denyPut {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		body := readAll(r)
 		if f.manglePut {
 			body = append(body, []byte("junk")...)
@@ -417,3 +422,39 @@ func TestWebDAVNewRejectsBadEndpoint(t *testing.T) {
 }
 
 var _ = xml.Unmarshal
+
+func TestWebDAVTestConnection(t *testing.T) {
+	server := newFakeDAV()
+	client, _ := newTestClient(t, server)
+	if err := client.Test(context.Background()); err != nil {
+		t.Fatalf("连接测试应通过：%v", err)
+	}
+	// 探测文件必须自己收干净。
+	if names, _ := client.List(context.Background()); len(names) != 0 {
+		t.Fatalf("探测文件没删掉：%v", names)
+	}
+}
+
+func TestWebDAVTestConnectionRejectsBadAuth(t *testing.T) {
+	server := newFakeDAV()
+	server.requireAuth = true
+	server.user, server.pass = "right", "right"
+	client, _ := newTestClient(t, server) // 用错的账号
+	err := client.Test(context.Background())
+	if err == nil {
+		t.Fatal("认证失败时连接测试必须报错")
+	}
+	if !strings.Contains(err.Error(), "应用专用密码") {
+		t.Fatalf("错误提示要可操作：%v", err)
+	}
+}
+
+func TestWebDAVTestConnectionRejectsReadOnlyShare(t *testing.T) {
+	// 能读不能写（例如只读分享）也必须判失败。
+	server := newFakeDAV()
+	server.denyPut = true
+	client, _ := newTestClient(t, server)
+	if err := client.Test(context.Background()); err == nil {
+		t.Fatal("不可写时连接测试必须报错")
+	}
+}

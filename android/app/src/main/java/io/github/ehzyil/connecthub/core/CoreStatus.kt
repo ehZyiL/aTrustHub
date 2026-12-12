@@ -229,8 +229,8 @@ object CoreStatus {
     fun relayPairCancel() { controller()?.relayPairCancel() }
     fun relayPairFinish(): String = controller()?.relayPairFinish() ?: unavailable("relay.pair.finish", "")
     // 备份同步。手机上没有记住口令的选项，每次操作都要现输。
-    fun backupConfigure(endpoint: String, user: String, dir: String) {
-        controller()?.backupConfigure(endpoint.trim(), user.trim(), dir.trim())
+    fun backupConfigure(endpoint: String, user: String, password: String, dir: String) {
+        controller()?.backupConfigure(endpoint.trim(), user.trim(), password, dir.trim())
     }
     fun backupLocal(passphrase: String) { controller()?.backupLocal(passphrase) }
     fun backupSync(passphrase: String, password: String, force: Boolean = false) {

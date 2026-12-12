@@ -15,7 +15,7 @@ func TestBackupSectionRenders(t *testing.T) {
 	a := testApp(t)
 	texts := strings.Join(ui.NewTester(a.backupSection, 980, 900).Texts(), "|")
 	for _, want := range []string{"WebDAV 远端", "服务器地址", "用户名", "远端目录",
-		"备份口令", "立即本地备份", "同步到云端", "从云端恢复"} {
+		"测试连接并保存", "备份口令", "立即本地备份", "同步到云端", "从云端恢复"} {
 		if !strings.Contains(texts, want) {
 			t.Fatalf("备份分区缺少 %q：%q", want, texts)
 		}
@@ -34,7 +34,7 @@ func TestSaveBackupSettingsKeepsSecretsOutOfConfig(t *testing.T) {
 	p.password = "webdav-secret"
 	p.passphrase = "备份口令123"
 	p.remember = true
-	a.saveBackupSettings()
+	a.applyBackupSettings()
 
 	cfg := a.store.Config()
 	if cfg.Settings.BackupEndpoint != "https://file.example.com/dav/u/webdav" {
@@ -59,7 +59,7 @@ func TestSaveBackupSettingsKeepsSecretsOutOfConfig(t *testing.T) {
 
 	// 取消「记住口令」后要清掉。
 	p.remember = false
-	a.saveBackupSettings()
+	a.applyBackupSettings()
 	if got, _ := a.store.Secret(secretBackupPassphrase); got != "" {
 		t.Fatalf("取消记住后应清掉口令：%q", got)
 	}

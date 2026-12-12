@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -209,4 +210,9 @@ func Decrypt(passphrase string, raw []byte) (Body, Envelope, error) {
 		return Body{}, env, errors.New("备份头部与内容不一致")
 	}
 	return body, env, nil
+}
+
+// nowString 只给探测文件名用，不参与任何加密。
+func nowString() string {
+	return time.Now().Format("20060102T150405.000000")
 }

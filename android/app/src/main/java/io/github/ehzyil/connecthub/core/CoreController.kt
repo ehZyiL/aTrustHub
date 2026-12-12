@@ -823,9 +823,9 @@ internal class CoreController(
     // 备份同步：同步与预览在 core 里后台跑（网络可能超过一次请求的预算），
     // 这里只负责提交请求并刷新一次状态，进展靠 state_poll 带回来。
     // 手机上的密钥策略是 host 持有、按次下发：密码只随请求走，不落到 core 里。
-    fun backupConfigure(endpoint: String, user: String, dir: String) = submit("backup.configure") {
+    fun backupConfigure(endpoint: String, user: String, password: String, dir: String) = submit("backup.configure") {
         val payload = core().request("backup.configure", JSONObject().put("endpoint", endpoint)
-            .put("user", user).put("dir", dir), timeoutMS = 15000)
+            .put("user", user).put("password", password).put("dir", dir), timeoutMS = 25000)
             .getJSONObject("payload")
         applyBackupReply(payload)
     }

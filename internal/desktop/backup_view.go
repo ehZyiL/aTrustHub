@@ -28,6 +28,7 @@ type backupPanel struct {
 	svc       *backup.Service
 	svcKey    string
 	busy      bool
+	testing   bool
 	message   string
 	failure   string
 	plan      *backup.Plan
@@ -51,6 +52,7 @@ type backupPanel struct {
 // backupView 是渲染用的只读快照。
 type backupView struct {
 	busy       bool
+	testing    bool
 	message    string
 	failure    string
 	plan       *backup.Plan
@@ -70,7 +72,7 @@ func (a *app) viewBackup() backupView {
 	p := &a.backupPanel
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return backupView{busy: p.busy, message: p.message, failure: p.failure, plan: p.plan,
+	return backupView{busy: p.busy, testing: p.testing, message: p.message, failure: p.failure, plan: p.plan,
 		snapshots: append([]backup.Snapshot(nil), p.snapshots...), status: p.status,
 		endpoint: p.endpoint, user: p.user, password: p.password, remoteDir: p.remoteDir,
 		passphrase: p.passphrase, remember: p.remember, autoSync: p.autoSync,
@@ -221,33 +223,32 @@ func (a *app) backupSection(c *ui.Context) {
 
 	settingsGroup(c, "WebDAV 远端", func() {
 		ui.Field(c, "服务器地址", func() {
-			e := ui.TextInput(c, &p.endpoint).Placeholder("https://example.com/dav/user/webdav").Width(360)
-			if e.Submitted() || e.PressedOutside() {
-				a.saveBackupSettings()
-			}
+			ui.TextInput(c, &p.endpoint).Placeholder("https://example.com/dav/user/webdav").Width(360)
 		})
 		ui.Row(c).Gap(12).AlignItems(ui.End).Wrap().Children(func() {
 			ui.Field(c, "用户名", func() {
-				e := ui.TextInput(c, &p.user).Width(180)
-				if e.Submitted() || e.PressedOutside() {
-					a.saveBackupSettings()
-				}
+				ui.TextInput(c, &p.user).Width(180)
 			})
 			ui.Field(c, "密码", func() {
 				input := ui.TextInput(c, &p.password).Width(220)
 				if !view.show {
 					input = input.Password()
 				}
-				if input.Submitted() || input.PressedOutside() {
-					a.saveBackupSettings()
-				}
 			})
 			ui.Field(c, "远端目录", func() {
-				e := ui.TextInput(c, &p.remoteDir).Placeholder("/connect-hub").Width(160)
-				if e.Submitted() || e.PressedOutside() {
-					a.saveBackupSettings()
-				}
+				ui.TextInput(c, &p.remoteDir).Placeholder("/connect-hub").Width(160)
 			})
+		})
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			label := "测试连接并保存"
+			if view.testing {
+				label = "正在测试连接…"
+			}
+			if ui.Button(c, label).FontSize(12).Clicked() {
+				a.verifyAndSaveBackup()
+			}
+			ui.Text(c, "先连上、写得进、读得回，才保存这份远端配置。").
+				FontSize(11).TextColor(t.TextMuted).Wrap()
 		})
 		ui.Text(c, "地址、账号、密码只存在本机，不进备份包；坚果云一类服务要用应用专用密码。").
 			FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
@@ -261,12 +262,12 @@ func (a *app) backupSection(c *ui.Context) {
 					input = input.Password()
 				}
 				if input.Submitted() || input.PressedOutside() {
-					a.saveBackupSettings()
+					a.applyBackupSettings()
 				}
 			})
 			ui.Column(c).Gap(4).Children(func() {
 				if ui.Checkbox(c, &p.remember, "记住口令（存在系统凭据库，用于启动后自动同步）").Changed() {
-					a.saveBackupSettings()
+					a.applyBackupSettings()
 				}
 				ui.Checkbox(c, &p.showSecrets, "显示密码")
 			})
@@ -296,7 +297,7 @@ func (a *app) backupSection(c *ui.Context) {
 		})
 		ui.Column(c).Gap(4).Children(func() {
 			if ui.Checkbox(c, &p.autoSync, "自动同步（启动后 30 秒，以及改完配置静默 5 分钟后各推一次；需要记住口令）").Changed() {
-				a.saveBackupSettings()
+				a.applyBackupSettings()
 			}
 		})
 		ui.Text(c, a.backupStatusLine(view)).FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
@@ -402,8 +403,10 @@ func humanSize(size int64) string {
 	}
 }
 
-// saveBackupSettings 把草稿落盘：地址与账号进配置，密码与口令进凭据库。
-func (a *app) saveBackupSettings() {
+// applyBackupSettings 把草稿落盘：地址与账号进配置，密码与口令进凭据库。
+//
+// 它是「测试通过之后」的那一步，界面上的保存按钮走 verifyAndSaveBackup。
+func (a *app) applyBackupSettings() {
 	p := &a.backupPanel
 	p.mu.Lock()
 	settings := a.cfg.Settings
@@ -439,6 +442,71 @@ func (a *app) saveBackupSettings() {
 	p.svc = nil
 	p.svcKey = ""
 	p.mu.Unlock()
+}
+
+// runOnUI 在界面线程执行 fn；测试里没有窗口就直接跑。
+func (a *app) runOnUI(fn func()) {
+	if a.win == nil {
+		fn()
+		return
+	}
+	a.win.Update(fn)
+}
+
+// verifyAndSaveBackup 先测连接，通过了才落盘。
+//
+// 地址、账号、密码只要有一项不对，用户就该停在原地看到原因，而不是存下一个
+// 永远同步不了的配置。
+func (a *app) verifyAndSaveBackup() {
+	p := &a.backupPanel
+	p.mu.Lock()
+	if p.testing {
+		p.mu.Unlock()
+		return
+	}
+	p.testing = true
+	endpoint := strings.TrimSpace(p.endpoint)
+	user := strings.TrimSpace(p.user)
+	password := p.password
+	dir := strings.TrimSpace(p.remoteDir)
+	p.failure = ""
+	p.message = "正在测试连接…"
+	p.mu.Unlock()
+
+	if password == "" {
+		if value, err := a.store.Secret(secretBackupPassword); err == nil {
+			password = value
+		}
+	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		message, failure := "", ""
+		client, err := backup.NewWebDAV(backup.WebDAVConfig{Endpoint: endpoint, Username: user,
+			Password: password, Dir: dir})
+		if err != nil {
+			failure = err.Error()
+		} else if err := client.Test(ctx); err != nil {
+			failure = err.Error()
+		} else {
+			message = "连接测试通过，配置已保存"
+		}
+		a.runOnUI(func() {
+			p.mu.Lock()
+			p.testing = false
+			p.failure = failure
+			p.message = ""
+			p.mu.Unlock()
+			if failure != "" {
+				return
+			}
+			a.applyBackupSettings()
+			p.mu.Lock()
+			p.message = message
+			p.mu.Unlock()
+		})
+	}()
 }
 
 func (a *app) backupLocalAction() {

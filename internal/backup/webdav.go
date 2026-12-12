@@ -480,3 +480,30 @@ func shortHash(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
+
+// ProbeFile 是连接测试用的临时文件名，测完立刻删掉。
+const ProbeFile = "connect-hub-probe.tmp"
+
+// Test 验证这是一台能用的 WebDAV：目录建得出来、写得进去、读得回来、删得掉。
+//
+// 界面在保存远端配置前必须调它，测试不过就不该落盘——否则用户会带着一个
+// 永远同步不了的地址离开页面。
+func (c *WebDAV) Test(ctx context.Context) error {
+	if err := c.EnsureDirs(ctx); err != nil {
+		return err
+	}
+	probe := []byte("connect-hub probe " + shortHash([]byte(nowString()))[:8])
+	if err := c.Put(ctx, ProbeFile, probe); err != nil {
+		return err
+	}
+	got, err := c.Get(ctx, ProbeFile, "")
+	if err != nil {
+		_ = c.Delete(context.WithoutCancel(ctx), ProbeFile)
+		return err
+	}
+	if !got.Exists || string(got.Data) != string(probe) {
+		_ = c.Delete(context.WithoutCancel(ctx), ProbeFile)
+		return errors.New("写进去的内容读不回来")
+	}
+	return c.Delete(ctx, ProbeFile)
+}

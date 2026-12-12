@@ -20,14 +20,28 @@ import (
 
 // desktopDAV 是桌面端测试用的极简 WebDAV：够备份同步跑完一轮。
 type desktopDAV struct {
-	mu    sync.Mutex
-	files map[string][]byte
-	n     int
+	mu          sync.Mutex
+	files       map[string][]byte
+	n           int
+	requireAuth bool
+	user, pass  string
+}
+
+func (d *desktopDAV) authorized(r *http.Request) bool {
+	if !d.requireAuth {
+		return true
+	}
+	user, pass, ok := r.BasicAuth()
+	return ok && user == d.user && pass == d.pass
 }
 
 func (d *desktopDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if !d.authorized(r) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 	switch r.Method {
 	case "MKCOL":
 		w.WriteHeader(http.StatusCreated)
@@ -83,7 +97,7 @@ func configureBackupForTest(t *testing.T, a *app, endpoint, user, password, pass
 	p.remember = true
 	p.loaded = true
 	p.mu.Unlock()
-	a.saveBackupSettings()
+	a.applyBackupSettings()
 }
 
 // waitBackup 轮询等待后台操作结束。
@@ -186,7 +200,7 @@ func TestBackupPanelLiveWebDAV(t *testing.T) {
 	p.mu.Lock()
 	p.remoteDir = "/connect-hub-desktop-test"
 	p.mu.Unlock()
-	a.saveBackupSettings()
+	a.applyBackupSettings()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -255,7 +269,7 @@ func TestAutoSyncDebounce(t *testing.T) {
 	p.mu.Lock()
 	p.autoSync = true
 	p.mu.Unlock()
-	a.saveBackupSettings()
+	a.applyBackupSettings()
 	if !a.store.Config().Settings.BackupAutoSync {
 		t.Fatal("自动同步开关没写进配置")
 	}
@@ -281,5 +295,45 @@ func TestAutoSyncDebounce(t *testing.T) {
 	})
 	if second.failure != "" {
 		t.Fatalf("改动后的自动同步失败：%s", second.failure)
+	}
+}
+
+// TestVerifyAndSaveBackupRequiresPassingTest 覆盖「测试通过才保存」。
+func TestVerifyAndSaveBackupRequiresPassingTest(t *testing.T) {
+	a := testApp(t)
+	// 先给一台要认证的服务器，密码故意填错。
+	server := &desktopDAV{files: map[string][]byte{}, requireAuth: true, user: "u1", pass: "right"}
+	ts := httptest.NewServer(server)
+	defer ts.Close()
+
+	p := &a.backupPanel
+	p.mu.Lock()
+	p.endpoint = ts.URL + "/dav"
+	p.user = "u1"
+	p.password = "wrong"
+	p.remoteDir = ""
+	p.loaded = true
+	p.mu.Unlock()
+
+	a.verifyAndSaveBackup()
+	view := waitBackup(t, a, 60*time.Second, func(view backupView) bool { return !view.testing })
+	if view.failure == "" {
+		t.Fatal("认证失败时应该报错")
+	}
+	if got := a.store.Config().Settings.BackupEndpoint; got != "" {
+		t.Fatalf("测试没过就不该保存：%q", got)
+	}
+
+	// 改对密码再来一次。
+	p.mu.Lock()
+	p.password = "right"
+	p.mu.Unlock()
+	a.verifyAndSaveBackup()
+	view = waitBackup(t, a, 60*time.Second, func(view backupView) bool { return !view.testing })
+	if view.failure != "" {
+		t.Fatalf("测试通过后不该报错：%s", view.failure)
+	}
+	if got := a.store.Config().Settings.BackupEndpoint; got != ts.URL+"/dav" {
+		t.Fatalf("测试通过后应保存地址：%q", got)
 	}
 }

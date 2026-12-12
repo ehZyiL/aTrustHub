@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
@@ -71,9 +72,31 @@ func NewWebDAV(cfg WebDAVConfig) (*WebDAV, error) {
 		user:     cfg.Username,
 		password: cfg.Password,
 		dir:      strings.TrimRight(dir, "/"),
-		client:   &http.Client{Timeout: 60 * time.Second},
+		client:   newHTTPClient(),
 	}, nil
 }
+
+// newHTTPClient 固定用 HTTP/1.1。
+//
+// 实测（file.520217.xyz 那类服务端）在 HTTP/2 上会握手超时、PUT 返回 409、
+// MOVE 直接 404；同一台服务器换成 HTTP/1.1 就一切正常。WebDAV 服务端实现
+// 千差万别，这里宁可用最保守的协议版本。
+func newHTTPClient() *http.Client {
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:     false,
+		TLSNextProto:          map[string]func(string, *tls.Conn) http.RoundTripper{},
+		TLSHandshakeTimeout:   25 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       60 * time.Second,
+		MaxIdleConnsPerHost:   2,
+	}
+	return &http.Client{Timeout: 120 * time.Second, Transport: transport}
+}
+
+// retryAttempts 是网络层失败的尝试次数。WebDAV 服务端经常偶发握手超时，
+// 幂等请求重试一次比让用户手动再点一次划算。
+const retryAttempts = 3
 
 // Dir 是远端根目录。
 func (c *WebDAV) Dir() string { return c.dir }
@@ -102,21 +125,40 @@ func (c *WebDAV) resolve(p string) string {
 }
 
 func (c *WebDAV) request(ctx context.Context, method, target string, body []byte, headers map[string]string) (*http.Response, error) {
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
+	var lastErr error
+	for attempt := 0; attempt < retryAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+			}
+		}
+		var reader io.Reader
+		if body != nil {
+			reader = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, c.resolve(target), reader)
+		if err != nil {
+			return nil, err
+		}
+		if c.user != "" || c.password != "" {
+			req.SetBasicAuth(c.user, c.password)
+		}
+		for key, value := range headers {
+			req.Header.Set(key, value)
+		}
+		resp, err := c.client.Do(req)
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+		// 请求上下文被取消就别再试了。
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.resolve(target), reader)
-	if err != nil {
-		return nil, err
-	}
-	if c.user != "" || c.password != "" {
-		req.SetBasicAuth(c.user, c.password)
-	}
-	for key, value := range headers {
-		req.Header.Set(key, value)
-	}
-	return c.client.Do(req)
+	return nil, lastErr
 }
 
 // call 发一次请求并在结束时关掉响应体。

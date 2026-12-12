@@ -76,8 +76,8 @@ func (a *app) viewBackup() backupView {
 func (a *app) loadBackupDrafts() {
 	p := &a.backupPanel
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.loaded {
+		p.mu.Unlock()
 		return
 	}
 	p.loaded = true
@@ -91,21 +91,31 @@ func (a *app) loadBackupDrafts() {
 		p.passphrase = value
 		p.remember = value != ""
 	}
+	p.mu.Unlock()
+	// backupService 自己会拿锁，这里先放开，避免重入。
 	if service, err := a.backupService(); err == nil {
-		p.status = service.Status()
-		if items, err := service.Snapshots().List(); err == nil {
-			p.snapshots = items
-		}
+		status := service.Status()
+		items, _ := service.Snapshots().List()
+		p.mu.Lock()
+		p.status = status
+		p.snapshots = items
+		p.mu.Unlock()
 	}
 }
 
 // backupService 按当前设置构造服务；地址变了就重建。
+//
+// 用 configForBackground 读配置：这个函数既会被 UI 线程调用，也会被后台
+// 操作调用，直接读 a.cfg 会和界面上的写入抢同一个结构体。
 func (a *app) backupService() (*backup.Service, error) {
 	p := &a.backupPanel
-	settings := a.cfg.Settings
+	settings := a.configForBackground().Settings
 	key := settings.BackupEndpoint + "|" + settings.BackupUser + "|" + settings.BackupRemoteDir
-	if p.svc != nil && p.svcKey == key {
-		return p.svc, nil
+	p.mu.Lock()
+	cached, cachedKey := p.svc, p.svcKey
+	p.mu.Unlock()
+	if cached != nil && cachedKey == key {
+		return cached, nil
 	}
 	password := ""
 	if value, err := a.store.Secret(secretBackupPassword); err == nil {
@@ -121,8 +131,10 @@ func (a *app) backupService() (*backup.Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.mu.Lock()
 	p.svc = service
 	p.svcKey = key
+	p.mu.Unlock()
 	return service, nil
 }
 
@@ -172,22 +184,25 @@ func (a *app) backupRun(label string, fn func(ctx context.Context, svc *backup.S
 		} else {
 			message = result
 		}
-		if a.win == nil {
-			return
+		// 状态先落在面板上；有没有窗口只影响要不要触发重画。
+		var status backup.Status
+		var items []backup.Snapshot
+		if service != nil {
+			status = service.Status()
+			items, _ = service.Snapshots().List()
 		}
-		a.win.Update(func() {
-			p.mu.Lock()
-			p.busy = false
-			p.failure = failure
-			p.message = message
-			if service != nil {
-				p.status = service.Status()
-				if items, err := service.Snapshots().List(); err == nil {
-					p.snapshots = items
-				}
-			}
-			p.mu.Unlock()
-		})
+		p.mu.Lock()
+		p.busy = false
+		p.failure = failure
+		p.message = message
+		if service != nil {
+			p.status = status
+			p.snapshots = items
+		}
+		p.mu.Unlock()
+		if a.win != nil {
+			a.win.Update(func() {})
+		}
 	}()
 }
 
@@ -409,6 +424,7 @@ func (a *app) saveBackupSettings() {
 	// 地址或账号变了，下一次操作要重建客户端。
 	p.mu.Lock()
 	p.svc = nil
+	p.svcKey = ""
 	p.mu.Unlock()
 }
 
@@ -539,7 +555,7 @@ func (a *app) setBackupFailure(message string) {
 // backupAutoSync 在启动后台静默同步一次：只在用户打开了自动同步、
 // 记住了口令、又填了地址时才动作。
 func (a *app) backupAutoSync() {
-	settings := a.cfg.Settings
+	settings := a.configForBackground().Settings
 	if !settings.BackupAutoSync || strings.TrimSpace(settings.BackupEndpoint) == "" {
 		return
 	}

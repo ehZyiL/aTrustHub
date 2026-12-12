@@ -452,7 +452,6 @@ func (s *Service) apply(payload Payload) error {
 	if err != nil {
 		return err
 	}
-	keep := map[string]bool{}
 	for key, value := range payload.Secrets {
 		switch {
 		case strings.HasPrefix(key, pwPrefix):
@@ -460,7 +459,6 @@ func (s *Service) apply(payload Payload) error {
 			if _, ok := payload.Point(id); !ok {
 				continue
 			}
-			keep[id] = true
 			if err := s.store.SetPassword(id, value); err != nil {
 				return err
 			}
@@ -483,7 +481,6 @@ func (s *Service) apply(payload Payload) error {
 			return err
 		}
 	}
-	_ = keep
 	return nil
 }
 

@@ -822,9 +822,10 @@ internal class CoreController(
 
     // 备份同步：同步与预览在 core 里后台跑（网络可能超过一次请求的预算），
     // 这里只负责提交请求并刷新一次状态，进展靠 state_poll 带回来。
-    fun backupConfigure(endpoint: String, user: String, password: String, dir: String) = submit("backup.configure") {
+    // 手机上的密钥策略是 host 持有、按次下发：密码只随请求走，不落到 core 里。
+    fun backupConfigure(endpoint: String, user: String, dir: String) = submit("backup.configure") {
         val payload = core().request("backup.configure", JSONObject().put("endpoint", endpoint)
-            .put("user", user).put("password", password).put("dir", dir), timeoutMS = 15000)
+            .put("user", user).put("dir", dir), timeoutMS = 15000)
             .getJSONObject("payload")
         applyBackupReply(payload)
     }
@@ -836,18 +837,19 @@ internal class CoreController(
         applyBackupReply(payload)
     }
 
-    fun backupSync(passphrase: String, force: Boolean) = submit("backup.sync") {
+    fun backupSync(passphrase: String, password: String, force: Boolean) = submit("backup.sync") {
         requireCore(passphrase.isNotBlank(), "backup_passphrase_required")
         val payload = core().request("backup.sync",
-            JSONObject().put("passphrase", passphrase).put("force", force), timeoutMS = 15000)
+            JSONObject().put("passphrase", passphrase).put("password", password).put("force", force),
+            timeoutMS = 15000)
             .getJSONObject("payload")
         applyBackupReply(payload)
     }
 
-    fun backupPreview(passphrase: String, snapshot: String) = submit("backup.preview") {
+    fun backupPreview(passphrase: String, password: String, snapshot: String) = submit("backup.preview") {
         requireCore(passphrase.isNotBlank(), "backup_passphrase_required")
-        val payload = core().request("backup.preview",
-            JSONObject().put("passphrase", passphrase).put("snapshot", snapshot), timeoutMS = 15000)
+        val payload = core().request("backup.preview", JSONObject().put("passphrase", passphrase)
+            .put("password", password).put("snapshot", snapshot), timeoutMS = 15000)
             .getJSONObject("payload")
         applyBackupReply(payload)
     }

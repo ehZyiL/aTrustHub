@@ -116,7 +116,7 @@ func TestBackupCommandConfigureAndLocal(t *testing.T) {
 	ctx := context.Background()
 
 	value, err, _ := backupCommand(ctx, backupReq(t, "backup.configure", map[string]string{
-		"endpoint": server.URL + "/dav", "user": "u1", "password": "dav-pw", "dir": "/connect-hub"}), runner)
+		"endpoint": server.URL + "/dav", "user": "u1", "dir": "/connect-hub"}), runner)
 	if err != nil {
 		t.Fatalf("配置失败：%v", err)
 	}
@@ -127,8 +127,9 @@ func TestBackupCommandConfigureAndLocal(t *testing.T) {
 	if cfg.Settings.BackupEndpoint != server.URL+"/dav" || cfg.Settings.BackupUser != "u1" {
 		t.Fatalf("配置没写进去：%+v", cfg.Settings)
 	}
-	if pw, _ := st.Secret(secretBackupPassword); pw != "dav-pw" {
-		t.Fatalf("WebDAV 密码没进密钥存储：%q", pw)
+	// 手机上 core 不持久化 WebDAV 密码：每次操作由界面带上来。
+	if pw, _ := st.Secret("backup.webdav.password"); pw != "" {
+		t.Fatalf("core 不该保存 WebDAV 密码：%q", pw)
 	}
 	if view := runner.snapshot(); !view.Configured {
 		t.Fatalf("状态应显示已配置：%+v", view)
@@ -154,10 +155,10 @@ func TestBackupCommandSyncPreviewApply(t *testing.T) {
 	runner, st, server := newBackupTestRunner(t)
 	ctx := context.Background()
 	if _, err, _ := backupCommand(ctx, backupReq(t, "backup.configure", map[string]string{
-		"endpoint": server.URL + "/dav", "user": "u1", "password": "dav-pw"}), runner); err != nil {
+		"endpoint": server.URL + "/dav", "user": "u1"}), runner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err, _ := backupCommand(ctx, backupReq(t, "backup.sync", map[string]string{"passphrase": "口令123"}), runner); err != nil {
+	if _, err, _ := backupCommand(ctx, backupReq(t, "backup.sync", map[string]string{"passphrase": "口令123", "password": "dav-pw"}), runner); err != nil {
 		t.Fatalf("同步启动失败：%v", err)
 	}
 	waitIdle(t, runner, 5*time.Second)
@@ -172,7 +173,7 @@ func TestBackupCommandSyncPreviewApply(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err, _ := backupCommand(ctx, backupReq(t, "backup.preview", map[string]string{"passphrase": "口令123"}), runner); err != nil {
+	if _, err, _ := backupCommand(ctx, backupReq(t, "backup.preview", map[string]string{"passphrase": "口令123", "password": "dav-pw"}), runner); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(t, runner, 5*time.Second)

@@ -13,23 +13,24 @@ import (
 	"github.com/ehzyil/connect-hub/internal/store"
 )
 
-// Android 上的备份同步。口令不落盘：手机上每次操作都要用户现输，
-// WebDAV 密码进 host 侧的密钥存储（与接入点密码同一套）。
-const secretBackupPassword = "backup.webdav.password"
+// Android 上的备份同步。
+//
+// 手机上的密钥策略是「host 持有、按次下发」（见 OpenShareSecrets），
+// core 不持久化任何口令：备份口令与 WebDAV 密码都由界面每次操作时带上来。
 
 // BackupSnapshot 是给 Kotlin 看的备份状态，跟着 state_poll 一起下发。
 type BackupSnapshot struct {
-	Configured bool   `json:"configured"`
-	Endpoint   string `json:"endpoint,omitempty"`
-	User       string `json:"user,omitempty"`
-	RemoteDir  string `json:"remoteDir,omitempty"`
-	Busy       bool   `json:"busy"`
-	Message    string `json:"message,omitempty"`
-	Failure    string `json:"failure,omitempty"`
-	Rev        int64  `json:"rev"`
-	LastSyncAt int64  `json:"lastSyncAt"`
-	Points     int    `json:"points"`
-	Conflicts  int    `json:"conflicts"`
+	Configured bool              `json:"configured"`
+	Endpoint   string            `json:"endpoint,omitempty"`
+	User       string            `json:"user,omitempty"`
+	RemoteDir  string            `json:"remoteDir,omitempty"`
+	Busy       bool              `json:"busy"`
+	Message    string            `json:"message,omitempty"`
+	Failure    string            `json:"failure,omitempty"`
+	Rev        int64             `json:"rev"`
+	LastSyncAt int64             `json:"lastSyncAt"`
+	Points     int               `json:"points"`
+	Conflicts  int               `json:"conflicts"`
 	Snapshots  []backup.Snapshot `json:"snapshots,omitempty"`
 	Plan       *backup.Plan      `json:"plan,omitempty"`
 	PlanName   string            `json:"planName,omitempty"`
@@ -44,8 +45,6 @@ type backupRunner struct {
 	st        *store.Store
 	dir       string
 	device    string
-	svc       *backup.Service
-	svcKey    string
 	busy      bool
 	message   string
 	failure   string
@@ -63,35 +62,19 @@ func newBackupRunner(st *store.Store, dir, device string) *backupRunner {
 	return runner
 }
 
-// service 按当前配置构造服务，地址一变就重建。
-func (r *backupRunner) service() (*backup.Service, error) {
+// service 用当前配置 + 本次请求带来的 WebDAV 密码构造服务。
+//
+// 不缓存：密码按次下发，缓存会把上一次的密码留在内存里。
+func (r *backupRunner) service(password string) (*backup.Service, error) {
 	cfg := r.st.Config()
-	key := cfg.Settings.BackupEndpoint + "|" + cfg.Settings.BackupUser + "|" + cfg.Settings.BackupRemoteDir
-	if r.svc != nil && r.svcKey == key {
-		return r.svc, nil
-	}
-	password, _ := r.st.Secret(secretBackupPassword)
-	service, err := backup.NewService(r.st, backup.Options{DataDir: r.dir, DeviceName: r.device,
+	return backup.NewService(r.st, backup.Options{DataDir: r.dir, DeviceName: r.device,
 		WebDAV: backup.WebDAVConfig{Endpoint: cfg.Settings.BackupEndpoint, Username: cfg.Settings.BackupUser,
 			Password: password, Dir: cfg.Settings.BackupRemoteDir}})
-	if err != nil {
-		return nil, err
-	}
-	r.svc = service
-	r.svcKey = key
-	return service, nil
-}
-
-func (r *backupRunner) invalidate() {
-	r.mu.Lock()
-	r.svc = nil
-	r.svcKey = ""
-	r.mu.Unlock()
 }
 
 // refresh 重新读一次状态与本地备份列表。
 func (r *backupRunner) refresh() {
-	service, err := r.service()
+	service, err := r.service("")
 	if err != nil {
 		r.mu.Lock()
 		r.failure = err.Error()
@@ -121,7 +104,7 @@ func (r *backupRunner) snapshot() BackupSnapshot {
 }
 
 // start 在后台跑一次操作，失败只记在状态里。
-func (r *backupRunner) start(label string, fn func(ctx context.Context, svc *backup.Service) (string, error)) {
+func (r *backupRunner) start(password, label string, fn func(ctx context.Context, svc *backup.Service) (string, error)) {
 	r.mu.Lock()
 	if r.busy {
 		r.mu.Unlock()
@@ -136,7 +119,7 @@ func (r *backupRunner) start(label string, fn func(ctx context.Context, svc *bac
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		message, failure := "", ""
-		service, err := r.service()
+		service, err := r.service(password)
 		if err != nil {
 			failure = err.Error()
 		} else if result, err := fn(ctx, service); err != nil {
@@ -163,7 +146,6 @@ func backupCommand(ctx context.Context, request coreipc.Message, runner *backupR
 		var input struct {
 			Endpoint string `json:"endpoint"`
 			User     string `json:"user"`
-			Password string `json:"password"`
 			Dir      string `json:"dir"`
 		}
 		if err := coreipc.Decode(request.Payload, &input); err != nil {
@@ -177,10 +159,6 @@ func backupCommand(ctx context.Context, request coreipc.Message, runner *backupR
 		}); err != nil {
 			return nil, &coreipc.Fault{Code: "backup_configure_failed"}, false
 		}
-		if err := runner.st.SetSecret(secretBackupPassword, input.Password); err != nil {
-			return nil, &coreipc.Fault{Code: "backup_configure_failed"}, false
-		}
-		runner.invalidate()
 		runner.refresh()
 		return map[string]any{"backup": runner.snapshot()}, nil, false
 	case "backup.local":
@@ -194,7 +172,7 @@ func backupCommand(ctx context.Context, request coreipc.Message, runner *backupR
 		if passphrase == "" {
 			return nil, &coreipc.Fault{Code: "backup_passphrase_required"}, false
 		}
-		service, err := runner.service()
+		service, err := runner.service("")
 		if err != nil {
 			return nil, &coreipc.Fault{Code: "backup_unavailable"}, false
 		}
@@ -208,6 +186,7 @@ func backupCommand(ctx context.Context, request coreipc.Message, runner *backupR
 	case "backup.sync":
 		var input struct {
 			Passphrase string `json:"passphrase"`
+			Password   string `json:"password"`
 			Force      bool   `json:"force"`
 		}
 		if err := coreipc.Decode(request.Payload, &input); err != nil {
@@ -220,7 +199,7 @@ func backupCommand(ctx context.Context, request coreipc.Message, runner *backupR
 		if strings.TrimSpace(runner.st.Config().Settings.BackupEndpoint) == "" {
 			return nil, &coreipc.Fault{Code: "backup_not_configured"}, false
 		}
-		runner.start("正在同步…", func(ctx context.Context, svc *backup.Service) (string, error) {
+		runner.start(input.Password, "正在同步…", func(ctx context.Context, svc *backup.Service) (string, error) {
 			result, err := svc.Sync(ctx, passphrase, input.Force)
 			if err != nil {
 				return "", err
@@ -238,6 +217,7 @@ func backupCommand(ctx context.Context, request coreipc.Message, runner *backupR
 	case "backup.preview":
 		var input struct {
 			Passphrase string `json:"passphrase"`
+			Password   string `json:"password"`
 			Snapshot   string `json:"snapshot"`
 		}
 		if err := coreipc.Decode(request.Payload, &input); err != nil {
@@ -248,7 +228,7 @@ func backupCommand(ctx context.Context, request coreipc.Message, runner *backupR
 			return nil, &coreipc.Fault{Code: "backup_passphrase_required"}, false
 		}
 		name := strings.TrimSpace(input.Snapshot)
-		runner.start("正在读取备份…", func(ctx context.Context, svc *backup.Service) (string, error) {
+		runner.start(input.Password, "正在读取备份…", func(ctx context.Context, svc *backup.Service) (string, error) {
 			var plan backup.Plan
 			var err error
 			if name == "" {
@@ -280,7 +260,7 @@ func backupCommand(ctx context.Context, request coreipc.Message, runner *backupR
 		if plan == nil {
 			return nil, &coreipc.Fault{Code: "backup_no_plan"}, false
 		}
-		service, err := runner.service()
+		service, err := runner.service("")
 		if err != nil {
 			return nil, &coreipc.Fault{Code: "backup_unavailable"}, false
 		}

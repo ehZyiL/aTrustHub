@@ -44,6 +44,7 @@
 docs/
 ├── README.md            本文件：索引、核实基线、平台能力矩阵
 ├── DEVELOPMENT.md       开发、测试与打包手册（含 Android）
+├── BACKUP-SYNC.md       备份与多端同步：加密信封、WebDAV 约束、合并规则、恢复流程
 ├── WINDOWS-QUICKSTART.md / LINUX-QUICKSTART.md / MACOS-QUICKSTART.md  平台入门（前两者同时装入发行包）
 ├── WINDOWS-IMPLEMENTATION.md  Windows 技术实现说明
 ├── design/              设计（已核实）—— 回答“具体怎么实现的”
@@ -86,6 +87,7 @@ docs/
 | 文档 | 回答什么问题 |
 |---|---|
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 如何开发、测试和打包；所有命令在产品根目录执行 |
+| [BACKUP-SYNC.md](BACKUP-SYNC.md) | 备份与多端同步：哪些数据跨设备、信封怎么加密、WebDAV 有哪些坑、冲突与缩水保护、恢复怎么预览 |
 | [WINDOWS-QUICKSTART.md](WINDOWS-QUICKSTART.md) / [LINUX-QUICKSTART.md](LINUX-QUICKSTART.md) / [MACOS-QUICKSTART.md](MACOS-QUICKSTART.md) | 如何安装与使用（桌面三平台） |
 | [../android/README.md](../android/README.md) | Android 功能边界、架构、构建、测试与收货 |
 | [WINDOWS-IMPLEMENTATION.md](WINDOWS-IMPLEMENTATION.md) | Windows 平台底层实现 |

@@ -47,8 +47,8 @@ internal fun BackupSection(backup: BackupSnapshot, enabled: Boolean) {
                 label = { Text("远端目录（默认 /connect-hub）") }, singleLine = true, enabled = enabled)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HubButton(enabled = enabled && endpoint.isNotBlank(), onClick = {
-                    CoreStatus.backupConfigure(endpoint, user, password, remoteDir)
-                    password = ""
+                    // 密码不进 core：保存配置只写地址与账号，密码留在本页面上按次下传。
+                    CoreStatus.backupConfigure(endpoint, user, remoteDir)
                     editing = false
                 }, modifier = Modifier.weight(1f)) { Text("保存远端配置") }
                 TextButton(onClick = { editing = false }) { Text("取消") }
@@ -58,6 +58,9 @@ internal fun BackupSection(backup: BackupSnapshot, enabled: Boolean) {
             TextButton(onClick = { editing = true }) { Text("修改远端配置") }
         }
 
+        OutlinedTextField(password, { password = it.take(256) }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("WebDAV 密码（每次同步都要带，不保存）") }, singleLine = true, enabled = enabled,
+            visualTransformation = PasswordVisualTransformation())
         OutlinedTextField(passphrase, { passphrase = it.take(256) }, modifier = Modifier.fillMaxWidth(),
             label = { Text("备份口令") }, singleLine = true, enabled = enabled,
             visualTransformation = PasswordVisualTransformation())
@@ -65,16 +68,16 @@ internal fun BackupSection(backup: BackupSnapshot, enabled: Boolean) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HubButton(enabled = enabled && passphrase.isNotBlank() && !backup.busy,
                 onClick = { CoreStatus.backupLocal(passphrase) }, modifier = Modifier.weight(1f)) { Text("本地备份") }
-            HubButton(enabled = ready, onClick = { CoreStatus.backupSync(passphrase) },
+            HubButton(enabled = ready, onClick = { CoreStatus.backupSync(passphrase, password) },
                 modifier = Modifier.weight(1f)) { Text(if (backup.busy) "处理中…" else "同步") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HubButton(enabled = ready, onClick = { CoreStatus.backupPreview(passphrase) },
+            HubButton(enabled = ready, onClick = { CoreStatus.backupPreview(passphrase, password) },
                 modifier = Modifier.weight(1f)) { Text("从云端恢复") }
             if (backup.snapshots.isNotEmpty()) {
                 val latest = backup.snapshots.first()
                 TextButton(enabled = enabled && passphrase.isNotBlank() && !backup.busy,
-                    onClick = { CoreStatus.backupPreview(passphrase, latest.name) }) { Text("恢复最近备份") }
+                    onClick = { CoreStatus.backupPreview(passphrase, password, latest.name) }) { Text("恢复最近备份") }
             }
         }
         Text(backupStatusLine(backup), style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)

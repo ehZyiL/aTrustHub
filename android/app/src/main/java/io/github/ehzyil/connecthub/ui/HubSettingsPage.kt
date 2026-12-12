@@ -72,7 +72,7 @@ internal fun HubSettingsPage(state: CoreSnapshot, probe: ProbeSnapshot, enabled:
             if (appearanceFailure) Text("主题保存失败，请重试。", color = MaterialTheme.colorScheme.error)
         }
         SectionCard("诊断", "遇到问题时，查看操作结果或导出诊断记录。") { DiagnosticPanel(state) }
-        BackupSection(state.backup, enabled)
+        BackupPanel(state.backup, enabled)
         SectionCard("Connect Hub", "Android · EasyConnect / aTrust") {
             HubActionRow(if (tools) "收起开发工具" else "开发工具", "平台状态与路由预览", onClick = { tools = !tools }, icon = Icons.Outlined.Settings)
             // 更新检查：启动时静默查一次，这里给出「当前版本」和手动入口。

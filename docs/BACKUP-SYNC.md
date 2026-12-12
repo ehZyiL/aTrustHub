@@ -40,7 +40,7 @@
 
 - 密钥：口令经 **Argon2id**（m=64 MiB、t=3、p=1、16 字节 salt）派生 32 字节。
 - 加密：**AES-256-GCM**，AAD 绑 `schema|product|rev`；明文头被改过（例如把 rev 调小）就解不开。
-- KDF 参数**原样参与派生**，客户端不会「顺手调大」成本，否则旧备份就解不开了；只做越界拒绝（`format.go` 里的 `DeriveKey`）。
+- KDF 参数**原样参与派生**，客户端不会「顺手调大」成本，否则旧备份就解不开了；只做越界拒绝（`envelope.go` 的 `DeriveKey`）。
 
 ## WebDAV 客户端（`internal/backup/webdav.go`）
 

@@ -380,7 +380,22 @@ env GOWORK=off go run ./internal/workeripc/cmd/protogen -check \
 
 Relay 边车协议 `relay-process-v3` 增加本地许可握手、续期及暂停。正式包还会核验 Relay 已嵌入许可信任配置；Hub 与 `core/connect-hub-relay` 必须来自同一次构建。遇到旧边车时，Hub 会提示重新安装完整程序。
 
-### 7.4 需要手动入口的集成测试
+#### 备份与同步的真实 WebDAV 验证
+
+`internal/backup` 与桌面端各有一组默认跳过的用例，只有给了环境变量才会真的连服务器：
+
+```sh
+CONNECT_HUB_BACKUP_ENDPOINT=https://<host>/dav/<user>/webdav \
+CONNECT_HUB_BACKUP_USER=<user> CONNECT_HUB_BACKUP_PASSWORD=<pass> \
+  go test ./internal/backup -run TestLive -v
+CONNECT_HUB_BACKUP_ENDPOINT=... CONNECT_HUB_BACKUP_USER=... CONNECT_HUB_BACKUP_PASSWORD=... \
+  go test ./internal/desktop -run TestBackupPanelLiveWebDAV -v
+```
+
+会在远端建 `<endpoint>/connect-hub-live-test` 与 `/connect-hub-desktop-test`，跑完自己删文件；
+正式目录是 `/connect-hub`。
+
+## 7.4 需要手动入口的集成测试
 
 有些测试默认 `t.Skip`，它们不是死代码，而是需要特权/命名空间/真实网卡才能跑。跳过信息会在失败时提示对应脚本：
 

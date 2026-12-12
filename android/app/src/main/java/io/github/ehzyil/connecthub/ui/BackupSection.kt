@@ -93,11 +93,17 @@ internal fun BackupPage(backup: BackupSnapshot, enabled: Boolean, dismiss: () ->
             HubButton(enabled = canSync, onClick = { CoreStatus.backupPreview(passphrase, password) },
                 modifier = Modifier.fillMaxWidth().testTag("backup-restore")) { Text("从云端恢复") }
             Text(backupStatusLine(backup), style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
-            if (backup.message.isNotEmpty()) Text(backup.message, style = MaterialTheme.typography.bodySmall)
-            if (backup.failure.isNotEmpty()) Text(backup.failure, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error)
         }
     }) {
+        // 结果放正文最上面：页脚是固定的，长文案会被屏幕裁掉。
+        if (backup.failure.isNotEmpty()) {
+            Text(backup.failure, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("backup-failure"))
+        }
+        if (backup.message.isNotEmpty()) {
+            Text(backup.message, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("backup-message"))
+        }
         Text("整包加密后传到自己的 WebDAV；口令只参与派生密钥，不会上传，也不会存在手机里。",
             style = MaterialTheme.typography.bodyMedium, color = HubColors.Muted)
 

@@ -79,6 +79,7 @@ class BackupSectionTest {
                         settingsChanged = true, secretsChanged = 2)), enabled = true) {}
             }
         }
+        compose.onNodeWithTag("backup-failure").assertIsDisplayed()
         compose.onNodeWithText("WebDAV 认证失败（401）").assertIsDisplayed()
         compose.onNodeWithText("已生成本地备份").assertIsDisplayed()
         compose.onNodeWithText("恢复预览").assertIsDisplayed()

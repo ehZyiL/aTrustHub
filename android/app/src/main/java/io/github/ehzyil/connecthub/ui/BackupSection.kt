@@ -54,6 +54,12 @@ internal fun BackupPanel(backup: BackupSnapshot, enabled: Boolean) {
 internal fun BackupPage(backup: BackupSnapshot, enabled: Boolean, dismiss: () -> Unit) {
     var editing by rememberSaveable { mutableStateOf(!backup.configured) }
     var testing by rememberSaveable { mutableStateOf(false) }
+    var endpoint by rememberSaveable(backup.endpoint) { mutableStateOf(backup.endpoint) }
+    var user by rememberSaveable(backup.user) { mutableStateOf(backup.user) }
+    var remoteDir by rememberSaveable(backup.remoteDir) { mutableStateOf(backup.remoteDir) }
+    var password by rememberSaveable { mutableStateOf("") }
+    var passphrase by rememberSaveable { mutableStateOf("") }
+
     // 连接测试通过后 state_poll 会带回新地址；那一刻才收起表单。
     LaunchedEffect(backup.endpoint, backup.failure, backup.configured) {
         if (testing) {
@@ -63,11 +69,6 @@ internal fun BackupPage(backup: BackupSnapshot, enabled: Boolean, dismiss: () ->
             }
         }
     }
-    var endpoint by rememberSaveable(backup.endpoint) { mutableStateOf(backup.endpoint) }
-    var user by rememberSaveable(backup.user) { mutableStateOf(backup.user) }
-    var remoteDir by rememberSaveable(backup.remoteDir) { mutableStateOf(backup.remoteDir) }
-    var password by rememberSaveable { mutableStateOf("") }
-    var passphrase by rememberSaveable { mutableStateOf("") }
 
     val ready = enabled && passphrase.isNotBlank() && !backup.busy
     val canSync = ready && backup.configured

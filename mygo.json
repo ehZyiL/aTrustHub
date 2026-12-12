@@ -1,7 +1,7 @@
 {
   "name": "ConnectHub",
   "identifier": "app.connect.hub",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "copyright": "Connect Hub",
   "main": "./cmd/connect-hub",
   "out": "build",

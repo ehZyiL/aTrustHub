@@ -498,6 +498,40 @@ GitHub Actions 自动化流水线：
 `packaging/build-inputs.json` 的哈希），冷启动不必每次重下全部依赖。缓存只影响下载量，不参与完整性校验：
 APK、收据与 `android-dependencies.json` 仍由 `scripts/buildtool` 与 `scripts/android.py verify_apk` 现场生成并校验。
 
+### 8.5.1 缓存与配额（2026-12-13 实测）
+
+计费口径：Linux 1×、Windows 2×、macOS **10×**。所以配额大头不是墙钟最慢的 Android，
+而是 macOS——两个架构合起来 227s ≈ 3.8 个 macOS 分钟，占单次 run 总配额 68%。
+
+缓存分三层，缺一层就跑不出下面的数字：
+
+| 层 | 内容 | 位置 |
+|---|---|---|
+| setup-go | 模块下载 | 自带，key 含 `go.sum` |
+| GOCACHE | Go 编译产物 | `${{ runner.temp }}/gocache`，key 含 runner.os + go 版本 + 三份 go.sum |
+| Gradle | 依赖 + `build-cache-1` 任务输出 | `~/.gradle/caches/{modules-2,build-cache-1}` |
+
+实测（同一提交，冷缓存 → 热缓存）：
+
+| 步骤 | 冷 | 热 |
+|---|---|---|
+| macOS 打包（两个架构） | 255s | **35s** |
+| Windows 测试 | 145s | **55s** |
+| Linux 测试 | 112s | **29s** |
+| Android「构建并校验 APK」 | 225s | **173s** |
+| run 墙钟 | 391s | **216s（3:36）** |
+| run 配额 | 83.0 分钟 | **30.7 分钟** |
+
+对照优化前的 v0.3.6（56 分钟 / 6:43），热缓存下是 **−45% 墙钟、−45% 配额**。
+
+**两个坑**（都踩过）：
+
+1. `actions/cache` 的缓存是**按 ref 作用域**的。tag 发布落在 tag 作用域，与分支互相看不见，
+   只能回落到**默认分支**的缓存。所以发布要吃到热缓存，默认分支上必须有过一次同样的构建
+   （合并到 main 后 dispatch 一次即可）。tag 每次发布还会新建约 1.8GB 的条目，需要定期清理
+   旧 tag 作用域，否则会顶满 10GB 上限触发 LRU 淘汰，把当前分支要用的缓存挤掉。
+2. 冷缓存那一跑一定是慢的。判断优化有没有效果，至少要跑第二次；只跑一次就下结论是最容易犯的错。
+
 构建时长上的几条约定（2026-12-13 实测，v0.3.6 run 与优化后两次 dispatch）：
 
 | 项 | 做法 | 效果 |

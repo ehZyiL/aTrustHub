@@ -134,3 +134,34 @@ func TestLogBusBatchStaysContiguous(t *testing.T) {
 		}
 	}
 }
+
+func TestLogBusTailMatchingFiltersBeforeCopy(t *testing.T) {
+	bus := NewLogBus(50)
+	for i := range 10 {
+		if i%3 == 1 {
+			bus.upsertRoute(AccessFail, fmt.Sprintf("fail-%d", i), RouteEvent{Target: fmt.Sprintf("h%d.test:443", i)})
+			continue
+		}
+		bus.Add("app", fmt.Sprintf("line-%d", i))
+	}
+	// 失败记录在 i=1/4/7，最后两条是 fail-4 与 fail-7。
+	got := bus.TailMatching(2, func(e LogEntry) bool { return e.Source == AccessFail })
+	if len(got) != 2 || got[0].Line != "fail-4" || got[1].Line != "fail-7" {
+		t.Fatalf("TailMatching = %+v, want fail-4 then fail-7", got)
+	}
+	if got[1].Route == nil || got[1].Route.Target != "h7.test:443" {
+		t.Fatalf("route missing from result: %+v", got[1].Route)
+	}
+	// 深拷贝：改返回值不能影响总线里的记录，否则 UI 能改到日志本体。
+	got[1].Route.Target = "mutated"
+	again := bus.TailMatching(1, func(e LogEntry) bool { return e.Source == AccessFail })
+	if len(again) != 1 || again[0].Route == nil || again[0].Route.Target != "h7.test:443" {
+		t.Fatalf("TailMatching shared a route pointer: %+v", again)
+	}
+	if bus.TailMatching(0, func(LogEntry) bool { return true }) != nil {
+		t.Fatal("limit 0 must return nil")
+	}
+	if none := bus.TailMatching(3, func(e LogEntry) bool { return e.Source == "absent" }); none != nil {
+		t.Fatalf("no match must return nil, got %+v", none)
+	}
+}

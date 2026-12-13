@@ -411,7 +411,7 @@ func (a *app) localAppEditorView(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(dialogWide).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(10).Children(func() {
 			title := "添加本机项目"
 			if d.id != "" {
 				title = "编辑本机项目"
@@ -580,7 +580,7 @@ func (a *app) localAppDeleteView(c *ui.Context) {
 	}
 	open := true
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(dialogNarrow).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
 			dialogHeader(c, "删除这个本机项目？", "只删配置，不影响已经打开的程序；需要的话之后可以重新添加。")
 			dialogFooter(c, func() {
 				ui.Row(c).Grow(1)

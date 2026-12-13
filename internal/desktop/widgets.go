@@ -169,7 +169,21 @@ func (a *app) dialogBodyMaxHeight() float32 {
 	return h
 }
 
-// dialogBodyHeight 兼容旧接口，直接基于全局安全的 dialogBodyMaxHeight 计算。
-func (a *app) dialogBodyHeight(reserved float32) float32 {
-	return a.dialogBodyMaxHeight()
+// dialogMargin 是弹窗两侧给自己留的余量。Modal 面板自己还要从窗口边缘让开
+// 约 40 DIP，所以这个值必须大于 80：720 的最小窗口减去 80 正好等于 640 的
+// 宽弹窗，等于没留呼吸位。
+const dialogMargin float32 = 96
+
+// dialogWidth 把三档宽度收进当前窗口。640 的弹窗在 720 宽的窗口里只靠
+// Modal 自己的边距撑着，系统缩放一放大就贴边；窄窗口按可用宽度收窄，宽窗口
+// 照旧用档位。limit 不为正时（窗口异常小或首帧没量到宽度）用原档位，绝不
+// 返回负宽度。
+func (a *app) dialogWidth(preferred float32) float32 {
+	if a.windowW <= 0 {
+		return preferred
+	}
+	if limit := a.windowW - dialogMargin; limit > 0 && preferred > limit {
+		return limit
+	}
+	return preferred
 }

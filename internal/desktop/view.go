@@ -21,13 +21,16 @@ func (a *app) describeProgress() string {
 // the access points and their log.
 // ---- 样式基准 ----
 //
-// 字号只有五档：10 状态栏、11 次要文字、13 正文、15 区块标题、18 应用名。
+// 字号：11 是列表与元信息的默认档（用得最多），12 是说明文字，13 是正文与
+// 关键值，14 分组标题，15 弹窗标题与区块标题，17 页面标题；18/22 仅用于品牌名
+// 和个别强调。档位没有抽成常量，改动时按这层意思选，不要随手加新档。
 // 圆角只有四档：3/4 圆点、8 色块与芯片、12 面板与卡片、999 胶囊。
 // 按钮：列表、卡片、弹窗内的动作 11；页面工具栏 13。
 // 边框：面板一律 1px t.Border，面板内部靠 ui.Divider 分隔，不叠两层边框。
 // 间距：窗口内边距 16；页面块间 10~12；卡片 14；列表行 10×12；弹窗内容 10。
 // 滚动区：ScrollbarInsets(8,6,8,4)（弹窗正文用 6）；滑块 8 DIP、悬停才显示。
-// 弹窗：dialogHeader + dialogFooter + 三档宽度，正文高度用 dialogBodyHeight 兜底。
+// 弹窗：dialogHeader + dialogFooter + 三档宽度（dialogWidth 按窗口收窄），
+// 正文高度用 dialogBodyMaxHeight 兜底。
 
 // pageShortcuts 的顺序与分段导航一致，日志从设置进入。
 var pageShortcuts = []ui.Key{ui.Key1, ui.Key2, ui.Key3}
@@ -61,6 +64,7 @@ func (a *app) view(c *ui.Context) {
 	a.cleanupRecoveryView(c)
 	if b := root.Bounds(); b.H > 0 {
 		a.windowH = b.H
+		a.windowW = b.W
 	}
 	root.OnShortcut(ui.Cmd, ui.KeyN, a.openNewEditor)
 	root.OnShortcut(ui.Cmd, ui.KeyR, func() { a.mgr.ConnectAll(false) })
@@ -101,9 +105,9 @@ func (a *app) view(c *ui.Context) {
 	a.routesView(c)
 	if a.routeDetailOpen {
 		ui.Modal(c, &a.routeDetailOpen, func() {
-			ui.Column(c).Width(dialogWide).Gap(10).Children(func() {
+			ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(10).Children(func() {
 				dialogHeader(c, "连接路由详情", "这一条请求为什么选了这个出口")
-				ui.Scroll(c).Height(a.dialogBodyHeight(300)).ScrollbarInsets(6, 2, 6, 0).Children(func() {
+				ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).ScrollbarInsets(6, 2, 6, 0).Children(func() {
 					ui.Text(c, a.routeDetail).FontSize(13).Wrap()
 				})
 				dialogFooter(c, func() {
@@ -153,7 +157,9 @@ func (a *app) toolbar(c *ui.Context) {
 		if a.icon != nil {
 			ui.Image(c, a.icon).Size(24, 24)
 		}
-		ui.Text(c, appName).FontSize(15).Bold()
+		// 顶栏一行要放品牌、三段导航、两个芯片、设置与主按钮。窗口收到最小
+		// 宽度时，让品牌名先缩短，别把右侧按钮挤出可视区。
+		ui.Text(c, appName).FontSize(15).Bold().MinWidth(0).Shrink(1).Ellipsis("…")
 		ui.Row(c).Grow(1)
 		a.pageNav(c)
 		a.licenseChip(c)

@@ -164,7 +164,7 @@ func (a *app) lanShareView(c *ui.Context) {
 		view = a.lanShare.View()
 	}
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 			dialogHeader(c, "局域网分享", lanShareStateText(view))
 			if a.lanShare == nil || a.lanShare.Component().Availability != components.Ready {
 				ui.Text(c, "分享组件不可用，请检查安装包；基础 VPN 连接仍可使用。").Wrap()

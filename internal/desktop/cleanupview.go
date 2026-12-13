@@ -140,7 +140,7 @@ func (a *app) cleanupRecoveryView(c *ui.Context) {
 		return
 	}
 	ui.Modal(c, &a.cleanup.recoveryOpen, func() {
-		ui.Column(c).Width(dialogWide).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(10).Children(func() {
 			dialogHeader(c, "恢复清理备份", "查询此电脑上的备份，选择需要恢复的记录。")
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() {
 				a.maintenanceSection(c)

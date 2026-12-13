@@ -43,7 +43,7 @@ func (a *app) catalogSourcesDialog(c *ui.Context) {
 	}
 	total := len(d.entry.Saved) + len(d.entry.Services)
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 			dialogHeader(c, "选择网站或服务", "同一地址的保存记录和网关服务各自保留独立操作。")
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() {
 				ui.Column(c).Gap(8).Children(func() {
@@ -114,7 +114,7 @@ func (a *app) catalogServiceDialog(c *ui.Context) {
 	s := d.service
 	current, disabled, valid := a.mgr.DirectoryApp(s.PointID, s.Generation, s.ResourceVersion, s.ID)
 	ui.Modal(c, &a.detailOpen, func() {
-		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 			dialogHeader(c, "服务详情", s.Name+" · "+s.PointName)
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() {
 				ui.Column(c).Gap(8).Children(func() {

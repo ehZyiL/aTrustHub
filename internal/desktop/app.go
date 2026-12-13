@@ -118,10 +118,25 @@ type app struct {
 	revealPointID  string // One-time scroll target from a shortcut.
 	// windowH is the window content height from the last frame; dialogs use it
 	// to size their scrolling body so the footer stays inside the panel.
-	windowH   float32
-	localLife sync.Mutex
-	captureUI platformCaptureSetup
-	dir       string
+	windowH float32
+	// windowW is the window content width from the last frame; dialogs cap
+	// their width against it so a 640 DIP panel does not touch the edges of a
+	// 720 DIP window.
+	windowW float32
+	// captureSwitch is the switch in flight, if any: the mode the user picked
+	// and when it started. Switching is asynchronous (an elevated helper may
+	// have to start), so the dropdown shows this instead of reading
+	// captureMode(), which still reports the old mode until it lands. The pair
+	// lives behind one atomic pointer because the refusal that cancels a
+	// switch can come from the TUN start goroutine, not only from the UI
+	// thread: two plain fields would tear between the two.
+	captureSwitch atomic.Pointer[captureSwitch]
+	// routingDraft is the status banner's select binding. It must live on the
+	// app: a local would give the widget a new address every frame.
+	routingDraft string
+	localLife    sync.Mutex
+	captureUI    platformCaptureSetup
+	dir          string
 	// keepAlive 记住每个隧道连续探测失败的次数。
 	keepAlive tunKeepAlive
 	icon      ui.ImageSource

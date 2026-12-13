@@ -92,7 +92,7 @@ func (a *app) authenticationView(c *ui.Context) {
 		return
 	}
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(dialogNarrow).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
 			dialogHeader(c, "完成认证", r.name+" · 验证码仅用于当前登录，不会保存")
 			if tip := strings.TrimSpace(r.challenge.Tip); tip != "" {
 				ui.Text(c, tip).FontSize(11).TextColor(c.Theme().TextMuted)

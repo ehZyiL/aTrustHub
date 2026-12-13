@@ -124,6 +124,10 @@ func (a *app) hasPointWithProtocol(protocol string) bool {
 
 // captureRefuse 拒绝一次接管切换（或开启）：提示用户，并把原因写进运行日志。
 func (a *app) captureRefuse(mode, reason string) {
+	// 这次切换不会落地了：清掉进行中标记，否则下拉会显示目标档位并禁用
+	// 直到超时。本函数可能跑在后台 goroutine 上（TUN 启动自报失败），
+	// 所以只能通过 cancelSwitch 走原子路径。
+	a.cancelSwitch(mode)
 	a.setToast(reason)
 	a.tunLogf("「%s」未生效：%s（当前仍为「%s」）", mode, reason, a.captureMode())
 }
@@ -234,6 +238,48 @@ func (a *app) captureMode() string {
 	return captureOff
 }
 
+// captureSwitchGrace 是一次接管切换最长显示为「进行中」的时间。超过它
+// 就不再拦着下拉：切换可能因为提权被拒、助手起不来而永远不落地，界面
+// 不能因此永久禁用。用户看到的是回到真实档位，日志里有原因。
+const captureSwitchGrace = 15 * time.Second
+
+// captureSwitch records one switch in flight. It is written from whichever
+// goroutine learns the outcome: applyCaptureMode runs on the UI thread, but a
+// TUN start reports its refusal from its own goroutine.
+type captureSwitch struct {
+	target string
+	at     time.Time
+}
+
+// captureSwitchPending 返回仍在切换中的目标档位，没有则返回空。
+func (a *app) captureSwitchPending() string {
+	sw := a.captureSwitch.Load()
+	if sw == nil {
+		return ""
+	}
+	if a.captureMode() == sw.target || time.Since(sw.at) > captureSwitchGrace {
+		// 只清自己读到的这一次：期间可能已经有新的切换写进来。
+		a.captureSwitch.CompareAndSwap(sw, nil)
+		return ""
+	}
+	return sw.target
+}
+
+// cancelSwitch 结束 mode 那一次切换的进行中标记。只在记录的目标正是 mode
+// 时清空：一次迟到的失败不能把用户随后发起的新切换一起抹掉。它可能与 UI
+// 线程并发（TUN 启动在自己的 goroutine 上报告失败），所以走 CAS 循环。
+func (a *app) cancelSwitch(mode string) {
+	for {
+		sw := a.captureSwitch.Load()
+		if sw == nil || sw.target != mode {
+			return
+		}
+		if a.captureSwitch.CompareAndSwap(sw, nil) {
+			return
+		}
+	}
+}
+
 // applyCaptureMode 把接管方式切到 mode：先关闭其他两种，再开启所选的。
 // 切换是异步的，界面状态每帧从实际状态回读，不依赖本地变量。
 func (a *app) applyCaptureMode(mode string) {
@@ -253,6 +299,9 @@ func (a *app) applyCaptureMode(mode string) {
 		a.invalidate()
 		return
 	}
+	// 预检通过：记下目标，下拉在切换期间显示它并禁用，而不是每帧回读
+	// 还没落地的真实状态（否则用户看到「点了没反应」）。
+	a.captureSwitch.Store(&captureSwitch{target: mode, at: time.Now()})
 	// 用户主动切到别的档位，就不再希望应用接管自动回来。
 	// 注意：目标档位预检失败时不能清，否则当前正在用的应用接管会被
 	// 一次失败的切换顺手关掉自动恢复。

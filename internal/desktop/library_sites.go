@@ -327,7 +327,7 @@ func (a *app) librarySiteRow(c *ui.Context, item librarySiteItem, manage bool) {
 func (a *app) libraryDialogs(c *ui.Context) {
 	if e := &a.libraryEditor; e.open {
 		ui.Modal(c, &e.open, func() {
-			ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+			ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 				dialogHeader(c, "保存网站", "网站与本机浏览器项目分别保存；关联接入点用于整理，不授予访问权限。")
 				ui.Field(c, "网站名称", func() { ui.TextInput(c, &e.name) })
 				ui.Field(c, "网站地址", func() { ui.TextInput(c, &e.url).Placeholder("https://portal.example/") })
@@ -381,7 +381,7 @@ func (a *app) libraryDialogs(c *ui.Context) {
 	if a.libraryDeleting != "" {
 		open := true
 		ui.Modal(c, &open, func() {
-			ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+			ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 				dialogHeader(c, "删除网站", "同时删除此网站的最近记录和本机启动关联；原浏览器项目保留。")
 				if ui.Button(c, "取消删除网站").Clicked() {
 					a.libraryDeleting = ""
@@ -415,7 +415,7 @@ func (a *app) libraryOpenDialog(c *ui.Context) {
 	}
 	launchers, changed := matchingLaunchers(a.cfg, d, item)
 	ui.Modal(c, &o.open, func() {
-		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 			dialogHeader(c, "打开网站", item.Name)
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() {
 				ui.Column(c).Gap(8).Children(func() {

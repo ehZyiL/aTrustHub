@@ -49,10 +49,15 @@ func (a *app) statusBanner(c *ui.Context, views []vpn.View) {
 		ui.Row(c).Grow(1)
 		if a.sysProxyOn.Load() {
 			ui.Text(c, "分流策略").FontSize(12).TextColor(t.TextMuted)
-			mode := a.cfg.Settings.Routing.Label()
-			sel := ui.Select(c, &mode, routingLabelStrings()).Width(104)
+			// 绑 app 字段而不是局部变量：局部变量每帧新地址，控件的展开
+			// 状态与选中项都挂在这个指针上。真实配置变了（别处改过分流）
+			// 就对齐回来；用户点选后 setRouting 同步落盘，下一帧会一致。
+			if current := a.cfg.Settings.Routing.Label(); a.routingDraft != current {
+				a.routingDraft = current
+			}
+			sel := ui.Select(c, &a.routingDraft, routingLabelStrings()).Width(104)
 			if sel.Changed() {
-				a.setRouting(routingFromLabel(mode))
+				a.setRouting(routingFromLabel(a.routingDraft))
 			}
 		}
 	})
@@ -69,17 +74,13 @@ func (a *app) recentFailures(c *ui.Context) {
 // recentFailuresFor 是同一块面板的可换动作版本。
 func (a *app) recentFailuresFor(c *ui.Context, onOpen func()) {
 	t := c.Theme()
-	var fails []vpn.LogEntry
-	for _, e := range a.bus.Tail(200) {
-		if e.Source == vpn.AccessFail {
-			fails = append(fails, e)
-		}
-	}
+	// 只要最后 4 条失败：过滤在 LogBus 锁内完成，不把 200 条日志连同
+	// Route 指针每帧深拷贝一遍。
+	fails := a.bus.TailMatching(4, func(e vpn.LogEntry) bool {
+		return e.Source == vpn.AccessFail
+	})
 	if len(fails) == 0 {
 		return
-	}
-	if len(fails) > 4 {
-		fails = fails[len(fails)-4:]
 	}
 	panel := ui.Column(c).Radius(12).Border(1, t.Border).Background(t.Surface)
 	panel.Children(func() {

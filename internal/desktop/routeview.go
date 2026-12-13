@@ -161,7 +161,7 @@ func (a *app) routesView(c *ui.Context) {
 		return
 	}
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(dialogWide).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(10).Children(func() {
 			dialogHeader(c, "网络授权与路由", "只读预览：不查询 DNS、不连业务端口、不分配映射地址")
 			// 弹窗内的分段也用与主界面一致的胶囊导航。
 			ui.Segmented(c, &d.tab, "路由预览", "授权资源", "用户策略").Label("授权视图")

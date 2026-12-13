@@ -196,6 +196,43 @@ func (b *LogBus) Tail(n int) []LogEntry {
 	return out
 }
 
+// TailMatching returns up to limit of the newest lines matching keep, oldest
+// first. The predicate runs under the bus lock and must not call back into the
+// bus. Filtering happens before copying, so a caller that needs a handful of
+// records does not pay a deep copy of every line on every frame.
+func (b *LogBus) TailMatching(limit int, keep func(LogEntry) bool) []LogEntry {
+	if limit <= 0 || keep == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// Walk back from the newest line to find the window that holds the last
+	// limit matches; start stays on the oldest of them.
+	start, found := len(b.lines), 0
+	for start > 0 && found < limit {
+		start--
+		if keep(b.lines[start]) {
+			found++
+		}
+	}
+	if found == 0 {
+		return nil
+	}
+	out := make([]LogEntry, 0, found)
+	for i := start; i < len(b.lines); i++ {
+		if !keep(b.lines[i]) {
+			continue
+		}
+		entry := b.lines[i]
+		if entry.Route != nil {
+			v := *entry.Route
+			entry.Route = &v
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 // Clear empties the log.
 func (b *LogBus) Clear() {
 	b.mu.Lock()

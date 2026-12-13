@@ -25,7 +25,7 @@ func (a *app) deleteView(c *ui.Context) {
 	}
 	open := a.deleting != ""
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(dialogNarrow).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
 			dialogHeader(c, "删除接入点", "只影响这个接入点，其他配置不变")
 			name := "这个接入点"
 			if p != nil {
@@ -110,7 +110,7 @@ func (a *app) logoutView(c *ui.Context) {
 	}
 	open := a.logoutAsk != ""
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(dialogNarrow).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
 			dialogHeader(c, "退出登录", body)
 			ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted).Wrap()
 			dialogFooter(c, func() {
@@ -151,7 +151,7 @@ func (a *app) quitView(c *ui.Context) {
 	line, hint := a.quitImpact()
 	open := a.quitAsk
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(dialogNarrow).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
 			dialogHeader(c, "退出 "+appName+"？", line)
 			if hint != "" {
 				ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted).Wrap()

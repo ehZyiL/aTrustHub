@@ -109,7 +109,7 @@ func (a *app) relayDiagnoseView(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 			dialogHeader(c, "连接诊断", d.name)
 			ui.Text(c, "诊断按口令 → TCP → 身份 → 认证 → 资源 → 业务依次检查；超时只说明未在期限内完成，不能据此断定是防火墙。").
 				FontSize(11).TextColor(t.TextMuted).Wrap()
@@ -221,7 +221,7 @@ func (a *app) relayPointView(c *ui.Context) {
 	t := c.Theme()
 	view, _ := a.mgr.View(p.ID)
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 			dialogHeader(c, "局域网中继接入点", p.Name)
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).MinHeight(0).
 				ScrollbarInsets(4, 2, 4, 0).Children(func() {

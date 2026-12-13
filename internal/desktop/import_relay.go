@@ -81,7 +81,7 @@ func (a *app) relayImportView(c *ui.Context) {
 			a.closeLANDiscovery()
 			a.stopPairImport()
 		}
-		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 			dialogHeader(c, "同事分享", "两边的设备需要在同一个局域网里")
 			ui.Row(c).Gap(6).Children(func() {
 				disc := "发现局域网分享"

@@ -3,7 +3,9 @@ package desktop
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/model"
@@ -264,4 +266,71 @@ func TestRememberCaptureMode(t *testing.T) {
 	if got := a.store.Config().Settings.CaptureMode; got != model.CaptureModeApp {
 		t.Errorf("生效的档位应当落盘，实际 %q", got)
 	}
+}
+
+// 切换是异步的：期间下拉要显示目标档位，等它落地或超时再交还给真实状态。
+func TestCaptureSwitchPendingShowsTargetUntilItLands(t *testing.T) {
+	a := testApp(t)
+	if got := a.captureSwitchPending(); got != "" {
+		t.Fatalf("没有切换时 pending = %q，want empty", got)
+	}
+	// 目标应用接管，但真实档位仍是「不使用」：切换没落地。
+	a.captureSwitch.Store(&captureSwitch{target: captureAppCapture, at: time.Now()})
+	if got := a.captureSwitchPending(); got != captureAppCapture {
+		t.Fatalf("切换中 pending = %q，want %q", got, captureAppCapture)
+	}
+	// 超时：切换可能永远不落地（提权被拒、助手起不来），不能再拦着下拉。
+	a.captureSwitch.Store(&captureSwitch{
+		target: captureAppCapture,
+		at:     time.Now().Add(-captureSwitchGrace - time.Second),
+	})
+	if got := a.captureSwitchPending(); got != "" {
+		t.Fatalf("超时后仍报告切换中：%q", got)
+	}
+}
+
+// 后台迟到的失败只能取消它自己那一次：用户可能已经在它报告之前又选了别的档位。
+func TestCancelSwitchOnlyClearsItsOwnMode(t *testing.T) {
+	a := testApp(t)
+	a.captureSwitch.Store(&captureSwitch{target: captureSystem, at: time.Now()})
+	a.cancelSwitch(captureGlobalTUN)
+	if got := a.captureSwitchPending(); got != captureSystem {
+		t.Fatalf("别的档位失败抹掉了进行中的切换：pending = %q", got)
+	}
+	a.cancelSwitch(captureSystem)
+	if got := a.captureSwitchPending(); got != "" {
+		t.Fatalf("自己失败后仍报告切换中：%q", got)
+	}
+	a.cancelSwitch(captureSystem)
+	if a.captureSwitch.Load() != nil {
+		t.Fatal("空状态下 cancelSwitch 不该写入")
+	}
+}
+
+// UI 每帧读 pending，后台 TUN 启动在失败时取消切换：两者并发。这条用例在
+// -race 下必须干净——两个裸字段的版本会在 Store 与 Load 之间撕裂。
+func TestCaptureSwitchCancelIsRaceFree(t *testing.T) {
+	a := testApp(t)
+	stop := make(chan struct{})
+	var reader sync.WaitGroup
+	reader.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = a.captureSwitchPending()
+			}
+		}
+	})
+	var writers sync.WaitGroup
+	for range 100 {
+		writers.Go(func() {
+			a.captureSwitch.Store(&captureSwitch{target: captureGlobalTUN, at: time.Now()})
+			a.cancelSwitch(captureGlobalTUN)
+		})
+	}
+	writers.Wait()
+	close(stop)
+	reader.Wait()
 }

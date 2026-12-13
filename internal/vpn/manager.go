@@ -2324,12 +2324,40 @@ func (m *Manager) TestDialTimeout(id, network, addr string, timeout time.Duratio
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	start := time.Now()
-	conn, err := m.dialRoute(ctx, routing.Request{Network: network, Address: addr, GatewayID: id}, nil)
-	if err != nil {
-		return time.Since(start), err
+	// A tunnel dialer may ignore ctx when the far end never answers a SYN, so
+	// the wait happens here: this call returns within timeout whatever the
+	// dialer does. The goroutine it leaves behind is bounded by one per
+	// attempt, instead of one per attempt on every caller's own timer.
+	type dialOut struct {
+		conn net.Conn
+		err  error
 	}
-	_ = conn.Close()
-	return time.Since(start), nil
+	done := make(chan dialOut, 1)
+	go func() {
+		conn, err := m.dialRoute(ctx, routing.Request{Network: network, Address: addr, GatewayID: id}, nil)
+		done <- dialOut{conn: conn, err: err}
+	}()
+	select {
+	case out := <-done:
+		if out.err != nil {
+			return time.Since(start), out.err
+		}
+		if out.conn != nil {
+			_ = out.conn.Close()
+		}
+		return time.Since(start), nil
+	case <-ctx.Done():
+		// The dialer may finish right at the deadline: take its connection and
+		// close it, so the race between the two cases does not leak one.
+		select {
+		case out := <-done:
+			if out.conn != nil {
+				_ = out.conn.Close()
+			}
+		default:
+		}
+		return time.Since(start), ctx.Err()
+	}
 }
 
 // TrimSessions asks all active worker sessions to trim their working set and run GC.

@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"errors"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -78,6 +77,9 @@ func (a *app) gatewayAppsSection(c *ui.Context) {
 			}
 			if v.Count == 0 {
 				ui.Text(c, "服务器没有发布服务。你仍可保存并打开有权访问的内网网站。").FontSize(12).Padding(10).Wrap()
+			} else if len(services) == 0 {
+				// 分页只装了当前页的服务；这个网关的服务全在别的页。
+				ui.Text(c, "该网关的服务在其他页，翻页查看。").FontSize(12).Padding(10).TextColor(t.TextMuted).Wrap()
 			}
 		})
 	}
@@ -203,7 +205,7 @@ func (a *app) appDetailView(c *ui.Context) {
 	t := c.Theme()
 	app := a.detailApp
 	ui.Modal(c, &a.detailOpen, func() {
-		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 			dialogHeader(c, "应用详情", app.Name+" · "+a.detailPoint)
 			ui.Field(c, "应用名称", func() { ui.Text(c, app.Name).FontSize(13) })
 			ui.Field(c, "描述", func() {
@@ -446,24 +448,12 @@ func (a *app) directProbeText(id, host string, ports []int) string {
 	for _, p := range ports {
 		go func(p int) {
 			addr := net.JoinHostPort(host, strconv.Itoa(p))
-			// The tunnel dialer may not honor its context when the backend
-			// never answers (a silent SYN drop), so enforce the timeout here
-			// too: a probe must always return, never leave the UI "测试中".
-			type dialOut struct {
-				d   time.Duration
-				err error
-			}
-			out := make(chan dialOut, 1)
-			go func() {
-				d, err := a.mgr.TestDialTimeout(id, "tcp", addr, 2500*time.Millisecond)
-				out <- dialOut{d: d, err: err}
-			}()
-			select {
-			case o := <-out:
-				ch <- result{port: p, d: o.d, err: o.err}
-			case <-time.After(3 * time.Second):
-				ch <- result{port: p, err: errors.New("连接超时")}
-			}
+			// TestDialTimeout bounds itself: the tunnel dialer may ignore its
+			// context when the backend never answers a silent SYN drop, so the
+			// wait happens inside it. A probe therefore always returns, and the
+			// UI never stays on "测试中".
+			d, err := a.mgr.TestDialTimeout(id, "tcp", addr, 2500*time.Millisecond)
+			ch <- result{port: p, d: d, err: err}
 		}(p)
 	}
 	var lastErr error

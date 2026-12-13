@@ -133,7 +133,7 @@ func (a *app) relayHistoryConfirmView(c *ui.Context) {
 	t := c.Theme()
 	open := true
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 			dialogHeader(c, "解除历史保护", p.Name)
 			ui.Text(c, "该分享的历史归属缓存已损坏或缺失，无法证明哪些地址以前属于这个接入点。").
 				FontSize(12).Wrap()

@@ -74,7 +74,7 @@ func (a *app) editorView(c *ui.Context) {
 	t := c.Theme()
 	d := &a.editor
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(dialogWide).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(10).Children(func() {
 			dialogHeader(c, editorTitle(d), editorSubtitle(d))
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).MinHeight(0).
 				ScrollbarInsets(4, 2, 4, 0).Children(func() {

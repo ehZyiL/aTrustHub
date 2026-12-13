@@ -116,6 +116,9 @@ func (a *app) settingsPage(c *ui.Context) {
 		ui.Divider(c)
 		if d.section == settingLogs {
 			a.logsSection(c)
+			// 日志页自己也可能是失败动作的发起处（清空、复制），错误不能
+			// 因为这一条提前 return 就吞掉。
+			settingsError(c, d)
 			return
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
@@ -134,10 +137,17 @@ func (a *app) settingsPage(c *ui.Context) {
 				}
 			})
 		})
-		if d.err != "" {
-			ui.Text(c, d.err).FontSize(11).TextColor(t.Danger)
-		}
+		settingsError(c, d)
 	})
+}
+
+// settingsError 画设置页底部的错误行。它在分区切换的早退分支里也要走一次，
+// 所以单独抽出来。
+func settingsError(c *ui.Context, d *settingsDraft) {
+	if d.err == "" {
+		return
+	}
+	ui.Text(c, d.err).FontSize(11).TextColor(c.Theme().Danger)
 }
 
 // generalSection 是原来的设置弹窗内容，按整页排版重新分好组。
@@ -320,11 +330,22 @@ func (a *app) captureSection(c *ui.Context) {
 func (a *app) captureSettings(c *ui.Context) {
 	t := c.Theme()
 	d := &a.settings
-	// 下拉反映真实状态；用户改选时由 applyCaptureMode 负责先关掉其他方式。
-	d.mode = a.captureMode()
 	d.autoRestoreAppCapture = a.cfg.Settings.AutoRestoreAppCapture
-	if ui.Select(c, &d.mode, a.captureModes()).Label("选择接管方式").Width(180).Changed() {
-		a.applyCaptureMode(d.mode)
+	// 切换是异步的：进行中显示目标档位并禁用下拉。直接读 captureMode()
+	// 会读到还没落地的旧档，用户看到「选了又弹回去」。
+	if pending := a.captureSwitchPending(); pending != "" {
+		d.mode = pending
+		ui.Select(c, &d.mode, a.captureModes()).Label("选择接管方式").Width(180).Disabled(true)
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Spinner(c)
+			ui.Text(c, "正在切换到「"+pending+"」…").FontSize(11).TextColor(t.TextMuted)
+		})
+	} else {
+		// 下拉反映真实状态；用户改选时由 applyCaptureMode 负责先关掉其他方式。
+		d.mode = a.captureMode()
+		if ui.Select(c, &d.mode, a.captureModes()).Label("选择接管方式").Width(180).Changed() {
+			a.applyCaptureMode(d.mode)
+		}
 	}
 	description := "系统网络保持原样。登录后仍可从接入点打开代理浏览器。"
 	switch a.captureMode() {

@@ -129,7 +129,7 @@ func (a *app) desktopResetView(c *ui.Context) {
 	t := c.Theme()
 	open := a.desktopResetAsk
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(dialogNarrow).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
 			dialogHeader(c, "重置此设备身份？",
 				"本机会删除当前的设备密钥并重新提交申请，服务端会把它当成一台新设备。")
 			ui.Text(c, "旧设备记录会保留。如果它占着名额，请先在网页「我的设备」解绑。"+

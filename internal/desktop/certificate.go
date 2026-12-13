@@ -171,7 +171,7 @@ func (a *app) certificateProbeView(c *ui.Context) {
 		}
 	}
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(dialogRegular).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
 			dialogHeader(c, "网关证书", d.name+" · "+model.FormatAccessAddress(d.server, d.port))
 			ui.Text(c, "此操作只读取证书，不发送账号密码。指纹由程序计算，用于识别并记住这张证书。").
 				FontSize(11).TextColor(c.Theme().TextMuted).Wrap()

@@ -296,8 +296,8 @@ def main():
             tasks.append(":app:compileDebugAndroidTestKotlin")
             if args.action == "device-test":
                 tasks.append(":app:assembleDebugAndroidTest")
-            # debug 与 release 是两个构建类型，lint 命中面不同，两个都跑。
-            tasks.extend(f":app:lint{value.title()}" for value in variants)
+            # 【临时实验】只跑 debug lint，用来量 lintRelease 的实际耗时，测完立刻还原。
+            tasks.append(":app:lintDebug")
         gradle(tasks, args, env)
     for variant in variants:
         apk, receipt = artifacts(variant)

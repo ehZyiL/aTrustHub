@@ -69,6 +69,21 @@ jobs:
             connect-hub/third_party/zju-connect/go.sum
             connect-hub/third_party/zju-connect/third_party/utls/go.sum
 
+      # Windows runner 按 2 倍计费，Go 编译是这里最贵的一段。setup-go 只缓存
+      # 模块，不缓存编译产物，所以单独缓存 GOCACHE（key 含 go 版本与 go.sum，
+      # 换了依赖自然失效）。
+      - name: 缓存 Go 构建缓存
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/gocache
+          key: gocache-${{ runner.os }}-${{ steps.inputs.outputs.go }}-${{ hashFiles('connect-hub/go.sum', 'connect-hub/third_party/zju-connect/go.sum', 'connect-hub/third_party/zju-connect/third_party/utls/go.sum') }}
+          restore-keys: |
+            gocache-${{ runner.os }}-${{ steps.inputs.outputs.go }}-
+
+      - name: 使用缓存的 Go 构建缓存
+        shell: bash
+        run: echo "GOCACHE=${{ runner.temp }}/gocache" >> "$GITHUB_ENV"
+
       - name: 校验 worker IPC 协议与 worker 源码一致
         shell: bash
         run: |
@@ -170,6 +185,20 @@ jobs:
             connect-hub/go.sum
             connect-hub/third_party/zju-connect/go.sum
             connect-hub/third_party/zju-connect/third_party/utls/go.sum
+
+      # Linux 与 Android 共用同一份 key（都是 ubuntu-latest + 同一 go 版本 + 同一 go.sum），
+      # 先跑完的那个写入，另一个直接命中。
+      - name: 缓存 Go 构建缓存
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/gocache
+          key: gocache-${{ runner.os }}-${{ steps.inputs.outputs.go }}-${{ hashFiles('connect-hub/go.sum', 'connect-hub/third_party/zju-connect/go.sum', 'connect-hub/third_party/zju-connect/third_party/utls/go.sum') }}
+          restore-keys: |
+            gocache-${{ runner.os }}-${{ steps.inputs.outputs.go }}-
+
+      - name: 使用缓存的 Go 构建缓存
+        shell: bash
+        run: echo "GOCACHE=${{{ runner.temp }}}/gocache" >> "$GITHUB_ENV"
 
       - name: 校验 worker IPC 协议与 worker 源码一致
         shell: bash
@@ -279,6 +308,20 @@ jobs:
 
       # Maven Central 对共享 runner IP 限流（HTTP 429）会让冷启动构建直接失败，
       # 缓存 Gradle 分发与依赖后才只下载增量部分；接上 scripts/android.py 的重试。
+      # gradle 里的 probeReceipt/releaseReceipt 会跑 buildtool 编译原生核心，
+      # 两遍都吃这份 Go 构建缓存。
+      - name: 缓存 Go 构建缓存
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/gocache
+          key: gocache-${{ runner.os }}-${{ steps.inputs.outputs.go }}-${{ hashFiles('connect-hub/go.sum', 'connect-hub/third_party/zju-connect/go.sum', 'connect-hub/third_party/zju-connect/third_party/utls/go.sum') }}
+          restore-keys: |
+            gocache-${{ runner.os }}-${{ steps.inputs.outputs.go }}-
+
+      - name: 使用缓存的 Go 构建缓存
+        shell: bash
+        run: echo "GOCACHE=${{{ runner.temp }}}/gocache" >> "$GITHUB_ENV"
+
       - name: 缓存 Gradle 分发与依赖
         uses: actions/cache@v4
         with:
@@ -373,17 +416,9 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    name: 构建 macOS 应用程序 (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15-intel
-          - arch: amd64
-            runner: macos-15-intel
+    name: 构建 macOS 应用程序 (arm64 + amd64)
+    runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
       - name: 检出 Connect Hub (主仓库)
         uses: actions/checkout@v4
@@ -415,39 +450,54 @@ jobs:
             connect-hub/third_party/zju-connect/go.sum
             connect-hub/third_party/zju-connect/third_party/utls/go.sum
 
+      # macOS runner 按 10 倍计费，是整条流水线里最贵的一分钟。两个架构本来就是
+      # 同一台 Intel runner 交叉编译、彼此不共享任何东西，拆成两个 job 等于多付
+      # 一次 setup 与检出、多占一个排队槽。这里串行打包两个架构。
+      - name: 缓存 Go 构建缓存
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/gocache
+          key: gocache-${{ runner.os }}-${{ steps.inputs.outputs.go }}-${{ hashFiles('connect-hub/go.sum', 'connect-hub/third_party/zju-connect/go.sum', 'connect-hub/third_party/zju-connect/third_party/utls/go.sum') }}
+          restore-keys: |
+            gocache-${{ runner.os }}-${{ steps.inputs.outputs.go }}-
+
+      - name: 使用缓存的 Go 构建缓存
+        shell: bash
+        run: echo "GOCACHE=${{ runner.temp }}/gocache" >> "$GITHUB_ENV"
+
       - name: 校验 worker IPC 协议与 worker 源码一致
         shell: bash
         run: |
           cd connect-hub
           go run ./internal/workeripc/cmd/protogen -check -src third_party/zju-connect/internal/desktop/protocol.go -out ./internal/workeripc/protocol.go
 
-      - name: 执行 macOS 打包构建
+      - name: 执行 macOS 打包构建（两个架构）
         env:
           ZJU_CONNECT_ROOT: ${{ github.workspace }}/connect-hub/third_party/zju-connect
-          GOARCH: ${{ matrix.arch }}
         run: |
           cd connect-hub
-          bash ./scripts/package-mac.sh
+          for arch in arm64 amd64; do
+            echo "::group::package-mac $arch"
+            GOARCH="$arch" bash ./scripts/package-mac.sh
+            echo "::endgroup::"
+          done
 
       - name: 校验 macOS 产物架构
-        env:
-          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          case "$TARGET_ARCH" in
-            arm64) macho_arch=arm64 ;;
-            amd64) macho_arch=x86_64 ;;
-            *) exit 1 ;;
-          esac
-          bundle="connect-hub/build/connect-hub-macos-$TARGET_ARCH/Connect Hub.app/Contents/MacOS"
-          for component in connect-hub core/connect-hub-worker core/connect-hub-relay; do
-            lipo "$bundle/$component" -verify_arch "$macho_arch"
+          for pair in arm64:arm64 amd64:x86_64; do
+            target="${pair%%:*}"; macho="${pair##*:}"
+            bundle="connect-hub/build/connect-hub-macos-$target/Connect Hub.app/Contents/MacOS"
+            for component in connect-hub core/connect-hub-worker core/connect-hub-relay; do
+              lipo "$bundle/$component" -verify_arch "$macho"
+            done
+            echo "verified $target ($macho)"
           done
 
       - name: 上传 macOS 产物 (DMG 与便携包)
         uses: actions/upload-artifact@v4
         with:
-          name: connect-hub-macos-${{ matrix.arch }}
+          name: connect-hub-macos
           path: |
             connect-hub/build/connect-hub-macos-*.dmg
             connect-hub/build/connect-hub-macos-*.tar.gz

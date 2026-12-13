@@ -121,6 +121,11 @@ func (a *app) emptyState(c *ui.Context) {
 			if ui.Button(c, "导入同事分享").FontSize(11).Disabled(joinHint != "").Clicked() {
 				a.openRelayImport()
 			}
+			// 首次使用的人一定停在这个空状态：使用说明的入口放这里，一步就能点到，
+			// 不用先去设置页找，也不用启动时抢焦点弹浏览器。
+			if ui.Button(c, "使用说明").FontSize(11).Clicked() {
+				a.openQuickstart()
+			}
 		})
 		if joinHint != "" {
 			ui.Text(c, joinHint).FontSize(11).TextColor(t.Warning).Wrap().MaxWidth(460)

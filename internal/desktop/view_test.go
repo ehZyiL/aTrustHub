@@ -101,7 +101,7 @@ func TestEmptyView(t *testing.T) {
 	a := testApp(t)
 	tt := ui.NewTester(a.view, 1120, 800)
 	texts := strings.Join(tt.Texts(), "|")
-	for _, want := range []string{appName, "还没有接入点", "添加第一个接入点"} {
+	for _, want := range []string{appName, "还没有接入点", "添加第一个接入点", "使用说明"} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("view lacks %q; texts = %s", want, texts)
 		}

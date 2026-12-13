@@ -89,7 +89,9 @@ func (a *app) desktopAuthUpdateControls(c *ui.Context) {
 				a.openReleases()
 			}
 		})
-		ui.Text(c, "更新不需要登录，安装包由服务端签名。").
+		// 只留用户能行动的那半句：授权页把人挡在门外时，「不用先修好授权也能更新」
+		// 是他唯一的出路。签名机制是内部实现，用户拿它做不了任何决定。
+		ui.Text(c, "检查更新不需要登录。").
 			FontSize(10).TextColor(theme.TextMuted).Wrap()
 	})
 }

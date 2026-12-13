@@ -162,7 +162,20 @@ if command -v hdiutil >/dev/null 2>&1; then
   ln -s /Applications "$dmg_staging/Applications"
 
   rm -f "$dmg_out"
-  hdiutil create -volname "Connect Hub" -srcfolder "$dmg_staging" -ov -format UDZO "$dmg_out"
+  # hdiutil 在 CI 上偶发 `create failed - Resource busy`（上一个镜像的设备还没释放，
+  # 同一台 runner 连续打两个架构的 DMG 时更容易撞上）。重试几次比整条流水线重跑便宜。
+  attempt=1
+  until hdiutil create -volname "Connect Hub" -srcfolder "$dmg_staging" -ov -format UDZO "$dmg_out"; do
+    if (( attempt >= 3 )); then
+      printf 'hdiutil create 连续 %d 次失败：%s\n' "$attempt" "$dmg_out" >&2
+      rm -rf -- "$dmg_staging"
+      exit 1
+    fi
+    printf 'hdiutil create 第 %d 次失败，2 秒后重试\n' "$attempt" >&2
+    attempt=$((attempt + 1))
+    sleep 2
+    rm -f "$dmg_out"
+  done
   rm -rf -- "$dmg_staging"
   trap - EXIT
   printf 'Created DMG: %s\n' "$dmg_out"

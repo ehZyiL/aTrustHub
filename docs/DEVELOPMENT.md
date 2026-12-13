@@ -526,6 +526,15 @@ APK、收据与 `android-dependencies.json` 仍由 `scripts/buildtool` 与 `scri
 
 **两个坑**（都踩过）：
 
+**缓存卫生**：tag 作用域只保留最近 2 个版本，其余用脚本清掉（默认只预览）：
+
+```sh
+bash scripts/prune-ci-caches.sh          # 列出总量与建议删除项
+KEEP_TAGS=2 bash scripts/prune-ci-caches.sh --apply
+```
+
+发版走分支 dispatch（见 §8.6）时不会新增 tag 作用域，条目增长主要来自仍用 tag 推送的场景。
+
 1. `actions/cache` 的缓存是**按 ref 作用域**的。tag 发布落在 tag 作用域，与分支互相看不见，
    只能回落到**默认分支**的缓存。所以发布要吃到热缓存，默认分支上必须有过一次同样的构建
    （合并到 main 后 dispatch 一次即可）。tag 每次发布还会新建约 1.8GB 的条目，需要定期清理

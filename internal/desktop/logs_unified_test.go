@@ -17,10 +17,10 @@ func TestCaptureLogShortcutShowsRecordedFailure(t *testing.T) {
 	a := testApp(t)
 	const reason = "capture-regression: no online gateway"
 	a.captureRefuse(captureAppCapture, reason)
-	a.toast = ""
+	a.clearToasts()
 	a.openTUNLog()
 	if !a.settings.open || a.settings.section != settingLogs {
-		t.Fatalf("capture log shortcut did not open settings logs; toast=%q", a.toast)
+		t.Fatalf("capture log shortcut did not open settings logs; toast=%q", a.lastToast())
 	}
 	tester := ui.NewTester(a.view, 720, 520)
 	if !strings.Contains(strings.Join(tester.Texts(), "|"), reason) {

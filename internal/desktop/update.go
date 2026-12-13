@@ -242,10 +242,10 @@ func (a *app) clearUpdateInfo() {
 	apply()
 }
 
+// setUpdateToast 是更新链路的提示出口。checkForUpdate 跑在后台 goroutine，
+// 所以走 setToast 的队列，不再经 win.Update 投递（窗口没建好时会静默丢）。
 func (a *app) setUpdateToast(message string) {
-	if a.win != nil {
-		a.win.Update(func() { a.toast = message })
-	}
+	a.setToast(message)
 }
 
 // reportUpdateFailure 记录失败并决定要不要提示。这里的失败有三种：网络不通、

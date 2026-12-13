@@ -46,6 +46,7 @@ func (a *app) openSettings() {
 		section:               a.settings.section,
 		appearance:            appearanceLabel(a.savedAppearance()),
 		theme:                 a.savedTheme(),
+		zoom:                  zoomLabel(a.zoomPercent()),
 		quitOnClose:           s.QuitOnClose,
 		autoRestoreAppCapture: s.AutoRestoreAppCapture,
 		host:                  s.ListenHost,
@@ -125,6 +126,7 @@ func (a *app) saveSettings() {
 		cfg.Settings.HideDock = d.hideDock
 		cfg.Settings.Appearance = appearanceFromLabel(d.appearance)
 		cfg.Settings.Theme = d.theme
+		cfg.Settings.ZoomPercent = zoomFromLabel(d.zoom)
 		cfg.Settings.QuitOnClose = d.quitOnClose
 		cfg.Settings.SecretStore = secretStoreFromLabel(d.secretStore)
 		return cfg.Settings.Validate()
@@ -157,6 +159,7 @@ func (a *app) settingsDirty() bool {
 		strings.TrimSpace(d.interval) != strconv.Itoa(s.HealthIntervalSec) ||
 		appearanceFromLabel(d.appearance) != a.savedAppearance() ||
 		d.theme != a.savedTheme() ||
+		zoomFromLabel(d.zoom) != a.zoomPercent() ||
 		d.quitOnClose != s.QuitOnClose ||
 		routingFromLabel(d.routing) != s.Routing ||
 		d.aggregate != s.AggregateEnabled ||

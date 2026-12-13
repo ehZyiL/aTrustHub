@@ -1,6 +1,13 @@
 package desktop
 
-import "github.com/egoist/mygo/ui"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/model"
+)
 
 // 颜色模式：默认跟随系统，另外两档把窗口外观钉住。持久化在
 // Settings.Appearance 里（"system" / "light" / "dark"），设置页打开时
@@ -133,4 +140,74 @@ func (a *app) themeCards(c *ui.Context) {
 			})
 		}
 	})
+}
+
+// ---- 界面缩放 ----
+//
+// 各面板的字号是写死的（11px 占一半以上），缩放是用户唯一的整体放大手段：
+// 高分屏、视力不佳、系统字号调大时都得靠它。持久化在 Settings.ZoomPercent
+// 里，设置页打开时先用草稿值预览，改完立刻能看到效果。
+
+// zoomLabels 是设置页下拉的选项，顺序与 model.ZoomPercents 一致。
+func zoomLabels() []string {
+	labels := make([]string, len(model.ZoomPercents))
+	for i, percent := range model.ZoomPercents {
+		labels[i] = zoomLabel(percent)
+	}
+	return labels
+}
+
+func zoomLabel(percent int) string {
+	return fmt.Sprintf("%d%%", percent)
+}
+
+// zoomFromLabel 把下拉文案翻回百分比。配置里的值在加载时已被
+// model.Normalize 吸附到档位，所以认不出来的一律回落到默认值。
+func zoomFromLabel(label string) int {
+	trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(label), "%"))
+	percent, err := strconv.Atoi(trimmed)
+	if err != nil {
+		return model.DefaultZoomPercent
+	}
+	return model.NearestZoomPercent(percent)
+}
+
+// zoomPercentFactor 把配置里的百分比换成 SetZoom 的倍数：0 表示没选过，
+// 按 100 算。
+func zoomPercentFactor(percent int) float32 {
+	if percent <= 0 {
+		return 1
+	}
+	return float32(percent) / 100
+}
+
+// zoomPercent 返回配置里生效的百分比：0 表示没选过，按默认值算。
+func (a *app) zoomPercent() int {
+	if p := a.cfg.Settings.ZoomPercent; p > 0 {
+		return p
+	}
+	return model.DefaultZoomPercent
+}
+
+func (a *app) zoomFactor() float32 {
+	return zoomPercentFactor(a.zoomPercent())
+}
+
+// zoomPref 是这一帧生效的缩放：设置页打开时先按草稿画，改完立刻能看到效果。
+func (a *app) zoomPref() float32 {
+	if a.settings.open {
+		return zoomPercentFactor(zoomFromLabel(a.settings.zoom))
+	}
+	return a.zoomFactor()
+}
+
+// applyZoom 把缩放交给框架，只在变化时调用：每帧重设同一值没有意义，
+// 而且会白白触发一次框架侧的状态写入。
+func (a *app) applyZoom(c *ui.Context) {
+	z := a.zoomPref()
+	if z == a.zoomApplied {
+		return
+	}
+	c.SetZoom(z)
+	a.zoomApplied = z
 }

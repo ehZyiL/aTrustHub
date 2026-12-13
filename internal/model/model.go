@@ -388,6 +388,10 @@ type Settings struct {
 	// Theme is the colour family: "blue" (default), "green", or "purple".
 	// Each family ships a light and a dark version.
 	Theme string `json:"theme,omitempty"`
+	// ZoomPercent 是界面缩放百分比，0 表示默认 100。各面板的字号是写死的
+	// （11px 占一半以上），这是用户唯一的整体放大手段：高分屏、视力不佳或
+	// 系统字号调大时都得靠它。Normalize 把它夹在 Min/MaxZoomPercent 之间。
+	ZoomPercent int `json:"zoomPercent,omitempty"`
 	// QuitOnClose 为 true 时，点窗口关闭按钮彻底退出（仅 Windows 可见）；
 	// 否则关闭只是隐藏到托盘。
 	QuitOnClose bool `json:"quitOnClose,omitempty"`
@@ -441,9 +445,35 @@ const (
 	SecretStoreKeychain = "keychain"
 )
 
+// ZoomPercents 是界面缩放的可选档位，由小到大。设置页的下拉直接用它生成，
+// Normalize 把配置吸附到最近的一档：下拉只有几档，配置里留一个手改的 133
+// 会让设置页显示的值和实际生效的值对不上。
+var ZoomPercents = []int{90, 100, 110, 125, 150}
+
+// NearestZoomPercent 把 p 吸附到最近的档位。
+func NearestZoomPercent(p int) int {
+	best := ZoomPercents[0]
+	for _, cand := range ZoomPercents {
+		d, bd := cand-p, best-p
+		if d < 0 {
+			d = -d
+		}
+		if bd < 0 {
+			bd = -bd
+		}
+		if d < bd {
+			best = cand
+		}
+	}
+	return best
+}
+
 // CaptureMode values are the remembered 接管方式. They are persisted, so they
 // never carry UI copy: the labels may change without resetting the setting.
 const (
+	// 界面缩放的默认值。0 在配置里表示「没选过」，等同 DefaultZoomPercent。
+	DefaultZoomPercent = 100
+
 	CaptureModeOff    = "off"
 	CaptureModeSystem = "system"
 	CaptureModeTUN    = "tun"
@@ -576,7 +606,7 @@ func (s *Settings) Normalize() {
 	// 回到默认值，因为 omitempty 的 bool 分不出“没选”和“选了 false”。真实用户
 	// 不受影响：应用自己写出的配置总带着其它字段，不会命中这个早退分支。
 	if s.ListenHost == "" && s.AggregatePort == 0 && s.Routing == "" &&
-		s.HealthIntervalSec == 0 && !s.AggregateEnabled && !s.AutoReconnect && len(s.SharedExits) == 0 && len(s.RoutePolicies) == 0 && len(s.DNSBindings) == 0 && s.DialTimeoutMS == 0 && s.TotalTimeoutMS == 0 && s.CaptureMode == "" && !s.SimpleMode && !s.AutoRestoreAppCapture && !s.AutoCheckUpdate &&
+		s.HealthIntervalSec == 0 && !s.AggregateEnabled && !s.AutoReconnect && len(s.SharedExits) == 0 && len(s.RoutePolicies) == 0 && len(s.DNSBindings) == 0 && s.DialTimeoutMS == 0 && s.TotalTimeoutMS == 0 && s.CaptureMode == "" && !s.SimpleMode && !s.AutoRestoreAppCapture && !s.AutoCheckUpdate && s.ZoomPercent == 0 &&
 		!s.RelayClipboardDetection && s.LANShare.IsZero() {
 		*s = DefaultSettings()
 		return
@@ -615,6 +645,11 @@ func (s *Settings) Normalize() {
 	case "blue", "green", "purple":
 	default:
 		s.Theme = "blue"
+	}
+	// 缩放：0 保留为「没选过」（界面按 100 处理），其它值吸附到最近的档位。
+	// 手改坏的 0 或负数会吸附到最小档、过大吸附到最大档，顺带挡住溢出。
+	if s.ZoomPercent != 0 {
+		s.ZoomPercent = NearestZoomPercent(s.ZoomPercent)
 	}
 	// 接管方式只认四种 id；空值与脏值归到默认的系统代理，
 	// 否则一个手改坏的字段会静默把接管关掉。

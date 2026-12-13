@@ -24,6 +24,8 @@ type settingsDraft struct {
 	appearance string
 	// theme 是主题色系的草稿值（blue / green / purple）。
 	theme string
+	// zoom 是界面缩放下拉的草稿值（"110%" 这类文案）。
+	zoom string
 	// quitOnClose 是「关闭主窗口时退出程序」的草稿值（仅 Windows）。
 	quitOnClose bool
 	host        string
@@ -290,8 +292,15 @@ func (a *app) appearanceFields(c *ui.Context) {
 			a.applySettingsIfChanged()
 		}
 	})
+	ui.Field(c, "界面缩放", func() {
+		if ui.Select(c, &d.zoom, zoomLabels()).Width(160).Changed() {
+			a.applySettingsIfChanged()
+		}
+	})
 	a.themeCards(c)
 	ui.Text(c, "跟随系统时，窗口外观跟着操作系统的深浅设置变；浅色与深色会把外观固定下来。").
+		FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+	ui.Text(c, "界面缩放会把整个窗口的内容一起放大或缩小，高分屏或系统字号调大时用它。").
 		FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 }
 

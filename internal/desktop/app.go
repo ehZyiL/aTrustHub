@@ -134,9 +134,12 @@ type app struct {
 	// routingDraft is the status banner's select binding. It must live on the
 	// app: a local would give the widget a new address every frame.
 	routingDraft string
-	localLife    sync.Mutex
-	captureUI    platformCaptureSetup
-	dir          string
+	// zoomApplied 是上一帧交给框架的缩放倍数：只在配置变化时重设，
+	// 避免每帧都调一次 SetZoom。
+	zoomApplied float32
+	localLife   sync.Mutex
+	captureUI   platformCaptureSetup
+	dir         string
 	// keepAlive 记住每个隧道连续探测失败的次数。
 	keepAlive tunKeepAlive
 	icon      ui.ImageSource
@@ -247,7 +250,14 @@ type app struct {
 	// deleting is the ID whose deletion the app asks about.
 	deleting string
 
-	toast   string
+	// toast 是 UI 线程直接写的单值提示（面板内操作给的一次性反馈，历史写法）。
+	// 每帧由 drainToasts 取走交给框架的 toast 队列，所以它只活一帧。
+	toast string
+	// toastMu / toasts 是任意线程都能写的提示队列：setToast 可能来自 TUN 启动、
+	// 系统代理回写、日志回调。单个字段会被后一条覆盖（间隔小于一帧时前一条
+	// 根本没被显示过），也会与 UI 线程撕裂读。
+	toastMu sync.Mutex
+	toasts  []toastNotice
 	logFile *os.File
 	// renderPanic 记录最近一次渲染崩溃的消息。非空时 renderView 改画降级页：
 	// 立即模式整棵树都在一帧里重建，任何 nil 解引用都会 panic 主线程，

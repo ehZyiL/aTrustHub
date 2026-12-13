@@ -190,17 +190,11 @@ func (a *app) rememberTunIntent(id string) {
 	a.persistTunState(true, id)
 }
 
-// setToast 是后台 goroutine 的提示入口：界面提示只能在 UI 线程写，
-// 没有窗口（单测、退出后）时直接写字段。
+// setToast 是任意线程都能调用的提示入口：消息进队列，由主线程的
+// drainToasts 交给框架的 toast 队列。原先走 win.Update 投递，窗口未创建
+// 或 post 失败时会静默丢消息；队列没有这个前提。
 func (a *app) setToast(message string) {
-	if message == "" {
-		return
-	}
-	if a.win == nil || a.win.IsDestroyed() {
-		a.toast = message
-		return
-	}
-	a.win.Update(func() { a.toast = message })
+	a.pushToast(message)
 }
 
 // logHiddenCaptureModes 写下哪些档位被隐藏、为什么。只看「平台/配置做不到」这一层：

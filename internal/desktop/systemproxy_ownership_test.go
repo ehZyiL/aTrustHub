@@ -80,8 +80,8 @@ func TestExternalProxyReplacementReleasesStaleSwitchAndPreservesSettings(t *test
 					t.Fatalf("释放日志没有带上实测值：%q", logged)
 				}
 				// 代理由开变关，用户在首屏就能看到原因，不用去翻设置页的日志。
-				if !strings.Contains(a.toast, "停止管理") || !strings.Contains(a.toast, "socks=127.0.0.1:7890") {
-					t.Fatalf("释放时应当弹出提示并带上实测值，实际 %q", a.toast)
+				if !strings.Contains(a.lastToast(), "停止管理") || !strings.Contains(a.lastToast(), "socks=127.0.0.1:7890") {
+					t.Fatalf("释放时应当弹出提示并带上实测值，实际 %q", a.lastToast())
 				}
 			}
 		})

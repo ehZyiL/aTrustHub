@@ -125,8 +125,8 @@ func TestCaptureMenuPromptsForUnreadyMode(t *testing.T) {
 	if a.tunOn.Load() || a.tunWanted.Load() {
 		t.Fatalf("前置不足时不该进入 TUN 状态，tunOn=%v tunWanted=%v", a.tunOn.Load(), a.tunWanted.Load())
 	}
-	if !strings.Contains(a.toast, "aTrust") {
-		t.Errorf("预期提示缺少在线 aTrust 接入点，实际 toast=%q", a.toast)
+	if !strings.Contains(a.lastToast(), "aTrust") {
+		t.Errorf("预期提示缺少在线 aTrust 接入点，实际 toast=%q", a.lastToast())
 	}
 }
 
@@ -227,7 +227,7 @@ func TestCaptureRefusalKeepsCurrentMode(t *testing.T) {
 	if got := a.captureMode(); got != captureSystem {
 		t.Errorf("切换失败后接管方式应当仍为 %q，实际 %q", captureSystem, got)
 	}
-	if a.toast == "" {
+	if a.lastToast() == "" {
 		t.Error("切换失败应当给出原因")
 	}
 	if got := a.store.Config().Settings.CaptureMode; got != model.CaptureModeOff {

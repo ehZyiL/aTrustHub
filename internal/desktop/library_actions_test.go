@@ -53,8 +53,8 @@ func TestHistorySaveFailureDoesNotRelaunchBrowser(t *testing.T) {
 	if err := a.launchWebsite("门户", "https://portal.test/", a.cfg.Points[0].ID, "", func() error { launches++; return nil }); err != nil {
 		t.Fatal("successful launch became a launch failure", err)
 	}
-	if launches != 1 || !strings.Contains(a.toast, "已打开，但最近记录未保存") || len(a.librarySnapshot().Local.Recents) != 0 {
-		t.Fatal("save failure caused retry or false history", a.toast)
+	if launches != 1 || !strings.Contains(a.lastToast(), "已打开，但最近记录未保存") || len(a.librarySnapshot().Local.Recents) != 0 {
+		t.Fatal("save failure caused retry or false history", a.lastToast())
 	}
 }
 

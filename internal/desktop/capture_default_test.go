@@ -94,8 +94,8 @@ func TestEnableSystemProxyByDefaultKeepsForeignProxy(t *testing.T) {
 		t.Errorf("原因日志没有带上实测值，实际 %q", logged)
 	}
 	// 同一个原因也要弹到界面上：用户此刻看的是首屏，不会去开设置页的日志。
-	if !strings.Contains(a.toast, "socks=127.0.0.1:7890") || !strings.Contains(a.toast, "未自动接管") {
-		t.Errorf("应当弹出提示并带上实测值，实际 %q", a.toast)
+	if !strings.Contains(a.lastToast(), "socks=127.0.0.1:7890") || !strings.Contains(a.lastToast(), "未自动接管") {
+		t.Errorf("应当弹出提示并带上实测值，实际 %q", a.lastToast())
 	}
 }
 
@@ -114,8 +114,8 @@ func TestEnableSystemProxyByDefaultReportsFailure(t *testing.T) {
 	if logged := tailLog(a.bus.Tail(5)); !strings.Contains(logged, "自动开启系统代理失败") {
 		t.Errorf("应当记一条失败原因，实际 %q", logged)
 	}
-	if !strings.Contains(a.toast, "自动开启系统代理失败") {
-		t.Errorf("失败也要弹提示，否则用户以为已经接管，实际 %q", a.toast)
+	if !strings.Contains(a.lastToast(), "自动开启系统代理失败") {
+		t.Errorf("失败也要弹提示，否则用户以为已经接管，实际 %q", a.lastToast())
 	}
 }
 
@@ -278,8 +278,8 @@ func TestMaybeRestoreCaptureModeNoticesAppCaptureNotRestored(t *testing.T) {
 	if calls != 0 {
 		t.Fatalf("应用接管不该被写成系统代理，实际写了 %d 次", calls)
 	}
-	if !strings.Contains(a.toast, "应用接管") || !strings.Contains(a.toast, "勾选") {
-		t.Errorf("应当提示「勾选自动恢复」，实际 toast=%q", a.toast)
+	if !strings.Contains(a.lastToast(), "应用接管") || !strings.Contains(a.lastToast(), "勾选") {
+		t.Errorf("应当提示「勾选自动恢复」，实际 toast=%q", a.lastToast())
 	}
 	if got := tailLog(a.bus.Tail(5)); !strings.Contains(got, "自动恢复应用接管") {
 		t.Errorf("提示也要进运行日志，实际 %q", got)
@@ -308,12 +308,12 @@ func TestMaybeRestoreCaptureModeExplainsUnsupportedAutoRestore(t *testing.T) {
 
 	a.maybeRestoreCaptureMode()
 
-	if strings.Contains(a.toast, "勾选") {
-		t.Errorf("本平台没有这个开关，不能让人去勾选，实际 toast=%q", a.toast)
+	if strings.Contains(a.lastToast(), "勾选") {
+		t.Errorf("本平台没有这个开关，不能让人去勾选，实际 toast=%q", a.lastToast())
 	}
 	for _, want := range []string{"应用接管", "需要管理员授权", "重新选"} {
-		if !strings.Contains(a.toast, want) {
-			t.Errorf("提示缺少 %q，实际 toast=%q", want, a.toast)
+		if !strings.Contains(a.lastToast(), want) {
+			t.Errorf("提示缺少 %q，实际 toast=%q", want, a.lastToast())
 		}
 	}
 	if got := tailLog(a.bus.Tail(5)); !strings.Contains(got, "本平台不支持自动恢复") {
@@ -339,8 +339,8 @@ func TestMaybeRestoreCaptureModeStaysQuietWhenAppRestoreEnabled(t *testing.T) {
 
 	a.maybeRestoreCaptureMode()
 
-	if a.toast != "" {
-		t.Errorf("勾选了自动恢复就不该提示，实际 toast=%q", a.toast)
+	if a.lastToast() != "" {
+		t.Errorf("勾选了自动恢复就不该提示，实际 toast=%q", a.lastToast())
 	}
 	if got := tailLog(a.bus.Tail(5)); strings.Contains(got, "本次不自动接管") {
 		t.Errorf("不该记「不自动接管」，实际 %q", got)
@@ -358,8 +358,8 @@ func TestMaybeRestoreCaptureModeNoAppNoticeForSystem(t *testing.T) {
 	}
 	a.cfg = a.store.Config()
 	a.maybeRestoreCaptureMode()
-	if strings.Contains(a.toast, "应用接管") {
-		t.Errorf("系统代理档位不该提应用接管，实际 toast=%q", a.toast)
+	if strings.Contains(a.lastToast(), "应用接管") {
+		t.Errorf("系统代理档位不该提应用接管，实际 toast=%q", a.lastToast())
 	}
 }
 

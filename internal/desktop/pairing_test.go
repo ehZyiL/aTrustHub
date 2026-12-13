@@ -148,7 +148,7 @@ func TestPairClaimUIReceiptCompletesAndStartsConnection(t *testing.T) {
 		a.drainPairImport()
 		time.Sleep(time.Millisecond)
 	}
-	if a.relayImport.open || a.relayImport.err != "" || !strings.Contains(a.toast, "正在连接") {
+	if a.relayImport.open || a.relayImport.err != "" || !strings.Contains(a.lastToast(), "正在连接") {
 		t.Fatal("claim did not close dialog and initiate connection", a.relayImport.err)
 	}
 	cfg := a.store.Config()
@@ -181,8 +181,8 @@ func TestPairCancelledClaimCannotFinishNewTab(t *testing.T) {
 				t.Fatal("ack did not complete")
 			}
 			a.drainPairImport()
-			if !a.relayImport.open || a.relayImport.tab != 1 || a.toast != "" || a.relayImport.err != "" {
-				t.Fatalf("cancelled claim changed current UI: open=%v toast=%q err=%q", a.relayImport.open, a.toast, a.relayImport.err)
+			if !a.relayImport.open || a.relayImport.tab != 1 || a.lastToast() != "" || a.relayImport.err != "" {
+				t.Fatalf("cancelled claim changed current UI: open=%v toast=%q err=%q", a.relayImport.open, a.lastToast(), a.relayImport.err)
 			}
 			cfg := a.store.Config()
 			if p := cfg.Find(id); p == nil || !p.Relay.PairingUnconfirmed {
@@ -220,7 +220,7 @@ func TestPairCancelledClaimCannotAffectReopenedOrNewAttempt(t *testing.T) {
 				waitPairUI(t, a, func() bool { return len(ack) == 1 })
 				a.drainPairImport()
 				wrongAttempt := current != nil && a.relayImport.pairAttempt != current || current == nil && a.relayImport.pairAttempt != nil
-				if !a.relayImport.open || a.toast != "" || a.relayImport.err != "current-dialog" || wrongAttempt {
+				if !a.relayImport.open || a.lastToast() != "" || a.relayImport.err != "current-dialog" || wrongAttempt {
 					t.Fatal("old receipt affected reopened dialog")
 				}
 				cfg := a.store.Config()

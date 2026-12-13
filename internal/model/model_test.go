@@ -94,3 +94,36 @@ func TestNormalizeDefaultsToPassword(t *testing.T) {
 		t.Fatalf("auth mode = %q, want psw", p.AuthMode)
 	}
 }
+
+// 缩放值可能来自手改的配置：Normalize 要把它吸附到档位。0 例外，它表示
+// 「没选过」，必须原样保留，否则默认值会被写进配置。
+func TestSettingsNormalizeSnapsZoom(t *testing.T) {
+	cases := []struct {
+		in, want int
+		why      string
+	}{
+		{0, 0, "没选过要保留 0"},
+		{100, 100, "档位内的值不动"},
+		{133, 125, "吸附到最近档，而不是夹紧"},
+		{10, 90, "过小吸附到最小档"},
+		{400, 150, "过大吸附到最大档"},
+	}
+	for _, tc := range cases {
+		s := DefaultSettings()
+		s.ZoomPercent = tc.in
+		s.Normalize()
+		if s.ZoomPercent != tc.want {
+			t.Errorf("%s：Normalize(%d) = %d，want %d", tc.why, tc.in, s.ZoomPercent, tc.want)
+		}
+	}
+}
+
+// 只设了缩放、其它字段全是零值的最小配置不能被当成「没做过选择」重置。
+func TestSettingsNormalizeKeepsZoomOnlyConfig(t *testing.T) {
+	var s Settings
+	s.ZoomPercent = 125
+	s.Normalize()
+	if s.ZoomPercent != 125 {
+		t.Fatalf("zoom = %d，want 125（早退分支把它吃掉了）", s.ZoomPercent)
+	}
+}

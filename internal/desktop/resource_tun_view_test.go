@@ -35,8 +35,8 @@ func TestSystemTUNControlVisibleForEasyConnectAndSeparateFromLegacy(t *testing.T
 	if a.tunOn.Load() || a.tunWanted.Load() {
 		t.Fatal("new capture enabled legacy handoff")
 	}
-	if !strings.Contains(a.toast, "没有在线接入点") {
-		t.Fatalf("无在线网关时应当说明原因，实际 toast=%q", a.toast)
+	if !strings.Contains(a.lastToast(), "没有在线接入点") {
+		t.Fatalf("无在线网关时应当说明原因，实际 toast=%q", a.lastToast())
 	}
 	if a.resourceTUN.View().Running {
 		t.Fatal("被拒绝的切换不应启动接管")

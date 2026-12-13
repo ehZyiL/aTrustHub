@@ -92,7 +92,7 @@ func TestLocalAppSavedAndGatewayDisconnectStopsForward(t *testing.T) {
 	a.startLocalApp(id)
 	v := a.local.View(id)
 	if !v.Running {
-		t.Fatalf("start failed: %s", a.toast)
+		t.Fatalf("start failed: %s", a.lastToast())
 	}
 	c, err := net.DialTimeout("tcp4", v.LocalAddress, time.Second)
 	if err != nil {

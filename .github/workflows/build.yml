@@ -21,6 +21,12 @@ on:
 permissions:
   contents: write
 
+# 同一分支重推时取消旧 run，避免两个 run 抢同一份 cache 写权限；
+# 标签发布例外：取消一个已经开始的发布只会留下半个 Release。
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 env:
   GOFLAGS: -mod=readonly
   GOWORK: "off"
@@ -31,6 +37,7 @@ jobs:
   build-windows:
     name: 构建 Windows 便携包 (amd64)
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - name: 检出 Connect Hub (主仓库)
         uses: actions/checkout@v4
@@ -132,6 +139,7 @@ jobs:
   build-linux:
     name: 构建 Linux 便携包 (amd64)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: 检出 Connect Hub (主仓库)
         uses: actions/checkout@v4
@@ -216,6 +224,7 @@ jobs:
 
   build-android:
     name: 构建 Android APK (arm64)
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -265,6 +274,8 @@ jobs:
         with:
           path: |
             ~/.gradle/caches/modules-2
+            # 任务输出缓存：lint/compile 的复用全靠它，缺了 --build-cache 就是空转。
+            ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper/dists
             # Robolectric 运行时从 Maven 现拉 android-all jar，镜像抖动会让
             # :app:testDebugUnitTest 直接失败（真实发生过），一并缓存。
@@ -354,6 +365,7 @@ jobs:
   build-macos:
     name: 构建 macOS 应用程序 (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -436,6 +448,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release)
     needs: [build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       # 正文优先用仓库里的 docs/releases/<tag>.md：发布者的 PAT 通常没有 Release
       # 写权限，而 CI 的 GITHUB_TOKEN 有；把文案放进仓库还能走评审。

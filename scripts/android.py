@@ -134,7 +134,10 @@ def stream(arguments, env):
 
 def gradle(tasks, args, env, attempts=GRADLE_ATTEMPTS, sleep=time.sleep):
     wrapper = ROOT / "android" / ("gradlew.bat" if os.name == "nt" else "gradlew")
-    command = [wrapper, "-p", ROOT / "android", *tasks, "--no-daemon", "--console=plain"]
+    # --build-cache 让 lint/compile 这类重复任务在 CI 上直接复用上次输出；
+    # --parallel 对单模块 app 影响很小，但配缓存一起开没有副作用。
+    command = [wrapper, "-p", ROOT / "android", *tasks, "--no-daemon", "--console=plain",
+               "--build-cache", "--parallel"]
     if args.development:
         command.append("-PdevelopmentNative=true")
     status, output = 0, ""
@@ -287,7 +290,13 @@ def main():
             backup(command)
         tasks = [":app:probeReceipt" if value == "debug" else ":app:releaseReceipt" for value in variants]
         if args.action in ("test", "device-test"):
-            tasks.extend((":app:testDebugUnitTest", ":app:assembleDebugAndroidTest"))
+            tasks.append(":app:testDebugUnitTest")
+            # instrumentation 源码必须能编译；只有真要上真机时才打包那个 APK，
+            # 发布流水线从不跑 instrumentation，别为它付打包成本。
+            tasks.append(":app:compileDebugAndroidTestKotlin")
+            if args.action == "device-test":
+                tasks.append(":app:assembleDebugAndroidTest")
+            # debug 与 release 是两个构建类型，lint 命中面不同，两个都跑。
             tasks.extend(f":app:lint{value.title()}" for value in variants)
         gradle(tasks, args, env)
     for variant in variants:

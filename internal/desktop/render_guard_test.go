@@ -122,3 +122,23 @@ func TestRenderPanicFromFallbackDoesNotRepaint(t *testing.T) {
 		t.Fatalf("降级页自身崩溃后不该补帧：draws %d → %d", drawsBefore, drawsAfter)
 	}
 }
+
+// 降级页也要遵循用户缩放。用户调大字号就是为了看得清，偏偏在界面已经出
+// 问题、最需要看清的时候退回 100% 说不过去。applyZoom 挪回 a.view 内部
+// 会让这条红。
+func TestRenderFallbackKeepsZoom(t *testing.T) {
+	a := testApp(t)
+	a.cfg.Settings.ZoomPercent = 150
+	msg := "boom: deterministic"
+	a.renderPanic.Store(&msg)
+
+	var seen float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.renderView(c)
+		seen = c.Zoom()
+	}, 900, 600)
+	tt.Frame()
+	if seen != 1.5 {
+		t.Fatalf("降级页这一帧的缩放 = %v，want 1.5", seen)
+	}
+}

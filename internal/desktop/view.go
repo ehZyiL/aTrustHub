@@ -49,7 +49,6 @@ func (a *app) view(c *ui.Context) {
 	// 原型是暗色启动台，但颜色模式由设置里的偏好决定：
 	// 跟随系统时听系统的，浅色 / 深色则把外观固定下来。
 	c.SetTheme(a.appearanceTheme(c.Theme().Dark))
-	a.applyZoom(c)
 	t := c.Theme()
 	a.drainToasts(c)
 	if !a.desktopBusinessAllowed() {

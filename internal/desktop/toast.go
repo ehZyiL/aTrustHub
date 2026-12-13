@@ -55,7 +55,10 @@ func (a *app) pushToast(message string) {
 	}
 	a.toasts = append(a.toasts, toastNotice{message: message, at: time.Now()})
 	a.toastMu.Unlock()
-	a.invalidate()
+	// 用合并入口而不是 requestNow：提示不要求「点完立刻出结果」的即时性，
+	// 而错误风暴时每秒可能有几十条不同文案，逐条立即重绘会把帧预算吃光。
+	// 与 onLogEvent 走同一个 33ms 合并窗口。
+	a.invalidateCoalesced()
 }
 
 // takeToastNotices 取走所有待显示的提示，并丢掉过期的。它不碰 UI，

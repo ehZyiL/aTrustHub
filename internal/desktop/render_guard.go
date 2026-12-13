@@ -28,6 +28,9 @@ func (a *app) renderView(c *ui.Context) {
 			a.noteRenderPanic(r)
 		}
 	}()
+	// 缩放放在这里而不是 a.view 里：降级页不走 a.view，放在里面会让它
+	// 按 100% 画——用户设了 150% 就是为了看得清，偏偏在需要看清的时候失效。
+	a.applyZoom(c)
 	if msg := a.currentRenderPanic(); msg != "" {
 		a.renderFallback = true
 		a.renderPanicPage(c, msg)

@@ -184,6 +184,16 @@ jobs:
           go test ./internal/vpn ./internal/workeripc ./internal/desktop ./internal/cleanup/client ./internal/localapps/takeover ./scripts/buildtool ./tests/e2e
           go -C third_party/zju-connect test ./...
 
+      - name: 交叉编译检查（Windows / macOS）
+        shell: bash
+        run: |
+          cd connect-hub
+          # 桌面主程序三平台一起编译，而 internal/capture 这类包只有 _linux 文件。
+          # 把 Linux-only 的符号引进跨平台文件，本机 go build 看不出来，换 GOOS 才行
+          # （0.3.7 之前就发生过一次：Windows 与 macOS 两个 job 一起挂在打包步）。
+          GOOS=windows GOARCH=amd64 go build ./internal/desktop ./cmd/connect-hub ./cmd/app-helper ./cmd/app-relay
+          GOOS=darwin GOARCH=arm64 go build ./internal/desktop ./cmd/connect-hub
+
       - name: 校验代码格式（gofmt）
         shell: bash
         run: |

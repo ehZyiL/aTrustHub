@@ -234,6 +234,20 @@ type app struct {
 
 	toast   string
 	logFile *os.File
+	// renderPanic 记录最近一次渲染崩溃的消息。非空时 renderView 改画降级页：
+	// 立即模式整棵树都在一帧里重建，任何 nil 解引用都会 panic 主线程，
+	// 而 Go 里未 recover 的 panic 直接结束进程。容错装在这个唯一汇聚点上，
+	// 一次 recover 兜住整帧，比给二十个面板逐个加判断可靠。
+	renderPanic atomic.Pointer[string]
+	// renderPanicCount 是连续崩溃次数：每成功重建一帧就归零。它区分
+	// 「偶发一次」和「某个状态坏了、每帧必崩」——后者重试只会闪回，
+	// 降级页要把出口换成日志目录。
+	renderPanicCount atomic.Int32
+	// renderFallback 标记这一帧正在画降级页。recover 现在覆盖降级页本身，
+	// 所以 noteRenderPanic 需要区分「a.view 崩了」和「降级页自己也崩了」：
+	// 后者若还补帧，就是「崩 → 补帧 → 又画降级页 → 又崩」的死循环烧 CPU。
+	// 只由主线程读写。
+	renderFallback bool
 
 	// tab is 0 for the access points and 1 for the application workbench.
 	tab int

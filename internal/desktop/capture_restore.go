@@ -72,7 +72,7 @@ func (a *app) guardSystemProxy() {
 	// releaseLostSystemProxy，不会走到这里，所以不会被反复抢回去。
 	a.captureRestored = false
 	a.tunLogf("统一入口已停止监听，已自动关闭系统代理以恢复网络")
-	a.toast = "统一入口已停止，已自动关闭系统代理"
+	a.setToast("统一入口已停止，已自动关闭系统代理")
 	a.invalidate()
 }
 

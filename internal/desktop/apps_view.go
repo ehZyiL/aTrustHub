@@ -353,12 +353,32 @@ func (a *app) testAppConnectivity(app vpn.App) {
 	a.appTestMsg = fmt.Sprintf("正在测试 %d 个 IP…", len(jobs))
 	a.invalidate()
 	go func() {
+		// 检查是后台动作，但「正在测试」标志只在正常路径复位。
+		// 任一 worker panic 都会结束整个进程；两处都兜住，
+		// 保证按钮不会永久禁用，也不会把窗口带走。
+		defer func() {
+			if r := recover(); r != nil {
+				body := fmt.Sprintf("检查服务时发生内部错误：%v", r)
+				a.appLogf("应用检查崩溃：%v", r)
+				if a.win != nil {
+					a.win.Update(func() {
+						a.appTesting = false
+						a.appTestMsg = body
+					})
+				}
+			}
+		}()
 		lines := make([]string, len(jobs))
 		var wg sync.WaitGroup
 		for i, j := range jobs {
 			wg.Add(1)
 			go func(i int, j hostJob) {
 				defer wg.Done()
+				defer func() {
+					if r := recover(); r != nil {
+						lines[i] = fmt.Sprintf("内部错误：%v", r)
+					}
+				}()
 				lines[i] = a.probeHostText(id, j.host, j.ports)
 			}(i, j)
 		}

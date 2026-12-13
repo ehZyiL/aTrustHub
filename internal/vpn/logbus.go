@@ -26,6 +26,9 @@ type LogBus struct {
 	lines  []LogEntry
 	notify func()
 	sink   io.Writer
+	// sinkMu 串行化文件写，但不参与 b.mu：日志密集时不能让 UI 的 Tail()
+	// 排在磁盘 IO 后面。
+	sinkMu sync.Mutex
 }
 
 // NewLogBus returns a bus that keeps the last limit lines.
@@ -55,24 +58,55 @@ func (b *LogBus) SetSink(w io.Writer) {
 // Add appends one line per line of format.
 func (b *LogBus) Add(source, format string) {
 	at := time.Now()
+	var pending []LogEntry
 	b.mu.Lock()
+	// 先读 sink：没有日志文件时不必为每行攒一份待写副本。
+	// Add 是热路径，日志密集时这份无用分配会跟着放大。
+	sink := b.sink
 	for _, line := range strings.Split(strings.TrimRight(format, "\n"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		b.lines = append(b.lines, LogEntry{At: at, Source: source, Line: line})
-		if b.sink != nil {
-			_, _ = fmt.Fprintf(b.sink, "%s [%s] %s\n", at.Format("2006-01-02 15:04:05"), source, line)
+		entry := LogEntry{At: at, Source: source, Line: line}
+		b.lines = append(b.lines, entry)
+		if sink != nil {
+			pending = append(pending, entry)
 		}
 	}
 	if over := len(b.lines) - b.limit; over > 0 {
-		b.lines = append([]LogEntry(nil), b.lines[over:]...)
+		// 原地前移，避免为每条日志分配一个新切片。
+		n := copy(b.lines, b.lines[over:])
+		// 尾部残留的 LogEntry 仍握着 Route 指针：不清零会让已淘汰的
+		// RouteEvent 一直挂在底层数组上，GC 永远收不到。
+		clear(b.lines[n:])
+		b.lines = b.lines[:n]
 	}
 	notify := b.notify
 	b.mu.Unlock()
+	// 文件写放到锁外：日志最密的时候（连接重试、TLS 失败每秒几十条）
+	// 正是界面最需要响应的时候，持锁做 IO 会把每帧的 Tail() 一起拖住。
+	b.writeSink(sink, pending)
 	if notify != nil {
 		notify()
+	}
+}
+
+// writeSink 在锁外串行写日志文件：既不占 b.mu，也不会让并发 Add 交错半行。
+//
+// 代价是放弃了一条旧保证：跨 goroutine 的两次 Add 之间，文件行序可能与
+// 内存行序不一致（谁先抢到 sinkMu 谁先写），而旧实现持 b.mu 写，文件序
+// 恒等于内存序。这里认为可以接受——内存序本身也只是「抢锁顺序」，不代表
+// 真实因果；每行自带秒级时间戳，排障按时间读即可。单次 Add 内部的多行
+// 仍然连续，因为整批在同一次 sinkMu 持有内写完。
+func (b *LogBus) writeSink(sink io.Writer, entries []LogEntry) {
+	if sink == nil || len(entries) == 0 {
+		return
+	}
+	b.sinkMu.Lock()
+	defer b.sinkMu.Unlock()
+	for _, e := range entries {
+		_, _ = fmt.Fprintf(sink, "%s [%s] %s\n", e.At.Format("2006-01-02 15:04:05"), e.Source, e.Line)
 	}
 }
 
@@ -108,12 +142,14 @@ func (b *LogBus) upsert(source, line string, event *RouteEvent) {
 		copy(b.lines, b.lines[1:])
 		b.lines[len(b.lines)-1] = entry
 	}
-	// Only a first sighting goes to the file; repeats just refresh the panel.
-	if b.sink != nil && !replaced {
-		_, _ = fmt.Fprintf(b.sink, "%s [%s] %s\n", at.Format("2006-01-02 15:04:05"), source, line)
-	}
+	sink := b.sink
 	notify := b.notify
 	b.mu.Unlock()
+	// Only a first sighting goes to the file; repeats just refresh the panel.
+	// sink 为空时连这个单元素切片都不构造。
+	if !replaced && sink != nil {
+		b.writeSink(sink, []LogEntry{entry})
+	}
 	if notify != nil {
 		notify()
 	}
@@ -128,7 +164,10 @@ func (b *LogBus) Drop(source, line string) {
 	b.mu.Lock()
 	for i := range b.lines {
 		if b.lines[i].Source == source && b.lines[i].Line == line {
-			b.lines = append(b.lines[:i], b.lines[i+1:]...)
+			// 与 Add 同理：原地前移后尾部会留一份重复引用，必须清零。
+			n := copy(b.lines[i:], b.lines[i+1:])
+			clear(b.lines[i+n:])
+			b.lines = b.lines[:i+n]
 			break
 		}
 	}

@@ -208,13 +208,13 @@ func (a *app) startGlobalTUN(id string) {
 		}
 	}()
 	if online, _, _ := a.mgr.Counts(); online == 0 {
-		a.toast = "没有在线接入点，先登录再开 TUN"
+		a.setToast("没有在线接入点，先登录再开 TUN")
 		a.tunLogf("startGlobalTUN: 无在线接入点")
 		return
 	}
 	helper, tried := multitunPath()
 	if _, err := os.Stat(helper); err != nil {
-		a.toast = "找不到 TUN 组件：" + helper
+		a.setToast("找不到 TUN 组件：" + helper)
 		a.tunLogf("startGlobalTUN: 找不到 helper，已尝试：%s", tried)
 		return
 	}
@@ -226,12 +226,12 @@ func (a *app) startGlobalTUN(id string) {
 
 	cfg, err := a.tunConfigFor()
 	if err != nil {
-		a.toast = err.Error()
+		a.setToast(err.Error())
 		a.tunLogf("startGlobalTUN: %v", err)
 		return
 	}
 	if len(cfg.Points) == 0 {
-		a.toast = "没有可用的登录会话，请重新登录一次"
+		a.setToast("没有可用的登录会话，请重新登录一次")
 		a.tunLogf("startGlobalTUN: 无可恢复会话")
 		return
 	}
@@ -242,7 +242,7 @@ func (a *app) startGlobalTUN(id string) {
 	cfgPath := filepath.Join(a.dir, "tun-config.json")
 	rawCfg, _ := json.MarshalIndent(cfg, "", "  ")
 	if err := os.WriteFile(cfgPath, rawCfg, 0o600); err != nil {
-		a.toast = "写 TUN 配置失败：" + err.Error()
+		a.setToast("写 TUN 配置失败：" + err.Error())
 		return
 	}
 	a.tunLogf("startGlobalTUN: %d 个接入点，配置 %s", len(cfg.Points), cfgPath)
@@ -285,7 +285,7 @@ func (a *app) startGlobalTUN(id string) {
 		startErr = startHelperElevated(helper, args, launchPath)
 	}
 	if startErr != nil {
-		a.toast = "开启全局 TUN 失败：" + startErr.Error()
+		a.setToast("开启全局 TUN 失败：" + startErr.Error())
 		a.tunLogf("startGlobalTUN: 启动失败: %v", startErr)
 		return
 	}

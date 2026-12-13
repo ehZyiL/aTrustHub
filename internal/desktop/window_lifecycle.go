@@ -216,7 +216,7 @@ func (a *app) createWindow() {
 		MinHeight:       520,
 		StateKey:        "main",
 		BackgroundColor: "light-dark(#f7f7f9, #17181a)",
-		Content:         ui.View(a.view),
+		Content:         ui.View(a.renderView),
 		AutoHideMenuBar: true,
 	})
 	if iconBytes := loadAppIconPNG(); len(iconBytes) > 0 {

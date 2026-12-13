@@ -198,7 +198,7 @@ jobs:
 
       - name: 使用缓存的 Go 构建缓存
         shell: bash
-        run: echo "GOCACHE=${{{ runner.temp }}}/gocache" >> "$GITHUB_ENV"
+        run: echo "GOCACHE=${{ runner.temp }}/gocache" >> "$GITHUB_ENV"
 
       - name: 校验 worker IPC 协议与 worker 源码一致
         shell: bash
@@ -320,7 +320,7 @@ jobs:
 
       - name: 使用缓存的 Go 构建缓存
         shell: bash
-        run: echo "GOCACHE=${{{ runner.temp }}}/gocache" >> "$GITHUB_ENV"
+        run: echo "GOCACHE=${{ runner.temp }}/gocache" >> "$GITHUB_ENV"
 
       - name: 缓存 Gradle 分发与依赖
         uses: actions/cache@v4

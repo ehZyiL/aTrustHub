@@ -71,12 +71,14 @@ func settingsTabs() []settingsTab {
 		{settingGeneral, "通用"},
 		{settingNetwork, "网络与接管"},
 		{settingLogs, "日志"},
-		{settingAbout, "关于"},
+		{settingBackup, "备份"},
 	}
 	if supportsCleanup() {
 		tabs = append(tabs, settingsTab{settingMaintenance, "维护"})
 	}
-	return append(tabs, settingsTab{settingBackup, "备份"})
+	// 「关于」按惯例收在最后：它是版本、数据目录、退出这类信息与收尾动作，
+	// 不该夹在会用到的功能中间。
+	return append(tabs, settingsTab{settingAbout, "关于"})
 }
 
 // settingsPage 是整页设置：顶部切换分区，改动即时生效。

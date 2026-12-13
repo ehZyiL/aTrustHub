@@ -70,9 +70,20 @@ func TestSettingsTabsKeepSectionIDsAligned(t *testing.T) {
 			t.Fatalf("非 Windows 不该出现维护分区：%+v", tabs)
 		}
 	}
-	// 最后一个是备份，且下标与 id 不是恒等关系（这正是原来的 bug 来源）。
-	if tabs[len(tabs)-1].id != settingBackup {
-		t.Fatalf("备份应在最后：%+v", tabs)
+	// 「关于」按惯例收在最后，备份排在它前面（下标与 id 不是恒等关系，
+	// 这正是当初 Linux 上「备份」点进清理页的来源）。
+	last := tabs[len(tabs)-1]
+	if last.id != settingAbout || last.label != "关于" {
+		t.Fatalf("「关于」应在最后：%+v", tabs)
+	}
+	backupIndex := -1
+	for i, tab := range tabs {
+		if tab.id == settingBackup {
+			backupIndex = i
+		}
+	}
+	if backupIndex < 0 || backupIndex >= len(tabs)-1 {
+		t.Fatalf("备份应在「关于」之前：%+v", tabs)
 	}
 }
 

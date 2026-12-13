@@ -3,6 +3,7 @@ package capture
 import (
 	"context"
 	"errors"
+	"github.com/mythologyli/zju-connect/hublicense"
 	"net"
 	"os"
 	"path/filepath"
@@ -216,5 +217,46 @@ func TestHelperHandshakeRequiresNaturalExitFix(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// TestDialRejectsHelperLicenseMismatch 守住开发构建 + 正式包助手的组合：
+// 助手要求运行许可而当前程序不带许可时，必须给出「换掉其中一个」的可操作
+// 错误，而不是让每次特权操作都返回助手的英文 ErrLicense、再重试三轮。
+func TestDialRejectsHelperLicenseMismatch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "control.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := ln.AcceptUnix()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		done <- writeFrame(conn, frame{Version: ProtocolVersion, Type: "hello",
+			Token: strings.Repeat("a", 64),
+			Challenge: &hublicense.Challenge{Component: captureLicenseComponent,
+				Identity: strings.Repeat("a", 64), Operation: "start"}})
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	client, err := dialControl(ctx, path, uint32(os.Getuid()))
+	if client != nil {
+		client.conn.Close()
+	}
+	if !errors.Is(err, ErrHelperLicenseMismatch) {
+		t.Fatalf("应返回 ErrHelperLicenseMismatch，实际 %v", err)
+	}
+	if !strings.Contains(err.Error(), "更新辅助服务") {
+		t.Fatalf("错误里要写清怎么办：%v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

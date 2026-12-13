@@ -327,7 +327,46 @@ func buildBinaries(o options, goTool string, m *manifest) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(o.out, "resources/icon.png"), icon, 0o644)
+	if err := os.WriteFile(filepath.Join(o.out, "resources/icon.png"), icon, 0o644); err != nil {
+		return err
+	}
+	return stageLinuxHelperAssets(o)
+}
+
+// stageLinuxHelperAssets 把接管助手的安装文件放进产出目录。
+//
+// 应用要从「可执行文件所在目录」调用 install-capture-helper.sh 来安装/更新
+// 系统助手（见 internal/capture/setup_linux.go 的 installCommand）。发布包由
+// package-linux.sh 复制这些文件，开发构建过去没有，于是 build/debug 里跑起来的
+// 程序既装不了也换不掉助手：本机装着正式包助手时，开发构建会一直被它的运行
+// 许可拒绝，界面上还只能说「当前目录缺少完整安装文件」。这里补齐同一组文件。
+func stageLinuxHelperAssets(o options) error {
+	if o.targetOS != "linux" || o.profile != "desktop" || o.action != "build" {
+		return nil
+	}
+	files := []struct {
+		name string
+		mode os.FileMode
+	}{
+		{"install-capture-helper.sh", 0o755},
+		{"uninstall-capture-helper.sh", 0o755},
+		{"connect-hub-capture@.service", 0o644},
+		{"connect-hub-capture@.socket", 0o644},
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(fromRoot(o.root, filepath.Join("packaging", "linux", file.name)))
+		if err != nil {
+			return fmt.Errorf("stage %s: %w", file.name, err)
+		}
+		target := filepath.Join(o.out, file.name)
+		if err := os.WriteFile(target, data, file.mode); err != nil {
+			return err
+		}
+		if err := os.Chmod(target, file.mode); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // goVersionMatches 只比对核心版本号：发行版打包的 Go 会在后面挂实验标记

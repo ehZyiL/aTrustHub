@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ehzyil/connect-hub/internal/capture"
 	"github.com/ehzyil/connect-hub/internal/model"
 )
 
@@ -457,6 +458,15 @@ func (a *app) maybeAutoRestoreAppCapture() {
 	}
 }
 
+// pauseAutoCaptureLocked 立即暂停自动恢复。调用方需持有 autoCapture.mu。
+func (a *app) pauseAutoCaptureLocked(errText string) {
+	a.autoCapture.starting = false
+	a.autoCapture.attempts = autoCaptureMaxAttempts
+	a.autoCapture.lastErr = errText
+	a.autoCapture.phase = autoCapturePaused
+	a.autoCapture.next = time.Time{}
+}
+
 // waitAutoCapture records a non-failure wait. It does not consume attempts and
 // only writes a log line when the reason or the surrounding state changes.
 func (a *app) waitAutoCapture(reason string) {
@@ -482,6 +492,14 @@ func (a *app) noteAutoCaptureStartError(err error) {
 	a.autoCapture.mu.Lock()
 	if !a.autoCapture.enabled {
 		a.autoCapture.mu.Unlock()
+		return
+	}
+	// 许可不匹配重试多少次都一样：直接暂停，并把「换掉其中一个」写进日志与界面。
+	if capture.IsLicenseMismatch(err) || capture.IsLicenseMismatchText(err.Error()) {
+		a.pauseAutoCaptureLocked(err.Error())
+		a.autoCapture.mu.Unlock()
+		a.tunLogf("自动恢复应用接管已暂停：%s", err.Error())
+		a.invalidateCoalesced()
 		return
 	}
 	paused, attempts, next := a.recordAutoCaptureFailureLocked(err.Error())
@@ -555,6 +573,13 @@ func (a *app) noteAutoCaptureResult(v resourceTUNStatus) bool {
 		a.autoCapture.mu.Unlock()
 		return true
 	case v.Error != "":
+		// 许可不匹配是配置问题，重试不会好：直接暂停，别再消耗次数。
+		if capture.IsLicenseMismatchText(v.Error) {
+			a.pauseAutoCaptureLocked(v.Error)
+			a.autoCapture.mu.Unlock()
+			a.logAutoCaptureFailure(v.Error, true, autoCaptureMaxAttempts, time.Time{})
+			return true
+		}
 		// The controller repeats the same error every couple of seconds. Only
 		// a new error consumes an attempt, otherwise the budget would be gone
 		// without anything having changed.

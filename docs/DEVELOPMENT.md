@@ -599,6 +599,25 @@ PUBLISH_DRY_RUN=1 bash scripts/publish-releases.sh build 0.3.0
   export CONNECT_HUB_WORKER=/path/to/connect-hub-worker
   ```
 
+### 3.1 Linux：开发构建 + 正式包助手 = 「接管助手的许可要求与当前程序不一致」
+
+- **原因**：Linux 的应用接管走系统全局助手 `/usr/local/libexec/connect-hub-capture`。
+  正式包的助手内嵌许可信任，要求每次特权操作都带运行许可；`scripts/build.sh -development`
+  构建的程序**故意不内嵌许可配置**（`buildtool` 只给正式包注入 `desktopLicenseBuild`）。
+  于是「开发程序 + 正式助手」这一组合会被助手以 `invalid Connect Hub runtime license` 拒绝，
+  以前还会重试三轮、日志里只留这句英文。
+- **现在**：连助手时先比对两边的许可要求，不一致直接给出可操作提示，并让自动恢复立刻暂停
+  （重试不会好）；`internal/capture` 的 `ErrHelperLicenseMismatch` 与
+  `IsLicenseMismatchText` 是同一判断的错误版与文本版。
+- **对策**（二选一）：
+  1. 用当前构建的助手替换系统助手：设置 →「应用接管」→「Linux 软件接管助手」→
+     「安装 / 更新辅助服务」（需要系统认证），或直接
+     `sudo bash build/debug/install-capture-helper.sh --uid $(id -u)`。
+     开发构建现在会把 `install-capture-helper.sh`、两个 systemd 单元一起放到产出目录
+     （`buildtool` 的 `stageLinuxHelperAssets`），所以这条路径在 `build/debug` 里也能走通。
+  2. 换回正式发布包运行，避免动系统助手。
+- 反向组合同样会报这个错（开发助手 + 正式程序），处理方式相同：更新到与当前程序匹配的助手。
+
 ### 3. Windows 提示「网络助手版本不匹配（需要协议 v7）」
 - **原因**：升级了主程序，但运行目录下的 `core/connect-hub-capture.exe` 仍为旧版本编译产物。
 - **对策**：必须同时重新编译主程序与 `cmd/app-helper`，二者配套分发。

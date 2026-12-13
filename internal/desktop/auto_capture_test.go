@@ -3,12 +3,14 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/capture"
 	"github.com/ehzyil/connect-hub/internal/localapps"
 	"github.com/ehzyil/connect-hub/internal/localapps/takeover"
 	"github.com/ehzyil/connect-hub/internal/model"
@@ -868,4 +870,31 @@ func TestManualAppCaptureSelectionDoesNotPersistWhenUnsupported(t *testing.T) {
 		t.Error("本平台不支持自动恢复，运行时也不该开启")
 	}
 	waitLogged(t, a, "本平台不支持自动恢复应用接管")
+}
+
+// TestAutoCapturePausesOnLicenseMismatch：助手与当前程序的许可要求对不上时，
+// 重试三轮也是白搭。第一次失败就该暂停并把原因写清楚。
+func TestAutoCapturePausesOnLicenseMismatch(t *testing.T) {
+	a := testApp(t)
+	setAutoRestoreSetting(t, a, true)
+	stubAutoCaptureReady(t, "point-1")
+	var starts atomic.Int32
+	c := autoTestController(a, func(context.Context, []localapps.CaptureConfig) (localapps.SystemCapture, error) {
+		starts.Add(1)
+		return nil, fmt.Errorf("capture: %w", capture.ErrHelperLicenseMismatch)
+	})
+	t.Cleanup(func() { _ = c.Close() })
+
+	a.maybeAutoRestoreAppCapture()
+	waitAutoPhase(t, a, autoCapturePaused)
+	if starts.Load() != 1 {
+		t.Fatalf("许可不匹配不该重试：starts=%d", starts.Load())
+	}
+	waitLogged(t, a, "许可要求与当前程序不一致")
+
+	// 再调一次也不该重新发起。
+	a.maybeAutoRestoreAppCapture()
+	if starts.Load() != 1 {
+		t.Fatalf("暂停后仍在重试：starts=%d", starts.Load())
+	}
 }

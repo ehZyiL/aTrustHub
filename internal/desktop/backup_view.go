@@ -493,16 +493,20 @@ func (a *app) verifyAndSaveBackup() {
 			message = "连接测试通过，配置已保存"
 		}
 		a.runOnUI(func() {
+			// 先落盘再清 testing：界面（和用例）看到「不在测试中」时，
+			// 配置必须已经写完，否则会读到还没保存的中间态。
+			if failure == "" {
+				p.mu.Lock()
+				p.failure = ""
+				p.mu.Unlock()
+				a.applyBackupSettings()
+				p.mu.Lock()
+				failure = p.failure
+				p.mu.Unlock()
+			}
 			p.mu.Lock()
 			p.testing = false
 			p.failure = failure
-			p.message = ""
-			p.mu.Unlock()
-			if failure != "" {
-				return
-			}
-			a.applyBackupSettings()
-			p.mu.Lock()
 			p.message = message
 			p.mu.Unlock()
 		})

@@ -62,6 +62,7 @@ docs/
 │   ├── android-device-validation-2026-11-29.md  Android 真机回归与实网验收状态
 │   ├── desktop-licensing-2026-12-03.md         桌面强制许可的候选版本、自测与评审步骤
 │   ├── upload-throughput-2026-12-10.md        上传吞吐归因（L3 TCP-in-TCP）与实测/复测方法
+│   ├── ci-build-optimization-2026-12-13.md    CI 构建优化：配额台账、缓存分层、被数据否掉的方案
 │   └── android-lan-sharing-2026-11-29.md        Android 分享 T01–T08 实施与待实机清单
 ├── plans/               方案与阶段记录 —— 回答“接下来怎么改、如何验收”
 │   ├── component-boundaries-2026-11-26.md  项目结构与可选组件重构方案
@@ -102,6 +103,7 @@ docs/
 | [review/errata.md](review/errata.md) | 旧文档哪些说法与代码不符、错在哪 |
 | [review/desktop-quickstart-review-2026-12-02.md](review/desktop-quickstart-review-2026-12-02.md) | 三份桌面手册逐项审查、Linux 单点登录修复、实测范围与待验条件 |
 | [review/desktop-licensing-2026-12-03.md](review/desktop-licensing-2026-12-03.md) | 桌面强制许可的双仓候选版本、三轮自测数字、同事评审步骤与复核补充 |
+| [review/ci-build-optimization-2026-12-13.md](review/ci-build-optimization-2026-12-13.md) | CI 构建优化的思路与实测：配额怎么算、缓存分几层、哪些改动被数据否掉、发布为什么该走 dispatch |
 | [review/upload-throughput-2026-12-10.md](review/upload-throughput-2026-12-10.md) | 上传只有 ~50 KB/s 的归因：L3 隧道 TCP-in-TCP 使内层 cwnd 塌陷，每连接 TCP 隧道实测快 22 倍；含实测数据、已排除假设、观测开关与复测矩阵 |
 | [review/android-usability-review-2026-11-29.md](review/android-usability-review-2026-11-29.md) | Android 三轮审查（Standards/Spec）、数据与设备边界、收尾验证 |
 | [review/android-device-validation-2026-11-29.md](review/android-device-validation-2026-11-29.md) | Android 真机回归 31+1 项、覆盖安装数据一致性、实网验收未通过的原因 |

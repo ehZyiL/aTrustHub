@@ -489,6 +489,7 @@ GitHub Actions 自动化流水线：
   及 Android 构建并行，最后汇集发布 Release。Android 发布从 Actions Secrets 注入签名材料，验签后上传 APK 与收据，
   配置见 [Android 构建说明](../android/README.md#github-actions-签名)。纯 Go 构建在 Intel runner 上交叉编译 arm64，
   避开 ARM runner 的容量限制；上传前用 `lipo -verify_arch` 检查主程序、worker 与 relay 的目标架构。
+  构建耗时与缓存的取舍见 §8.5.1 与 [review/ci-build-optimization-2026-12-13.md](review/ci-build-optimization-2026-12-13.md)。
 - [android-core.yml](../.github/workflows/android-core.yml)：`android/**`、`cmd/app-core/**`、`cmd/android-probe/**`、
   `internal/**`、`scripts/android.*`、`packaging/build-inputs.json`、内核子模块等路径的 PR 触发；
   跑共享核心 `-race` 测试、`scripts/test_android.py` 与 `./scripts/android.sh test --variant all`，并上传 APK 与收据。
@@ -498,10 +499,11 @@ GitHub Actions 自动化流水线：
 `packaging/build-inputs.json` 的哈希），冷启动不必每次重下全部依赖。缓存只影响下载量，不参与完整性校验：
 APK、收据与 `android-dependencies.json` 仍由 `scripts/buildtool` 与 `scripts/android.py verify_apk` 现场生成并校验。
 
-### 8.5.1 缓存与配额（2026-12-13 实测）
+### 8.5.1 构建缓存与配额（2026-12-13 实测）
 
 计费口径：Linux 1×、Windows 2×、macOS **10×**。所以配额大头不是墙钟最慢的 Android，
-而是 macOS——两个架构合起来 227s ≈ 3.8 个 macOS 分钟，占单次 run 总配额 68%。
+而是 macOS——v0.3.6 时两个架构合起来 227s ≈ 3.8 个 macOS 分钟，占单次 run 总配额 68%。
+优化与取舍的完整记录见 [review/ci-build-optimization-2026-12-13.md](review/ci-build-optimization-2026-12-13.md)。
 
 缓存分三层，缺一层就跑不出下面的数字：
 
@@ -519,41 +521,69 @@ APK、收据与 `android-dependencies.json` 仍由 `scripts/buildtool` 与 `scri
 | Windows 测试 | 145s | **55s** |
 | Linux 测试 | 112s | **29s** |
 | Android「构建并校验 APK」 | 225s | **173s** |
-| run 墙钟 | 391s | **216s（3:36）** |
-| run 配额 | 83.0 分钟 | **30.7 分钟** |
+| run 墙钟 | 391s | **206s（3:26）** |
+| run 配额 | 83.0 分钟 | **27.5 分钟** |
 
-对照优化前的 v0.3.6（56 分钟 / 6:43），热缓存下是 **−45% 墙钟、−45% 配额**。
+对照优化前的 v0.3.6（403s / 55.8 分钟），热缓存下是 **−49% 墙钟、−51% 配额**。
 
-**两个坑**（都踩过）：
+必须记住的两件事：
 
-**缓存卫生**：tag 作用域只保留最近 2 个版本，其余用脚本清掉（默认只预览）：
+1. **缓存按 ref 作用域**。分支与标签互相看不见，标签只能回落到默认分支的缓存。所以
+   tag 推送的**第一次**构建一定是冷的；同一个 tag 重跑才会热（命中它自己上一次存下的条目）。
+   要吃到热缓存，发版走分支 dispatch，见 §8.5.2。
+2. **冷缓存那一跑一定更慢**，甚至比优化前还慢（83 vs 56 分钟）。判断优化有没有效果至少要跑
+   第二次，只跑一次就下结论是最容易犯的错。
+
+缓存卫生：tag 作用域只保留最近 2 个版本，其余用脚本清（默认只预览，`--apply` 才删）：
 
 ```sh
-bash scripts/prune-ci-caches.sh          # 列出总量与建议删除项
+bash scripts/prune-ci-caches.sh          # 总占用 + 每条 ref 的作用域 + 建议删除项
 KEEP_TAGS=2 bash scripts/prune-ci-caches.sh --apply
 ```
 
-发版走分支 dispatch（见 §8.6）时不会新增 tag 作用域，条目增长主要来自仍用 tag 推送的场景。
+缓存总量顶到 10GB 上限后会按 LRU 淘汰，**最先被删的恰恰是正在用的分支缓存**。当前
+4.2GB / 10GB，健康；发版改走 dispatch 后不再新增 tag 作用域。
 
-1. `actions/cache` 的缓存是**按 ref 作用域**的。tag 发布落在 tag 作用域，与分支互相看不见，
-   只能回落到**默认分支**的缓存。所以发布要吃到热缓存，默认分支上必须有过一次同样的构建
-   （合并到 main 后 dispatch 一次即可）。tag 每次发布还会新建约 1.8GB 的条目，需要定期清理
-   旧 tag 作用域，否则会顶满 10GB 上限触发 LRU 淘汰，把当前分支要用的缓存挤掉。
-2. 冷缓存那一跑一定是慢的。判断优化有没有效果，至少要跑第二次；只跑一次就下结论是最容易犯的错。
-
-构建时长上的几条约定（2026-12-13 实测，v0.3.6 run 与优化后两次 dispatch）：
+其余约定：
 
 | 项 | 做法 | 效果 |
 |---|---|---|
 | Android gradle | `scripts/android.py` 传 `--build-cache --parallel`，`gradle.properties` 开 `org.gradle.caching/parallel` | 「构建并校验 Android APK」步 320s → 157–177s |
 | instrumentation APK | `test` 只跑 `:app:compileDebugAndroidTestKotlin`，`device-test` 才 `:app:assembleDebugAndroidTest` | 发布流水线不再为没人跑的 APK 付打包成本 |
-| lint | `lintDebug` 与 `lintRelease` 都保留 | 两个构建类型命中面不同，不做合并 |
+| lint | `lintDebug` 与 `lintRelease` 都保留（实测 release 那份只占 14–18s） | 两个构建类型命中面不同，不拿覆盖率换这点时间 |
+| macOS | 两个架构合并成一个 job 串行打包 | 99s × 10 倍率 ≈ 16.5 分钟（原 37.8 分钟） |
 | 并发与超时 | 两个 workflow 都设 `concurrency`（标签发布 `cancel-in-progress: false`，否则会留下半个 Release）与 `timeout-minutes` | 同分支连推只留最新一次；挂死 25–30 分钟熔断，而不是 360 分钟 |
 | 交叉编译检查 | Linux job 增加 `GOOS=windows/darwin go build`（约 55s） | `internal/capture` 这类只有 `_linux` 文件的包，被跨平台代码引用时本机 `go build` 看不出来 |
+| hdiutil | `package-mac.sh` 里 `hdiutil create` 重试 3 次 | 同一 runner 连打两个 DMG 会偶发 `Resource busy` |
 
-Windows job 的测试步**没有**缩减：实测其 174s 里 `tests/e2e` 69s、`internal/desktop` 60s、
-`cleanup/client` 17s、`vpn` 9.7s，内核 28 个包合计只有 4s。能砍的只有带 Windows 分支的用例，
-砍掉是掉覆盖率换时间，不做。
+Windows job 的测试步**没有**缩减：热缓存下 `internal/desktop` 44s、`tests/e2e` 30.6s，
+其余包与内核 22 个包合计 0.0s（全部 cached）。能砍的只有带 Windows 分支的用例，砍掉是拿
+覆盖率换时间，不做。
+
+### 8.5.2 发版入口：优先 dispatch，而不是推 tag
+
+两条入口都有效，差别只在于**缓存作用域**：
+
+| 入口 | 缓存 | 单次 run 配额（热/冷） |
+|---|---|---|
+| `git push origin vX.Y.Z` | tag 作用域，首次必冷 | 冷 ≈ 56–83 分钟 |
+| 分支上 `workflow_dispatch` | 该分支作用域，通常是热的 | ≈ 27.5 分钟 |
+
+推荐（发版前先跑 §8.6 的 `./scripts/build.sh -development -action check` 与全量测试）：
+
+```sh
+gh workflow run build.yml --ref feat/desktop-licensing \
+  -f create_release=true -f custom_tag=v0.3.7
+```
+
+- `custom_tag` 会一路流到 Release 的 `tag_name` 与 R2 登记；`target_commitish: ${{ github.sha }}`
+  保证标签落在**这次真正构建的提交**上，不会指到默认分支。
+- tag 与包内版本的一致性由 workflow 的「校验标签与安装包内部版本一致」硬拦：它从
+  `notes/internal/desktop/app.go` 读 `version`/`appBuild`，与 tag 去 `v` 后比对，不一致直接失败。
+  手动发版前至少要三处对齐：`internal/desktop/app.go` 的 `version`+`appBuild`、
+  `android/app/build.gradle.kts` 的 `versionCode`+`versionName`、`mygo.json` 的 `version`，
+  再补一份 `docs/releases/<tag>.md`（Release 正文优先用它）。
+- 推 tag 的入口仍然保留（打补丁、外部触发等场景），只是要接受一次冷跑。
 
 ### 8.6 桌面更新与安装包分发
 

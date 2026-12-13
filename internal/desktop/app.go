@@ -442,6 +442,8 @@ func newApp() (*app, error) {
 		loadWarnings: st.Warnings(),
 	}
 	a.desktopAuth = newDesktopAuthorization(desktopLicenseBuild, keychainSecrets{})
+	// 应用接管的探针拿不到这里的 ctx，许可状态要从这里注入一次。
+	a.wireCaptureLicense()
 	if a.desktopAuth != nil {
 		// 授权失败的原地探查点：许可验签失败、challenge 不匹配、服务端 4xx/5xx
 		// 都写进 app.log，否则用户只能看到一句「无法完成授权检查」。

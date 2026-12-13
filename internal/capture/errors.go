@@ -25,3 +25,19 @@ func IsLicenseMismatch(err error) bool {
 func IsLicenseMismatchText(text string) bool {
 	return strings.Contains(text, ErrHelperLicenseMismatch.Error())
 }
+
+// ErrLicenseNotActive 表示程序**在构建时带许可**，但这次运行还没拿到（刚启动、
+// 离线、或授权被本机另一个实例占着）。它和 ErrHelperLicenseMismatch 的区别很关键：
+// 前者等一会儿就会好，后者换掉其中一个才能好。自动恢复对前者要等待、对后者要暂停，
+// 所以不能混成同一个错误——否则启动瞬间的一次探测就会把自动恢复永久停掉。
+var ErrLicenseNotActive = errors.New("运行许可尚未生效")
+
+// IsLicenseNotActive 判断一个错误是不是「带许可但尚未生效」。
+func IsLicenseNotActive(err error) bool {
+	return errors.Is(err, ErrLicenseNotActive)
+}
+
+// IsLicenseNotActiveText 是同一判断的文本版：控制器把错误压成了字符串。
+func IsLicenseNotActiveText(text string) bool {
+	return strings.Contains(text, ErrLicenseNotActive.Error())
+}

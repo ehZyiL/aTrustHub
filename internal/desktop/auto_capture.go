@@ -494,6 +494,13 @@ func (a *app) noteAutoCaptureStartError(err error) {
 		a.autoCapture.mu.Unlock()
 		return
 	}
+	// 带许可但还没生效（刚启动、离线、授权被另一个实例占着）等一会儿就好，
+	// 不是配置错误：等待、不消耗次数，否则启动瞬间的一次探测就会把自动恢复停死。
+	if capture.IsLicenseNotActive(err) || capture.IsLicenseNotActiveText(err.Error()) {
+		a.autoCapture.mu.Unlock()
+		a.waitAutoCapture("等待运行许可生效：" + err.Error())
+		return
+	}
 	// 许可不匹配重试多少次都一样：直接暂停，并把「换掉其中一个」写进日志与界面。
 	if capture.IsLicenseMismatch(err) || capture.IsLicenseMismatchText(err.Error()) {
 		a.pauseAutoCaptureLocked(err.Error())
@@ -573,6 +580,12 @@ func (a *app) noteAutoCaptureResult(v resourceTUNStatus) bool {
 		a.autoCapture.mu.Unlock()
 		return true
 	case v.Error != "":
+		// 许可还没生效是可等待的状态，别当成失败消耗重试次数。
+		if capture.IsLicenseNotActiveText(v.Error) {
+			a.autoCapture.mu.Unlock()
+			a.waitAutoCapture("等待运行许可生效：" + v.Error)
+			return true
+		}
 		// 许可不匹配是配置问题，重试不会好：直接暂停，别再消耗次数。
 		if capture.IsLicenseMismatchText(v.Error) {
 			a.pauseAutoCaptureLocked(v.Error)

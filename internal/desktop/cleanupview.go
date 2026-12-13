@@ -10,6 +10,10 @@ import (
 	"github.com/ehzyil/connect-hub/internal/components"
 )
 
+// maintenanceSection 是 Windows 的组件与驱动清理页。
+//
+// 它不按平台自己拦：可见性由 settingsTabs 决定（非 Windows 不生成「维护」标签），
+// 而清理用例在 Linux 上也要能直接渲染这一页。
 func (a *app) maintenanceSection(c *ui.Context) {
 	s := &a.cleanup
 	t := c.Theme()

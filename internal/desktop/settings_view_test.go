@@ -45,3 +45,50 @@ func TestAboutUpdateEntriesFollowDistribution(t *testing.T) {
 		}
 	}
 }
+
+// TestSettingsTabsKeepSectionIDsAligned 守住「标签下标 ≠ 分区 id」这个坑：
+// Linux/macOS 没有「维护」标签，之前的写法会让「备份」点到 Windows 的清理页。
+func TestSettingsTabsKeepSectionIDsAligned(t *testing.T) {
+	tabs := settingsTabs()
+	byID := map[int]string{}
+	for _, tab := range tabs {
+		byID[tab.id] = tab.label
+	}
+	if byID[settingBackup] != "备份" {
+		t.Fatalf("备份分区的标签不对：%+v", tabs)
+	}
+	if byID[settingGeneral] != "通用" || byID[settingNetwork] != "网络与接管" ||
+		byID[settingLogs] != "日志" || byID[settingAbout] != "关于" {
+		t.Fatalf("基础分区标签错了：%+v", tabs)
+	}
+	if supportsCleanup() {
+		if byID[settingMaintenance] != "维护" {
+			t.Fatalf("Windows 应有维护分区：%+v", tabs)
+		}
+	} else {
+		if _, ok := byID[settingMaintenance]; ok {
+			t.Fatalf("非 Windows 不该出现维护分区：%+v", tabs)
+		}
+	}
+	// 最后一个是备份，且下标与 id 不是恒等关系（这正是原来的 bug 来源）。
+	if tabs[len(tabs)-1].id != settingBackup {
+		t.Fatalf("备份应在最后：%+v", tabs)
+	}
+}
+
+// TestBackupTabRendersBackupSection 点「备份」必须进备份页，不能串到清理页。
+func TestBackupTabRendersBackupSection(t *testing.T) {
+	a := testApp(t)
+	a.settings.open = true
+	a.settings.section = settingBackup
+	texts := strings.Join(ui.NewTester(a.settingsPage, 980, 900).Texts(), "|")
+	if !strings.Contains(texts, "备份") {
+		t.Fatalf("没进备份页：%q", texts)
+	}
+	if strings.Contains(texts, "深信服") {
+		t.Fatalf("备份页串到了清理页：%q", texts)
+	}
+	if !supportsCleanup() && strings.Contains(texts, "维护") {
+		t.Fatalf("非 Windows 不该出现维护标签：%q", texts)
+	}
+}

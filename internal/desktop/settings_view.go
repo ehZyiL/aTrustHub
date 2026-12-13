@@ -11,8 +11,11 @@ import (
 
 type settingsDraft struct {
 	open bool
-	// section 是设置页的当前分区（通用/网络与接管/日志/关于）。
+	// section 是设置页的当前分区 id（通用/网络与接管/日志/关于/维护/备份）。
 	section int
+	// tab 是分区标签在 Segmented 里的下标。它和 section 不是一回事：
+	// Linux/macOS 上没有「维护」，标签少一个，用下标当分区 id 会串页。
+	tab int
 	// mode 是接管方式下拉的绑定值，每帧从真实状态回读。
 	mode string
 	// autoRestoreAppCapture 是「启动/登录后自动恢复应用接管」的草稿值。
@@ -52,6 +55,30 @@ const (
 	settingBackup
 )
 
+// settingsTab 把标签和分区 id 绑在一起。
+//
+// 之前是「按下标当分区 id」，Linux 上没有「维护」标签，标签少一个但 id 没变，
+// 点「备份」（第 5 个标签）实际进的是 Windows 才有的清理页，
+// 于是在 Linux 上看到「深信服组件与网络驱动残留」。
+type settingsTab struct {
+	id    int
+	label string
+}
+
+// settingsTabs 返回本平台可见的分区，顺序就是标签顺序。
+func settingsTabs() []settingsTab {
+	tabs := []settingsTab{
+		{settingGeneral, "通用"},
+		{settingNetwork, "网络与接管"},
+		{settingLogs, "日志"},
+		{settingAbout, "关于"},
+	}
+	if supportsCleanup() {
+		tabs = append(tabs, settingsTab{settingMaintenance, "维护"})
+	}
+	return append(tabs, settingsTab{settingBackup, "备份"})
+}
+
 // settingsPage 是整页设置：顶部切换分区，改动即时生效。
 // 原来散在页脚与顶栏的东西——版本、数据目录、运行日志、退出、接管开关——
 // 全部收进这里，主界面因此只剩导航与内容。
@@ -68,12 +95,21 @@ func (a *app) settingsPage(c *ui.Context) {
 			}
 		})
 		ui.Row(c).Children(func() {
-			labels := []string{"通用", "网络与接管", "日志", "关于"}
-			if supportsCleanup() {
-				labels = append(labels, "维护")
+			tabs := settingsTabs()
+			labels := make([]string, len(tabs))
+			index := 0
+			for i, tab := range tabs {
+				labels[i] = tab.label
+				if tab.id == d.section {
+					index = i
+				}
 			}
-			labels = append(labels, "备份")
-			ui.Segmented(c, &d.section, labels...).Label("设置分类").Background(t.SurfaceHover).Radius(8)
+			d.tab = index
+			ui.Segmented(c, &d.tab, labels...).Label("设置分类").Background(t.SurfaceHover).Radius(8)
+			// 用户点了标签：把下标翻译回分区 id，别让两者错位。
+			if d.tab >= 0 && d.tab < len(tabs) {
+				d.section = tabs[d.tab].id
+			}
 		})
 		ui.Divider(c)
 		if d.section == settingLogs {

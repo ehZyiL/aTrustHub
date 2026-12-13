@@ -493,10 +493,24 @@ GitHub Actions 自动化流水线：
   `internal/**`、`scripts/android.*`、`packaging/build-inputs.json`、内核子模块等路径的 PR 触发；
   跑共享核心 `-race` 测试、`scripts/test_android.py` 与 `./scripts/android.sh test --variant all`，并上传 APK 与收据。
 
-两个工作流的 Android job 都用 `actions/cache` 缓存 `~/.gradle/caches/modules-2` 与 `~/.gradle/wrapper/dists`
-（key 取 `android/**/*.gradle*`、wrapper 属性与 `packaging/build-inputs.json` 的哈希），冷启动不必每次重下
-全部依赖。缓存只影响下载量，不参与完整性校验：APK、收据与 `android-dependencies.json` 仍由
-`scripts/buildtool` 与 `scripts/android.py verify_apk` 现场生成并校验。
+两个工作流的 Android job 都用 `actions/cache` 缓存 `~/.gradle/caches/modules-2`、
+`~/.gradle/caches/build-cache-1` 与 `~/.gradle/wrapper/dists`（key 取 `android/**/*.gradle*`、wrapper 属性与
+`packaging/build-inputs.json` 的哈希），冷启动不必每次重下全部依赖。缓存只影响下载量，不参与完整性校验：
+APK、收据与 `android-dependencies.json` 仍由 `scripts/buildtool` 与 `scripts/android.py verify_apk` 现场生成并校验。
+
+构建时长上的几条约定（2026-12-13 实测，v0.3.6 run 与优化后两次 dispatch）：
+
+| 项 | 做法 | 效果 |
+|---|---|---|
+| Android gradle | `scripts/android.py` 传 `--build-cache --parallel`，`gradle.properties` 开 `org.gradle.caching/parallel` | 「构建并校验 Android APK」步 320s → 157–177s |
+| instrumentation APK | `test` 只跑 `:app:compileDebugAndroidTestKotlin`，`device-test` 才 `:app:assembleDebugAndroidTest` | 发布流水线不再为没人跑的 APK 付打包成本 |
+| lint | `lintDebug` 与 `lintRelease` 都保留 | 两个构建类型命中面不同，不做合并 |
+| 并发与超时 | 两个 workflow 都设 `concurrency`（标签发布 `cancel-in-progress: false`，否则会留下半个 Release）与 `timeout-minutes` | 同分支连推只留最新一次；挂死 25–30 分钟熔断，而不是 360 分钟 |
+| 交叉编译检查 | Linux job 增加 `GOOS=windows/darwin go build`（约 55s） | `internal/capture` 这类只有 `_linux` 文件的包，被跨平台代码引用时本机 `go build` 看不出来 |
+
+Windows job 的测试步**没有**缩减：实测其 174s 里 `tests/e2e` 69s、`internal/desktop` 60s、
+`cleanup/client` 17s、`vpn` 9.7s，内核 28 个包合计只有 4s。能砍的只有带 Windows 分支的用例，
+砍掉是掉覆盖率换时间，不做。
 
 ### 8.6 桌面更新与安装包分发
 

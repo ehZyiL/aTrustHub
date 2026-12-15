@@ -171,7 +171,7 @@ func (a *app) relayDiagnoseView(c *ui.Context) {
 							if state == diagnoseLineNeutral {
 								ui.Row(c).Width(6)
 							} else {
-								ui.Row(c).Size(6, 6).Radius(3).Background(color)
+								dotMark(c, 6, color)
 							}
 							ui.Text(c, line).FontSize(fontSizeMeta).TextColor(color).Grow(1).Wrap()
 						})

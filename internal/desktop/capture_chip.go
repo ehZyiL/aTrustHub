@@ -67,7 +67,7 @@ func (a *app) captureChip(c *ui.Context) {
 		chip = chip.Background(t.SurfacePressed)
 	}
 	chip.Children(func() {
-		ui.Row(c).Size(6, 6).Radius(3).Background(dot)
+		dotMark(c, 6, dot)
 		ui.Text(c, chipText).FontSize(fontSizeMeta).TextColor(t.Text)
 		ui.Icon(c, chevronDownIcon).Size(16, 16).TextColor(t.TextMuted)
 	})

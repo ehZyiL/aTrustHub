@@ -104,7 +104,7 @@ func (a *app) licenseChip(c *ui.Context) {
 		chip = chip.Background(t.SurfaceHover)
 	}
 	chip.Children(func() {
-		ui.Row(c).Size(6, 6).Radius(3).Background(dot)
+		dotMark(c, 6, dot)
 		ui.Text(c, label).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 	})
 	if chip.Clicked() {

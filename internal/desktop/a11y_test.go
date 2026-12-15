@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/vpn"
 )
 
 // tabUntilFocused 连续按 Tab，直到指定标签（文本或无障碍名称）获得键盘焦点。
@@ -54,6 +55,25 @@ func TestToolbarSettingsOpensByKeyboard(t *testing.T) {
 	tt.Frame()
 	if !a.settings.open {
 		t.Fatal("Enter 应当打开设置页")
+	}
+}
+
+// 简单模式 hero 的编辑入口只包名称区域，键盘能聚焦编辑，动作按钮是它的兄弟控件。
+func TestSimpleHeroEditByKeyboardWithoutNestedButton(t *testing.T) {
+	a := simpleApp(t)
+	v := vpn.View{ID: "P1", Name: "公司主网关", State: vpn.StateOnline, Server: "atrust.corp.example", Port: 443}
+	tt := ui.NewTester(func(c *ui.Context) { a.simpleHero(c, v) }, 720, 360)
+	tt.Frame()
+	for _, label := range []string{"编辑接入点 公司主网关", "代理浏览器 公司主网关", "断开 公司主网关"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("简单模式 hero 缺少控件 %q；texts = %v", label, tt.Texts())
+		}
+	}
+	tabUntilFocused(t, tt, "编辑接入点 公司主网关", 8)
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if !a.editor.open || a.editor.editingID != "P1" {
+		t.Fatalf("Enter 应打开接入点编辑：open=%v id=%q", a.editor.open, a.editor.editingID)
 	}
 }
 

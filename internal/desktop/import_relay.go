@@ -100,7 +100,7 @@ func (a *app) relayImportView(c *ui.Context) {
 					if active {
 						dot = t.Accent
 					}
-					ui.Row(c).Size(6, 6).Radius(3).Background(dot)
+					dotMark(c, 6, dot)
 					ui.Text(c, label).FontSize(fontSizeMeta).TextColor(t.Text)
 				})
 				if btn.Clicked() {

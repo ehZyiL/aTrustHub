@@ -469,8 +469,11 @@ func TestProbeHostText(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	line := a.probeHostText(id, "10.20.163.37", []int{443, 80})
-	if !strings.HasPrefix(line, "❌") || !strings.Contains(line, "10.20.163.37") {
+	if !strings.HasPrefix(line, probeFailPrefix) || !strings.Contains(line, "10.20.163.37") {
 		t.Errorf("probe line = %q", line)
+	}
+	if strings.ContainsAny(line, "\u2705\u274c") {
+		t.Errorf("探测结果不应携带展示字形：%q", line)
 	}
 }
 

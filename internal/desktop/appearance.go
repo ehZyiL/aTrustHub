@@ -130,8 +130,7 @@ func (a *app) themeCards(c *ui.Context) {
 			card.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					// 小圆点用该色系自己的强调色，卡片本身就是预览。
-					ui.Row(c).Size(9, 9).Radius(4.5).
-						Background(appTheme(option, t.Dark).Accent)
+					dotMark(c, 9, appTheme(option, t.Dark).Accent)
 					ui.Text(c, themeLabel(option)).FontSize(fontSizeMeta).Bold()
 					ui.Row(c).Grow(1)
 					if active {

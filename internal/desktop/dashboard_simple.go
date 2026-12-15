@@ -169,27 +169,51 @@ func (a *app) simpleEmpty(c *ui.Context) {
 	})
 }
 
-// simpleHero 复用列表卡片的接入点信息和操作。
-func (a *app) simpleHero(c *ui.Context, v vpn.View) {
-	t := c.Theme()
+func simpleHeroEditLabel(v vpn.View) string {
 	label := "编辑接入点"
 	if strings.TrimSpace(v.Name) != "" {
 		label += " " + v.Name
 	}
+	return label
+}
+
+// simpleHero 复用列表卡片的接入点信息和操作。编辑入口只包住名称区域，
+// 避免可点卡片里再嵌连接动作按钮。
+func (a *app) simpleHero(c *ui.Context, v vpn.View) {
+	t := c.Theme()
+	addr := addrOf(v)
+	if !a.simpleMode() {
+		if sub := a.subtitleOf(v); sub != "" {
+			addr += " · " + sub
+		}
+	}
 	card := ui.Column(c).Padding(16).Gap(4).Radius(radiusCard).Background(t.Surface).
-		Border(1, t.Border).Focusable().Role(ui.RoleButton).Label(label).
-		Cursor(ui.CursorPointer)
-	if card.Pressed() {
-		card = card.Background(t.SurfacePressed)
-	} else if card.Hovered() {
-		card = card.Background(t.SurfaceHover)
-	}
+		Border(1, t.Border)
 	card.Children(func() {
-		a.pointHeading(c, v)
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			open := ui.ButtonBase(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(8).
+				Padding(4, 8).Radius(radiusControl).Cursor(ui.CursorPointer).
+				Label(simpleHeroEditLabel(v)).Tooltip("编辑接入点")
+			if open.Pressed() {
+				open = open.Background(t.SurfacePressed)
+			} else if open.Hovered() {
+				open = open.Background(t.SurfaceHover)
+			}
+			open.Children(func() {
+				pointIdentity(c, t, v.Name, addr)
+			})
+			if open.Clicked() {
+				a.openEditor(v)
+			}
+			if v.RetryPending {
+				stateBadge(c, "等待重连", t.Warning)
+			} else {
+				stateBadge(c, v.State.Label(), stateColor(t, v.State))
+			}
+			a.pointAction(c, v)
+		})
+		a.pointNoticeLines(c, v, "连接异常 · 点击名称编辑")
 	})
-	if card.Clicked() {
-		a.openEditor(v)
-	}
 	a.simpleCaptureSelector(c)
 	rt := a.captureRuntimeState()
 	if v.State == vpn.StateOnline && rt.Kind != captureRuntimeOff {

@@ -26,7 +26,7 @@ func divider(c *ui.Context) {
 	ui.Row(c).Height(1).Background(hairline(c.Theme()))
 }
 
-// vDivider 画一条纵向发丝分隔线（行内分隔用）。
-func vDivider(c *ui.Context) {
-	ui.Column(c).Width(1).AlignSelf(ui.Stretch).Background(hairline(c.Theme()))
+// dotMark 画一个圆点：半径始终随尺寸取半，避免各处手写不同的小圆角。
+func dotMark(c *ui.Context, size float32, color ui.Color) ui.Element {
+	return ui.Row(c).Size(size, size).Radius(size / 2).Background(color)
 }

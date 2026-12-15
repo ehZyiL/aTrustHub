@@ -2,7 +2,7 @@
 
 日期：2026-12-15。对应方案：[desktop-ui-polish-2026-12-15.md](desktop-ui-polish-2026-12-15.md)
 原型：[docs/prototypes/desktop-ui-redesign/](../prototypes/desktop-ui-redesign/index.html)
-状态：**已实施（代码已提交，未 push）**。范围仅 `internal/desktop`（Go + MyGo 原生控件），不改框架、不改协议常量与构建门禁。
+状态：**已实施并完成 review 收尾优化（代码已提交，未 push）**。范围仅 `internal/desktop`（Go + MyGo 原生控件），不改框架、不改协议常量与构建门禁。
 说明：实施完成后已本地执行 `go build ./...`、`go vet ./...`、`internal/desktop` / `internal/catalog` / `internal/vpn` 单测与 `EASYCONNECT_SHOTS=1 EASYCONNECT_SHOTS_DIR=build/shots-new go test -count=1 -run TestLayoutShots ./internal/desktop`，均通过；完整 `./...` 与实机项见文末「实施记录」。
 
 任务拆分口径：单任务 0.5–1.5 个工作日、单一技术领域、可独立提交；依赖关系用 `←` 标出。
@@ -182,12 +182,13 @@ EASYCONNECT_SHOTS=1 EASYCONNECT_SHOTS_DIR=build/shots-new go test -count=1 -run 
 
 - M0–M3 已按任务拆分并行落地，提交序列见 `git log 9627e26..HEAD`（每条提交信息对应 T1.1–T3.4）。
 - T1.5 的发丝线拆分：`palette.borderHairline` + `hairline(t)`，14 处 `ui.Divider` 全部改为 `divider(c)`（style.go），面板/卡片改 `hairline(t)`，控件保留 `t.Border`。
-- 第三轮视觉令牌：`style.go` 提供 6 档字号、4 档圆角、`divider/vDivider`；`view.go` 顶部样式基准注释已同步。
-- 已执行验证：`go build ./...`、`go vet ./...`、`GOWORK=off go test -mod=readonly ./internal/desktop ./internal/catalog ./internal/vpn -count=1`、`EASYCONNECT_SHOTS=1 EASYCONNECT_SHOTS_DIR=build/shots-new go test -count=1 -run TestLayoutShots ./internal/desktop`（生成 35 张新版截图到 `build/shots-new/`，未覆盖 `build/shots` 基线）。
-- 未执行/待实机确认：完整 `GOWORK=off go test -mod=readonly ./...`，以及方案「未验证」中的跨平台字体、读屏、125%/150% 缩放、深色焦点环、简单模式实机确认。
+- 第三轮视觉令牌：`style.go` 提供 6 档字号、4 档圆角、`divider` 与 `dotMark`（圆点半径由尺寸取半）；`view.go` 顶部样式基准注释已同步。
+- 已执行验证：`go build ./...`、`go vet ./...`、`GOWORK=off go test -mod=readonly ./...`、`EASYCONNECT_SHOTS=1 EASYCONNECT_SHOTS_DIR=build/shots-new go test -count=1 -run TestLayoutShots ./internal/desktop`（生成新版截图到 `build/shots-new/`，未覆盖 `build/shots` 基线）。
+- 待实机确认：方案「未验证」中的跨平台字体、读屏、125%/150% 缩放、深色焦点环、简单模式实机确认。
 - 既有测试已做静态同步（`test(desktop)` 提交）；若本地测试仍有个别断言因文案微调失败，按新行为修正测试断言，不要放宽实现。
 - 二次 Review 修复（后续提交）：运行中的代理浏览器不再用系统浏览器打开；接管芯片按 `resourceTUN.View()` 生命周期区分已生效/切换中/部分生效/未生效；应用接管说明改为按网关授权网段与域名；Web 服务主操作直接进入打开网站流程；服务不完整区分可重试与容量截断；失败汇总改用结构化路由定位并改为「最近 N 条访问失败」；简单模式多接入点隐藏统一入口；去除重复在线计数与详情重复字段；Windows 助手文案改为「首次使用需授权」；本机项目改用类型图标；截图测试支持独立输出目录。
 - 后续 review 修复：全局补齐 `.SingleLine().Ellipsis("…")`（长 URL/名称不再换行撑高行）；目录不完整/截断时搜索无结果也显示「没有匹配」；接管芯片删除分叉的纯函数测试、改为直接测生产 `appCaptureState`/`captureRuntimeState`；关闭清理失败超过宽限后仍保持「不使用 · 清理未完成」；常用入口去掉重复的常用网站并固定卡片高度；「添加网站收藏」移到收藏区标题右侧；次要按钮改无描边并扁平化设置分组。
+- Review 收尾优化：删除 `vDivider` 与 `recentFailures`/`recentFailuresFor` 死代码；简单模式首屏只把名称区域做成编辑按钮，连接动作改为兄弟控件；探测结果内部前缀改为 `OK\t`/`FAIL\t`；圆点统一走 `dotMark`，非测试代码不再保留数字圆角。
 
 ## 风险与回滚
 

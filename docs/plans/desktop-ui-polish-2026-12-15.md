@@ -1,7 +1,7 @@
 # 桌面端界面精修方案（三轮）
 
 日期：2026-12-15。范围仅 PC 桌面端（`internal/desktop`，Go + MyGo 原生控件）。
-状态：**已按实现计划落地（代码已提交，未 push）**；构建、测试与截图回归待维护者本地执行（见实现计划「实施记录」）。原型见
+状态：**已按实现计划落地并完成后续收尾优化（代码已提交，未 push）**；构建、完整单测与 `build/shots-new` 截图回归已在本机通过，实机读屏、缩放与跨平台项仍待核实（见实现计划「实施记录」）。原型见
 [docs/prototypes/desktop-ui-redesign/](../prototypes/desktop-ui-redesign/index.html)。
 实现计划与任务拆分：[desktop-ui-polish-2026-12-15-impl.md](desktop-ui-polish-2026-12-15-impl.md)。
 

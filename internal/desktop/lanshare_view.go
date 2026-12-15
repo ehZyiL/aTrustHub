@@ -41,7 +41,7 @@ func (a *app) lanShareStrip(c *ui.Context) {
 		text = "局域网分享：正在开启…"
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Size(8, 8).Radius(4).Background(color)
+		dotMark(c, 8, color)
 		ui.Text(c, text).FontSize(fontSizeMeta).TextColor(color)
 		ui.Row(c).Grow(1)
 		if ui.Button(c, "管理").Label("管理局域网分享").FontSize(fontSizeMeta).Clicked() {

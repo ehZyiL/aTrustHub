@@ -41,7 +41,7 @@ func (a *app) statusBanner(c *ui.Context, views []vpn.View) {
 		if connecting > 0 || attention > 0 || sysProxyOn {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 12).Radius(radiusCard).
 				Background(t.Surface).Border(1, hairline(t)).Children(func() {
-				ui.Row(c).Size(7, 7).Radius(3.5).Background(tone)
+				dotMark(c, 7, tone)
 				if connecting > 0 {
 					ui.Text(c, fmt.Sprintf("%d 个正在连接", connecting)).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 				}
@@ -150,7 +150,7 @@ func (a *app) failureSummaryRow(c *ui.Context, fails []vpn.LogEntry, onOpen func
 		row = row.Background(t.SurfaceHover)
 	}
 	row.Children(func() {
-		ui.Row(c).Size(7, 7).Radius(3.5).Background(t.Warning)
+		dotMark(c, 7, t.Warning)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, title).FontSize(fontSizeBody).Bold()
 			ui.Text(c, reason).FontSize(fontSizeMeta).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(reason)
@@ -178,16 +178,6 @@ func (a *app) failureSummary(c *ui.Context, views []vpn.View) {
 		}
 		a.openLogs(logCategoryAccess)
 	})
-}
-
-// recentFailures 保留入口供单独渲染或旧调用使用；接入点页改由顶部摘要呈现。
-func (a *app) recentFailures(c *ui.Context) {
-	a.recentFailuresFor(c, func() { a.openLogs(logCategoryAccess) })
-}
-
-// recentFailuresFor 是同一块摘要的可换动作版本。
-func (a *app) recentFailuresFor(c *ui.Context, onOpen func()) {
-	a.failureSummaryRow(c, a.failureEntries(), onOpen)
 }
 
 func (a *app) emptyState(c *ui.Context) {
@@ -354,11 +344,7 @@ func (a *app) pointCardRow(c *ui.Context, v vpn.View) {
 			open = open.Background(t.SurfaceHover)
 		}
 		open.Children(func() {
-			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, v.Name).FontSize(fontSizeSection).Bold().SingleLine().Ellipsis("…").Tooltip(v.Name)
-				ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).
-					TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(addr)
-			})
+			pointIdentity(c, t, v.Name, addr)
 		})
 		if open.Clicked() {
 			a.openPointDetail(v)
@@ -414,7 +400,17 @@ func (a *app) pointEvidence(c *ui.Context, v vpn.View) {
 	})
 }
 
-func (a *app) pointCardNotice(c *ui.Context, v vpn.View) {
+// pointIdentity 画接入点名称与地址两行，详情按钮和简单模式首屏共用。
+func pointIdentity(c *ui.Context, t *ui.Theme, name, addr string) {
+	ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+		ui.Text(c, name).FontSize(fontSizeSection).Bold().SingleLine().Ellipsis("…").Tooltip(name)
+		ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).
+			TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(addr)
+	})
+}
+
+// pointNoticeLines 画接入点的错误与会话告警；attention 由调用方决定点击提示。
+func (a *app) pointNoticeLines(c *ui.Context, v vpn.View, attention string) {
 	t := c.Theme()
 	if v.State == vpn.StateError && v.Error != "" {
 		ui.Text(c, v.Error).FontSize(fontSizeMeta).TextColor(t.Danger).SingleLine().Ellipsis("…").Tooltip(v.Error)
@@ -427,46 +423,13 @@ func (a *app) pointCardNotice(c *ui.Context, v vpn.View) {
 			}
 			ui.Text(c, message).FontSize(fontSizeMeta).TextColor(t.Warning).SingleLine().Ellipsis("…").Tooltip(message)
 		case pointNeedsAttention(v):
-			ui.Text(c, "连接异常 · 打开连接详情").FontSize(fontSizeMeta).TextColor(t.Warning)
+			ui.Text(c, attention).FontSize(fontSizeMeta).TextColor(t.Warning)
 		}
 	}
 }
 
-func (a *app) pointHeading(c *ui.Context, v vpn.View) {
-	t := c.Theme()
-	addr := addrOf(v)
-	if !a.simpleMode() {
-		if sub := a.subtitleOf(v); sub != "" {
-			addr += " · " + sub
-		}
-	}
-	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, v.Name).FontSize(fontSizeSection).Bold().SingleLine().Ellipsis("…").Tooltip(v.Name)
-			ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).
-				TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(addr)
-		})
-		if v.RetryPending {
-			stateBadge(c, "等待重连", t.Warning)
-		} else {
-			stateBadge(c, v.State.Label(), stateColor(t, v.State))
-		}
-		a.pointAction(c, v)
-	})
-	if v.State == vpn.StateError && v.Error != "" {
-		ui.Text(c, v.Error).FontSize(fontSizeMeta).TextColor(t.Danger).SingleLine().Ellipsis("…").Tooltip(v.Error)
-	} else if v.State == vpn.StateOnline {
-		switch {
-		case v.MonitorOn && v.Alive == "无法确认":
-			message := "暂时无法确认会话"
-			if v.AliveErr != "" {
-				message += " · " + v.AliveErr
-			}
-			ui.Text(c, message).FontSize(fontSizeMeta).TextColor(t.Warning).SingleLine().Ellipsis("…").Tooltip(message)
-		case pointNeedsAttention(v):
-			ui.Text(c, "连接异常 · 点击卡片查看详情").FontSize(fontSizeMeta).TextColor(t.Warning)
-		}
-	}
+func (a *app) pointCardNotice(c *ui.Context, v vpn.View) {
+	a.pointNoticeLines(c, v, "连接异常 · 打开连接详情")
 }
 
 func pointNeedsAttention(v vpn.View) bool {

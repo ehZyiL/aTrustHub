@@ -23,8 +23,8 @@ type appEntry struct {
 
 // 探测结果行的状态前缀，只在内部传递；渲染时剥掉，用文字与颜色表达结果。
 const (
-	probeOKMark   = "\u2705"
-	probeFailMark = "\u274c"
+	probeOKPrefix   = "OK\t"
+	probeFailPrefix = "FAIL\t"
 )
 
 // allApps returns the applications of every online access point, in the
@@ -368,12 +368,12 @@ func (a *app) appDetailView(c *ui.Context) {
 											}
 											col := t.TextMuted
 											raw := line
-											if strings.HasPrefix(raw, probeOKMark) {
+											if strings.HasPrefix(raw, probeOKPrefix) {
 												col = t.Success
-												line = strings.TrimSpace(strings.TrimPrefix(raw, probeOKMark))
-											} else if strings.HasPrefix(raw, probeFailMark) {
+												line = strings.TrimSpace(strings.TrimPrefix(raw, probeOKPrefix))
+											} else if strings.HasPrefix(raw, probeFailPrefix) {
 												col = t.Danger
-												line = strings.TrimSpace(strings.TrimPrefix(raw, probeFailMark))
+												line = strings.TrimSpace(strings.TrimPrefix(raw, probeFailPrefix))
 											}
 											ui.Text(c, line).FontSize(fontSizeMeta).TextColor(col)
 										}
@@ -491,7 +491,7 @@ func (a *app) testAppConnectivity(app vpn.App) {
 		// 让人以为整个应用不可用。
 		ok, total := 0, len(lines)
 		for _, line := range lines {
-			if strings.HasPrefix(line, probeOKMark) {
+			if strings.HasPrefix(line, probeOKPrefix) {
 				ok++
 			}
 		}
@@ -524,10 +524,10 @@ func (a *app) probeHostText(id, host string, ports []int) string {
 					return a.directProbeText(id, host, ports)
 				}
 				if ok {
-					return fmt.Sprintf("%s %s 可达（%d ms，经隧道）", probeOKMark, addr, ms)
+					return fmt.Sprintf("%s%s 可达（%d ms，经隧道）", probeOKPrefix, addr, ms)
 				}
 				if errText != "" {
-					return fmt.Sprintf("%s %s 不可达（%s）", probeFailMark, addr, errText)
+					return fmt.Sprintf("%s%s 不可达（%s）", probeFailPrefix, addr, errText)
 				}
 			}
 		}
@@ -562,14 +562,14 @@ func (a *app) directProbeText(id, host string, ports []int) string {
 	for i := 0; i < len(ports); i++ {
 		r := <-ch
 		if r.err == nil {
-			return fmt.Sprintf("%s %s:%d 可达（%d ms）", probeOKMark, host, r.port, r.d.Milliseconds())
+			return fmt.Sprintf("%s%s:%d 可达（%d ms）", probeOKPrefix, host, r.port, r.d.Milliseconds())
 		}
 		lastErr = r.err
 	}
 	if len(ports) == 1 {
-		return fmt.Sprintf("%s %s:%d 不可达（%s）", probeFailMark, host, ports[0], shortErr(lastErr))
+		return fmt.Sprintf("%s%s:%d 不可达（%s）", probeFailPrefix, host, ports[0], shortErr(lastErr))
 	}
-	return fmt.Sprintf("%s %s 不可达（%s）", probeFailMark, host, shortErr(lastErr))
+	return fmt.Sprintf("%s%s 不可达（%s）", probeFailPrefix, host, shortErr(lastErr))
 }
 
 func shortErr(err error) string {

@@ -43,7 +43,7 @@ func (a *app) catalogSourcesDialog(c *ui.Context) {
 	}
 	total := len(d.entry.Saved) + len(d.entry.Services)
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 			dialogHeader(c, "选择网站或服务", "同一地址的保存记录和网关服务各自保留独立操作。")
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() {
 				ui.Column(c).Gap(8).Children(func() {
@@ -114,17 +114,17 @@ func (a *app) catalogServiceDialog(c *ui.Context) {
 	s := d.service
 	current, disabled, valid := a.mgr.DirectoryApp(s.PointID, s.Generation, s.ResourceVersion, s.ID)
 	ui.Modal(c, &a.detailOpen, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 			dialogHeader(c, "服务详情", s.Name+" · "+s.PointName)
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() {
 				ui.Column(c).Gap(8).Children(func() {
 					if !valid {
 						ui.Text(c, "资源或连接已变化，请关闭详情后重新选择。").TextColor(c.Theme().Warning).Wrap()
 					}
-					ui.Text(c, a.detailApp.TypeLabel()).FontSize(12)
-					ui.Text(c, a.detailApp.Description).FontSize(12).Wrap()
+					ui.Text(c, a.detailApp.TypeLabel()).FontSize(fontSizeMeta)
+					ui.Text(c, a.detailApp.Description).FontSize(fontSizeMeta).Wrap()
 					for _, address := range a.detailApp.AddressLines() {
-						ui.Text(c, address).FontSize(12).Wrap()
+						ui.Text(c, address).FontSize(fontSizeMeta).Wrap()
 					}
 					if ui.Button(c, "复制全部地址").Clicked() {
 						a.copyText(strings.Join(a.detailApp.AddressLines(), "\n"))
@@ -158,12 +158,12 @@ func (a *app) catalogServiceDialog(c *ui.Context) {
 							}
 						}
 					})
-					ui.Text(c, "检查只验证 TCP 建立，不验证网页、TLS 或业务登录。").FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+					ui.Text(c, "检查只验证 TCP 建立，不验证网页、TLS 或业务登录。").FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
 					if d.pending != nil {
-						ui.Text(c, "正在检查…").FontSize(12)
+						ui.Text(c, "正在检查…").FontSize(fontSizeMeta)
 					}
 					if d.result != "" {
-						ui.Text(c, d.result).FontSize(12).Wrap()
+						ui.Text(c, d.result).FontSize(fontSizeMeta).Wrap()
 					}
 				})
 			})

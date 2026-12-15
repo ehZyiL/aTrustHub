@@ -118,9 +118,9 @@ func (a *app) retryCatalog() {
 func (a *app) appsSection(c *ui.Context) {
 	a.refreshCatalog()
 	t := c.Theme()
-	ui.Column(c).Grow(1).MinHeight(0).Gap(10).Children(func() {
+	ui.Column(c).Grow(1).MinHeight(0).Gap(12).Children(func() {
 		pageBar(c, "", "常用网站与网关服务，集中在这里。", func() {
-			if a.serviceSearchOpen && ui.Button(c, "返回首页").FontSize(12).Clicked() {
+			if a.serviceSearchOpen && ui.Button(c, "返回首页").FontSize(fontSizeMeta).Clicked() {
 				a.goTab(0)
 			}
 		})
@@ -132,19 +132,19 @@ func (a *app) appsSection(c *ui.Context) {
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
 			// Keep the overlay scrollbar and its drag target outside the cards.
-			ui.Column(c).Padding(0, 18, 0, 0).Gap(16).Children(func() {
+			ui.Column(c).Padding(0, 16, 0, 0).Gap(16).Children(func() {
 				a.libraryNotice(c)
 				a.librarySites(c, true)
 				ui.Column(c).Gap(8).Children(func() {
-					ui.Text(c, "网关发布").FontSize(14).Bold().Tooltip("网关发布指服务器下发给你的内网服务列表")
-					ui.Text(c, "服务器发布给你的内网服务列表").FontSize(12).TextColor(t.TextMuted).Wrap()
+					ui.Text(c, "网关发布").FontSize(fontSizeSection).Bold().Tooltip("网关发布指服务器下发给你的内网服务列表")
+					ui.Text(c, "服务器发布给你的内网服务列表").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 					switch {
 					case a.serviceCatalog.pending != nil:
-						ui.Text(c, "正在更新服务列表…").FontSize(12).TextColor(t.TextMuted)
+						ui.Text(c, "正在更新服务列表…").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 					case a.serviceCatalog.incomplete:
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-							ui.Text(c, "部分网关资源尚未完整加载，可能少显示部分服务。").FontSize(12).TextColor(t.Warning).Wrap()
-							if ui.Button(c, "重新加载服务").Label("重新加载不完整的服务列表").FontSize(12).Clicked() {
+							ui.Text(c, "部分网关资源尚未完整加载，可能少显示部分服务。").FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
+							if ui.Button(c, "重新加载服务").Label("重新加载不完整的服务列表").FontSize(fontSizeMeta).Clicked() {
 								a.retryCatalog()
 							}
 						})

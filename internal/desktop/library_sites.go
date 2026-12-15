@@ -233,7 +233,7 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 		if complete {
 			title = "收藏与最近使用"
 		}
-		ui.Text(c, title).FontSize(14).Bold()
+		ui.Text(c, title).FontSize(fontSizeSection).Bold()
 		if !complete {
 			items = items[:min(len(items), siteTileLimit)]
 		} else if len(items) > 0 {
@@ -244,7 +244,7 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 					if ui.Button(c, "上一页网站").Disabled(a.catalogSiteOffset == 0).Clicked() {
 						a.catalogSiteOffset = max(0, a.catalogSiteOffset-pageSize)
 					}
-					ui.Text(c, fmt.Sprintf("第 %d 页，共 %d 项", a.catalogSiteOffset/pageSize+1, len(items))).FontSize(11)
+					ui.Text(c, fmt.Sprintf("第 %d 页，共 %d 个", a.catalogSiteOffset/pageSize+1, len(items))).Font("monospace").FontSize(fontSizeMeta)
 					if ui.Button(c, "下一页网站").Disabled(a.catalogSiteOffset+pageSize >= len(items)).Clicked() {
 						a.catalogSiteOffset += pageSize
 					}
@@ -256,8 +256,8 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 		if len(items) == 0 {
 			if complete && hasWebsites {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, "没有匹配的网站。").FontSize(12).TextColor(c.Theme().TextMuted).Wrap()
-					if ui.Button(c, "清除搜索和筛选").Label("清除网站搜索和筛选").FontSize(12).Clicked() {
+					ui.Text(c, "没有匹配的网站。").FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
+					if ui.Button(c, "清除搜索和筛选").Label("清除网站搜索和筛选").FontSize(fontSizeMeta).Clicked() {
 						a.appQuery = ""
 						a.serviceFilter = 0
 						a.catalogSiteOffset = 0
@@ -265,14 +265,14 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 					}
 				})
 			} else {
-				ui.Text(c, "把常用内网网站放在这里，下次直接打开。").FontSize(12).TextColor(c.Theme().TextMuted).Wrap()
+				ui.Text(c, "把常用内网网站放在这里，下次直接打开。").FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
 			}
 		}
 		if len(items) > 0 {
-			ui.Column(c).Radius(8).Border(1, c.Theme().Border).Background(c.Theme().Surface).Children(func() {
+			ui.Column(c).Radius(radiusCard).Border(1, hairline(c.Theme())).Background(c.Theme().Surface).Children(func() {
 				for i, item := range items {
 					if i > 0 {
-						ui.Divider(c)
+						divider(c)
 					}
 					a.librarySiteRow(c, item, complete)
 				}
@@ -280,14 +280,14 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 		}
 		if complete {
 			ui.Row(c).Gap(8).Wrap().Children(func() {
-				if ui.Button(c, "添加网站收藏").FontSize(12).Clicked() {
+				if ui.Button(c, "添加网站收藏").FontSize(fontSizeMeta).Clicked() {
 					a.editLibrarySite(librarySiteItem{})
 				}
-				if len(d.Local.Recents) > 0 && ui.Button(c, "清空最近使用").FontSize(12).Clicked() {
+				if len(d.Local.Recents) > 0 && ui.Button(c, "清空最近使用").FontSize(fontSizeMeta).Clicked() {
 					a.libraryMutation(library.Mutation{Operation: "recent.clear"})
 				}
 			})
-		} else if ui.Button(c, "查看全部内网服务").FontSize(12).Clicked() {
+		} else if ui.Button(c, "查看全部内网服务").FontSize(fontSizeMeta).Clicked() {
 			a.serviceSearchOpen = true
 			a.settings.open = false
 			a.serviceFilter, a.catalogSiteOffset, a.catalogOffset = 0, 0, 0
@@ -301,12 +301,12 @@ func (a *app) librarySiteRow(c *ui.Context, item librarySiteItem, manage bool) {
 	if item.SiteID != "" {
 		key = "site:" + item.SiteID
 	}
-	ui.Row(c).Key(key).Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key(key).Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Label("打开网站 " + item.ID)
 		open.Children(func() {
-			ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, item.Name).FontSize(13).Bold().Ellipsis("…")
-				ui.Text(c, item.URL).FontSize(11).TextColor(c.Theme().TextMuted).Ellipsis("…").Tooltip(item.URL)
+			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+				ui.Text(c, item.Name).FontSize(fontSizeBody).Bold().Ellipsis("…")
+				ui.Text(c, item.URL).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Ellipsis("…").Tooltip(item.URL)
 			})
 		})
 		if open.Clicked() {
@@ -327,7 +327,7 @@ func (a *app) librarySiteRow(c *ui.Context, item librarySiteItem, manage bool) {
 				if item.SiteID != "" && m.Item("删除网站").Chosen() {
 					a.libraryDeleting = item.SiteID
 				}
-			}).Label("网站操作 " + item.ID).FontSize(12)
+			}).Label("网站操作 " + item.ID).FontSize(fontSizeMeta)
 		}
 	})
 }
@@ -335,7 +335,7 @@ func (a *app) librarySiteRow(c *ui.Context, item librarySiteItem, manage bool) {
 func (a *app) libraryDialogs(c *ui.Context) {
 	if e := &a.libraryEditor; e.open {
 		ui.Modal(c, &e.open, func() {
-			ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+			ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 				dialogHeader(c, "保存网站", "网站与本机浏览器项目分别保存；关联接入点用于整理，不授予访问权限。")
 				ui.Field(c, "网站名称", func() { ui.TextInput(c, &e.name) })
 				ui.Field(c, "网站地址", func() { ui.TextInput(c, &e.url).Placeholder("https://portal.example/") })
@@ -389,7 +389,7 @@ func (a *app) libraryDialogs(c *ui.Context) {
 	if a.libraryDeleting != "" {
 		open := true
 		ui.Modal(c, &open, func() {
-			ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+			ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 				dialogHeader(c, "删除网站", "同时删除此网站的最近记录和本机启动关联；原浏览器项目保留。")
 				if ui.Button(c, "取消删除网站").Clicked() {
 					a.libraryDeleting = ""
@@ -423,7 +423,7 @@ func (a *app) libraryOpenDialog(c *ui.Context) {
 	}
 	launchers, changed := matchingLaunchers(a.cfg, d, item)
 	ui.Modal(c, &o.open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 			dialogHeader(c, "打开网站", item.Name)
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).Children(func() {
 				ui.Column(c).Gap(8).Children(func() {
@@ -452,7 +452,7 @@ func (a *app) libraryOpenDialog(c *ui.Context) {
 							}
 						}
 					}
-					ui.Text(c, "使用代理浏览器打开（沿用当前模式的代理规则）：").FontSize(12).Wrap()
+					ui.Text(c, "使用代理浏览器打开（沿用当前模式的代理规则）：").FontSize(fontSizeMeta).Wrap()
 					pointID := d.LocalPointID(item.PointRef)
 					for _, point := range a.cfg.Points {
 						if pointID != "" && point.ID != pointID {

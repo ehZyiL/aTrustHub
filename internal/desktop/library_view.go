@@ -120,10 +120,10 @@ func (a *app) libraryNotice(c *ui.Context) {
 		return
 	}
 	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, libraryFailureText(status.Code)).FontSize(12).TextColor(c.Theme().Warning).Wrap()
+		ui.Text(c, libraryFailureText(status.Code)).FontSize(fontSizeMeta).TextColor(c.Theme().Warning).Wrap()
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, libraryFailureHint(status.Code)).FontSize(12).TextColor(c.Theme().TextMuted).Wrap()
-			if ui.Button(c, "重试读取资料").FontSize(12).Clicked() {
+			ui.Text(c, libraryFailureHint(status.Code)).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
+			if ui.Button(c, "重试读取资料").FontSize(fontSizeMeta).Clicked() {
 				if err := s.Retry(); err != nil {
 					a.setToast(libraryFailureText(appcore.LibraryErrorCode(err)))
 				}

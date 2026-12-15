@@ -191,15 +191,28 @@ func (a *app) simpleHero(c *ui.Context, v vpn.View) {
 		a.openEditor(v)
 	}
 	a.simpleCaptureSelector(c)
-	if mode := a.captureMode(); v.State == vpn.StateOnline && mode != captureOff && !a.tunPending.Load() {
-		ui.Text(c, mode+"生效中").FontSize(fontSizeMeta).TextColor(t.Success)
+	rt := a.captureRuntimeState()
+	if v.State == vpn.StateOnline && rt.Kind != captureRuntimeOff {
+		color := t.TextMuted
+		switch rt.Kind {
+		case captureRuntimeActive:
+			color = t.Success
+		case captureRuntimeSwitching, captureRuntimeClosing:
+			color = t.Warning
+		case captureRuntimePartial, captureRuntimeFailed, captureRuntimeCleanupFailed:
+			color = t.Danger
+		}
+		line := ui.Text(c, rt.Label).FontSize(fontSizeMeta).TextColor(color)
+		if rt.Error != "" {
+			line = line.Tooltip(rt.Error)
+		}
 	}
 }
 
 // simpleCaptureSelector 是卡片内紧凑优雅的接管方式分段切换器。
 func (a *app) simpleCaptureSelector(c *ui.Context) {
 	t := c.Theme()
-	cur := a.captureMode()
+	cur := a.captureRuntimeState().Mode
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Text(c, "网络接管").FontSize(fontSizeMeta).Bold().TextColor(t.TextMuted)
 		seg := ui.Row(c).Padding(2).Radius(radiusPill).Background(t.SurfaceHover).

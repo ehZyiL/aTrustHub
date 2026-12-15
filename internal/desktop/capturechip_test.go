@@ -12,6 +12,7 @@ import (
 	"github.com/ehzyil/connect-hub/internal/localapps"
 	"github.com/ehzyil/connect-hub/internal/localapps/takeover"
 	"github.com/ehzyil/connect-hub/internal/model"
+	"github.com/ehzyil/connect-hub/internal/vpn"
 )
 
 // withATrustPoint 给测试配置加一个 aTrust 接入点：旧全局 TUN 只认 aTrust 会话。
@@ -394,7 +395,7 @@ func TestCaptureAppCaptureSuffixMatrix(t *testing.T) {
 		{"清理中", false, false, true, false, "", "切换中…"},
 		{"切换目标等待落地", false, false, false, true, "", "切换中…"},
 		{"切换中优先于运行", true, false, false, true, "", "切换中…"},
-		{"清理失败", false, false, true, false, "cleanup pending", "未生效"},
+		{"清理失败", false, false, true, false, "cleanup pending", "清理未完成"},
 		{"未运行", false, false, false, false, "", "未生效"},
 	}
 	for _, tc := range cases {
@@ -416,6 +417,50 @@ func assertCaptureChipText(t *testing.T, a *app, want string) {
 		}
 	}
 	t.Fatalf("芯片文案缺少 %q；texts = %s", want, strings.Join(tt.Texts(), "|"))
+}
+
+// blockingCloseRuntime 让真实控制器的 Close 停在清理中，用来验证「不使用 · 正在关闭」
+// 这种短暂但关键的过渡态。只在测试内扩展，不改共享的 controllerRuntime。
+type blockingCloseRuntime struct {
+	*controllerRuntime
+	started     chan struct{}
+	release     chan struct{}
+	startOnce   sync.Once
+	releaseOnce sync.Once
+}
+
+func newBlockingCloseRuntime() *blockingCloseRuntime {
+	return &blockingCloseRuntime{
+		controllerRuntime: &controllerRuntime{done: make(chan struct{})},
+		started:           make(chan struct{}),
+		release:           make(chan struct{}),
+	}
+}
+
+func (r *blockingCloseRuntime) Close() error {
+	r.startOnce.Do(func() { close(r.started) })
+	<-r.release
+	return r.controllerRuntime.Close()
+}
+
+func (r *blockingCloseRuntime) unblock() { r.releaseOnce.Do(func() { close(r.release) }) }
+
+func simpleHeroTexts(a *app) string {
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Children(func() {
+			a.simpleHero(c, vpn.View{Name: "网关", State: vpn.StateOnline})
+		})
+	}, 720, 480)
+	tt.Frame()
+	return strings.Join(tt.Texts(), "|")
+}
+
+func captureStatusTexts(a *app) string {
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Children(func() { a.captureStatus(c) })
+	}, 720, 300)
+	tt.Frame()
+	return strings.Join(tt.Texts(), "|")
 }
 
 // 用真实 takeover.Controller 的启动、阻塞、部分失败与清理失败转场验证芯片展示。
@@ -486,10 +531,211 @@ func TestCaptureChipAppCaptureLifecycle(t *testing.T) {
 		waitController(t, ctrl, func(s resourceTUNStatus) bool {
 			return !s.Running && !s.Busy && s.CleanupPending && s.Error != ""
 		})
-		if mode, text := a.captureChipStatus(); mode != captureAppCapture || text != captureAppCapture+" · 未生效" {
+		if mode, text := a.captureChipStatus(); mode != captureAppCapture || text != captureAppCapture+" · 清理未完成" {
 			t.Fatalf("清理失败时芯片 = %q / %q", mode, text)
 		}
-		assertCaptureChipText(t, a, captureAppCapture+" · 未生效")
+		assertCaptureChipText(t, a, captureAppCapture+" · 清理未完成")
+	})
+	t.Run("用户选择不使用后正在关闭", func(t *testing.T) {
+		a := testApp(t)
+		r := newBlockingCloseRuntime()
+		ctrl := &takeover.Controller{
+			Configs:      func() ([]localapps.CaptureConfig, error) { return nil, nil },
+			StartCapture: func(context.Context, []localapps.CaptureConfig) (localapps.SystemCapture, error) { return r, nil },
+			SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+		}
+		a.resourceTUN = ctrl
+		t.Cleanup(func() {
+			r.unblock()
+			_ = ctrl.Close()
+		})
+		ctrl.Start()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Running && s.Error == "" })
+		a.applyCaptureMode(captureOff)
+		select {
+		case <-r.started:
+		case <-time.After(time.Second):
+			t.Fatal("控制器没有开始清理")
+		}
+		if mode, text := a.captureChipStatus(); mode != captureOff || text != captureOff+" · 正在关闭" {
+			t.Fatalf("关闭中芯片 = %q / %q", mode, text)
+		}
+		assertCaptureChipText(t, a, captureOff+" · 正在关闭")
+		r.unblock()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool {
+			return !s.Running && !s.Busy && !s.CleanupPending
+		})
+		if mode, text := a.captureChipStatus(); mode != captureOff || text != captureOff {
+			t.Fatalf("关闭完成后芯片 = %q / %q", mode, text)
+		}
+		assertCaptureChipText(t, a, captureOff)
+	})
+	t.Run("用户选择不使用后清理失败", func(t *testing.T) {
+		a := testApp(t)
+		r := &controllerRuntime{done: make(chan struct{})}
+		r.cleanupFailures.Store(1)
+		ctrl := &takeover.Controller{
+			Configs:      func() ([]localapps.CaptureConfig, error) { return nil, nil },
+			StartCapture: func(context.Context, []localapps.CaptureConfig) (localapps.SystemCapture, error) { return r, nil },
+			SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+		}
+		a.resourceTUN = ctrl
+		t.Cleanup(func() { _ = ctrl.Close() })
+		ctrl.Start()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Running && s.Error == "" })
+		a.applyCaptureMode(captureOff)
+		waitController(t, ctrl, func(s resourceTUNStatus) bool {
+			return !s.Running && !s.Busy && s.CleanupPending && s.Error != ""
+		})
+		if mode, text := a.captureChipStatus(); mode != captureOff || text != captureOff+" · 清理未完成" {
+			t.Fatalf("清理失败时芯片 = %q / %q", mode, text)
+		}
+		assertCaptureChipText(t, a, captureOff+" · 清理未完成")
+	})
+}
+
+// 简单模式与设置页对 Busy / 部分失败使用同一套生命周期语义，不能误报绿色生效。
+func TestCaptureSimpleAndSettingsLifecycleStatus(t *testing.T) {
+	t.Run("简单模式 Busy 显示处理中", func(t *testing.T) {
+		a := testApp(t)
+		release := make(chan struct{})
+		ctrl := &takeover.Controller{
+			Configs: func() ([]localapps.CaptureConfig, error) { return nil, nil },
+			StartCapture: func(ctx context.Context, _ []localapps.CaptureConfig) (localapps.SystemCapture, error) {
+				select {
+				case <-release:
+					return &controllerRuntime{done: make(chan struct{})}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			},
+			SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+		}
+		a.resourceTUN = ctrl
+		t.Cleanup(func() {
+			close(release)
+			_ = ctrl.Close()
+		})
+		ctrl.Start()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Busy })
+		texts := simpleHeroTexts(a)
+		if strings.Contains(texts, "生效中") {
+			t.Fatalf("Busy 时简单模式不该显示生效中：%s", texts)
+		}
+		if !strings.Contains(texts, "应用接管处理中…") {
+			t.Fatalf("Busy 时简单模式应显示处理中：%s", texts)
+		}
+	})
+
+	t.Run("简单模式部分失败不显示生效中", func(t *testing.T) {
+		a := testApp(t)
+		r := &controllerRuntime{done: make(chan struct{})}
+		ctrl := &takeover.Controller{
+			Configs: func() ([]localapps.CaptureConfig, error) {
+				return nil, takeover.PartialError{Reasons: []string{"网关 B：不可用"}}
+			},
+			StartCapture: func(context.Context, []localapps.CaptureConfig) (localapps.SystemCapture, error) { return r, nil },
+			SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+		}
+		a.resourceTUN = ctrl
+		t.Cleanup(func() { _ = ctrl.Close() })
+		ctrl.Start()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Running && s.Error != "" })
+		texts := simpleHeroTexts(a)
+		if strings.Contains(texts, "应用接管生效中") {
+			t.Fatalf("部分失败时简单模式不该显示已生效：%s", texts)
+		}
+		if !strings.Contains(texts, "应用接管部分生效") {
+			t.Fatalf("部分失败时简单模式应显示部分生效：%s", texts)
+		}
+	})
+
+	t.Run("设置页 Busy 不显示已接管", func(t *testing.T) {
+		if !supportsResourceTUN() {
+			t.Skip("当前平台不支持应用接管")
+		}
+		a := testApp(t)
+		release := make(chan struct{})
+		ctrl := &takeover.Controller{
+			Configs: func() ([]localapps.CaptureConfig, error) { return nil, nil },
+			StartCapture: func(ctx context.Context, _ []localapps.CaptureConfig) (localapps.SystemCapture, error) {
+				select {
+				case <-release:
+					return &controllerRuntime{done: make(chan struct{})}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			},
+			SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+		}
+		a.resourceTUN = ctrl
+		t.Cleanup(func() {
+			close(release)
+			_ = ctrl.Close()
+		})
+		ctrl.Start()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Busy })
+		texts := captureStatusTexts(a)
+		if strings.Contains(texts, "应用接管：已接管") {
+			t.Fatalf("Busy 时设置页不该显示已接管：%s", texts)
+		}
+		if !strings.Contains(texts, "应用接管：处理中…") {
+			t.Fatalf("Busy 时设置页应显示处理中：%s", texts)
+		}
+	})
+
+	t.Run("设置页部分失败不显示已接管", func(t *testing.T) {
+		if !supportsResourceTUN() {
+			t.Skip("当前平台不支持应用接管")
+		}
+		a := testApp(t)
+		r := &controllerRuntime{done: make(chan struct{})}
+		ctrl := &takeover.Controller{
+			Configs: func() ([]localapps.CaptureConfig, error) {
+				return nil, takeover.PartialError{Reasons: []string{"网关 B：不可用"}}
+			},
+			StartCapture: func(context.Context, []localapps.CaptureConfig) (localapps.SystemCapture, error) { return r, nil },
+			SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+		}
+		a.resourceTUN = ctrl
+		t.Cleanup(func() { _ = ctrl.Close() })
+		ctrl.Start()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Running && s.Error != "" })
+		texts := captureStatusTexts(a)
+		if strings.Contains(texts, "应用接管：已接管") {
+			t.Fatalf("部分失败时设置页不该显示已接管：%s", texts)
+		}
+		if !strings.Contains(texts, "应用接管：部分生效，需检查") {
+			t.Fatalf("部分失败时设置页应提示需检查：%s", texts)
+		}
+	})
+
+	t.Run("设置页清理失败", func(t *testing.T) {
+		if !supportsResourceTUN() {
+			t.Skip("当前平台不支持应用接管")
+		}
+		a := testApp(t)
+		r := &controllerRuntime{done: make(chan struct{})}
+		r.cleanupFailures.Store(1)
+		ctrl := &takeover.Controller{
+			Configs:      func() ([]localapps.CaptureConfig, error) { return nil, nil },
+			StartCapture: func(context.Context, []localapps.CaptureConfig) (localapps.SystemCapture, error) { return r, nil },
+			SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+		}
+		a.resourceTUN = ctrl
+		t.Cleanup(func() { _ = ctrl.Close() })
+		ctrl.Start()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Running && s.Error == "" })
+		if err := ctrl.StopAndWait(); err == nil {
+			t.Fatal("预期清理失败")
+		}
+		waitController(t, ctrl, func(s resourceTUNStatus) bool {
+			return !s.Running && !s.Busy && s.CleanupPending && s.Error != ""
+		})
+		texts := captureStatusTexts(a)
+		if !strings.Contains(texts, "应用接管：清理未完成") {
+			t.Fatalf("清理失败时设置页应显示清理未完成：%s", texts)
+		}
 	})
 }
 

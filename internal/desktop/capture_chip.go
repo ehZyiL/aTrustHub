@@ -53,7 +53,7 @@ func captureChipText(mode string, active, pending, ready bool) string {
 // captureAppCaptureSuffix 只根据控制器的真实生命周期状态给应用接管档位定后缀。
 // resourceTUNActive 包含 Busy/CleanupPending，它表示“占用中”而不是“已成功”：
 // 只有 Running 且没有错误才是已生效；Running 同时带错误说明部分资源接管失败；
-// 正在启动/停止/清理都算切换中；清理失败或没在运行则是未生效。
+// 正在启动/停止/清理都算切换中；清理失败要明确报「清理未完成」，没在运行则未生效。
 func captureAppCaptureSuffix(running, busy, cleanupPending bool, errText string, switching bool) string {
 	switch {
 	case switching || busy:
@@ -62,7 +62,7 @@ func captureAppCaptureSuffix(running, busy, cleanupPending bool, errText string,
 		if errText == "" {
 			return "切换中…"
 		}
-		return "未生效"
+		return "清理未完成"
 	case running:
 		if errText != "" {
 			return "部分生效"
@@ -73,36 +73,16 @@ func captureAppCaptureSuffix(running, busy, cleanupPending bool, errText string,
 	}
 }
 
-// captureChipStatus 汇总芯片这一帧要显示的档位与运行时状态。切换中的目标
-// 档位优先于 captureMode() 回读到的旧档位，和设置页里的下拉保持一致。
+// captureChipStatus 汇总芯片这一帧要显示的档位与运行时状态。统一走
+// captureRuntimeState：切换中的目标档位、关闭过程与清理失败都和设置页/简单
+// 模式共用同一份生命周期判断。
 func (a *app) captureChipStatus() (mode, text string) {
-	pendingMode := a.captureSwitchPending()
-	mode = a.captureMode()
-	if pendingMode != "" {
-		mode = pendingMode
+	rt := a.captureRuntimeState()
+	mode = rt.Mode
+	if rt.Suffix != "" {
+		return mode, mode + " · " + rt.Suffix
 	}
-	if mode == captureOff {
-		return mode, captureChipText(mode, false, false, false)
-	}
-	if mode == captureAppCapture {
-		status := resourceTUNStatus{}
-		if a.resourceTUN != nil {
-			status = a.resourceTUN.View()
-		}
-		suffix := captureAppCaptureSuffix(status.Running, status.Busy, status.CleanupPending,
-			status.Error, pendingMode == captureAppCapture)
-		return mode, mode + " · " + suffix
-	}
-	active, pending := false, pendingMode == mode
-	switch mode {
-	case captureSystem:
-		active = a.sysProxyOn.Load()
-	case captureGlobalTUN:
-		active = a.tunOn.Load()
-		pending = pending || a.tunPending.Load()
-	}
-	ready, _ := a.captureReady(mode)
-	return mode, captureChipText(mode, active, pending, ready)
+	return mode, mode
 }
 
 // captureChip 是顶栏的「状态 + 切接管」胶囊与它的下拉。

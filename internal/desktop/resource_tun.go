@@ -194,12 +194,19 @@ func (a *app) captureStatus(c *ui.Context) {
 	if a.resourceTUN != nil {
 		status = a.resourceTUN.View()
 	}
+	state := appCaptureState(status)
 	switch {
-	case status.Running:
+	case state.Kind == captureRuntimeActive:
 		ui.Text(c, "应用接管：已接管 IPv4 TCP + DNS（UDP 试验）").
 			FontSize(fontSizeBody).TextColor(t.Success)
-	case status.Busy:
+	case state.Kind == captureRuntimePartial:
+		ui.Text(c, "应用接管：部分生效，需检查").FontSize(fontSizeBody).TextColor(t.Danger).
+			Tooltip(state.Error)
+	case state.Kind == captureRuntimeSwitching && status.Busy:
 		ui.Text(c, "应用接管：处理中…").FontSize(fontSizeBody).TextColor(t.Warning)
+	case state.Kind == captureRuntimeCleanupFailed:
+		ui.Text(c, "应用接管：清理未完成").FontSize(fontSizeBody).TextColor(t.Danger).
+			Tooltip(state.Error)
 	case status.CleanupPending:
 		ui.Text(c, "应用接管：上次的清理还没完成").FontSize(fontSizeBody).TextColor(t.Warning)
 	case status.Error != "":

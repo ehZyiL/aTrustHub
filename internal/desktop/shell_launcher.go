@@ -327,7 +327,6 @@ func (a *app) launcherBody(c *ui.Context) {
 			a.pointsSummaryBar(c)
 			pageBar(c, "", fmt.Sprintf("%d 个", len(views)), func() {
 				if len(views) > 0 {
-					ui.Text(c, "点击卡片编辑").FontSize(12).TextColor(c.Theme().TextMuted)
 					if ui.Button(c, "全部登录").Label("全部接入点重新登录").FontSize(12).Clicked() {
 						a.mgr.ConnectAll(false)
 					}

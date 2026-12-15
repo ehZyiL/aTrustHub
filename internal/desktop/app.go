@@ -245,6 +245,11 @@ type app struct {
 	routeDetailOpen  bool
 	routeDetail      string
 	certificateProbe certificateProbeDraft
+
+	// pointDetail 是接入点行名打开的「连接详情」弹窗。
+	pointDetailOpen     bool
+	pointDetailID       string
+	pointDetailSnapshot vpn.View
 	// settings is the settings dialog.
 	settings settingsDraft
 	// deleting is the ID whose deletion the app asks about.

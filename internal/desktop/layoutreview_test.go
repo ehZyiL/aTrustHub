@@ -140,6 +140,8 @@ func TestAccessPointActionsFitMinimumWindow(t *testing.T) {
 	if r, ok := tt.Find("登录 浙江大学网关"); !ok || r.W <= 0 || r.H <= 0 ||
 		r.X < 0 || r.Y < 0 || r.X+r.W > 720.5 || r.Y+r.H > 520.5 {
 		t.Errorf("滚动后应能操作靠后的接入点：found=%v rect=%+v", ok, r)
+	} else if r.Y < summary.Y+summary.H {
+		t.Errorf("滚动后的列表项与摘要栏重叠：login=%+v summary=%+v", r, summary)
 	}
 }
 

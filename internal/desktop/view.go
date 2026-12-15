@@ -116,6 +116,9 @@ func (a *app) view(c *ui.Context) {
 			})
 		})
 	}
+	if a.pointDetailOpen {
+		ui.Modal(c, &a.pointDetailOpen, func() { a.pointDetailModal(c) })
+	}
 	a.deleteView(c)
 	a.logoutView(c)
 	a.quitView(c)

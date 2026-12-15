@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/model"
@@ -107,6 +108,123 @@ func TestFailureSummaryMatchesRecentFailuresAndOpensLogs(t *testing.T) {
 	fails2 := a2.bus.TailMatching(4, func(e vpn.LogEntry) bool { return e.Source == vpn.AccessFail })
 	if len(fails2) != 4 || !tt2.HasText(fmt.Sprintf("需要处理 %d 项", len(fails2))) {
 		t.Fatalf("失败汇总应使用 recentFailures 窗口计数：count=%d texts=%v", len(fails2), tt2.Texts())
+	}
+}
+
+// 行名是独立的详情入口：点击打开连接详情弹窗，与编辑配置分开。
+func TestPointDetailModalShowsViewFieldsAndEditIsSeparate(t *testing.T) {
+	a := layoutApp(t)
+	id := a.cfg.Points[0].ID
+	v, ok := a.mgr.View(id)
+	if !ok || v.State != vpn.StateOnline {
+		t.Fatalf("测试前提失败：接入点状态 = %v", v.State)
+	}
+	tt := ui.NewTester(a.view, 1120, 780)
+	tt.Frame()
+	if err := tt.Click("打开连接详情 " + v.Name); err != nil {
+		t.Fatalf("点击行名打开详情：%v", err)
+	}
+	tt.Frame()
+	if !a.pointDetailOpen || a.pointDetailID != id {
+		t.Fatalf("连接详情未打开：open=%v id=%q", a.pointDetailOpen, a.pointDetailID)
+	}
+	if a.editor.open {
+		t.Fatal("打开连接详情不应同时打开编辑器")
+	}
+	for _, want := range []string{"连接详情", "名称", "地址", "状态", "协议", "延迟", "代理地址", "隧道地址"} {
+		if !tt.HasText(want) {
+			t.Errorf("详情弹窗缺少字段 %q；texts = %v", want, tt.Texts())
+		}
+	}
+	for _, want := range []string{v.Name, addrOf(v), v.State.Label(), protocolLabel(v.Protocol)} {
+		if !tt.HasText(want) {
+			t.Errorf("详情弹窗未展示 vpn.View 值 %q；texts = %v", want, tt.Texts())
+		}
+	}
+	if proxy := a.pointProxy(v); proxy != "" && !tt.HasText(proxy) {
+		t.Errorf("详情弹窗缺少代理地址 %q；texts = %v", proxy, tt.Texts())
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatalf("关闭详情：%v", err)
+	}
+	tt.Frame()
+	if a.pointDetailOpen {
+		t.Fatal("关闭后连接详情仍打开")
+	}
+
+	if err := tt.Click("更多操作 " + v.Name); err != nil {
+		t.Fatalf("打开更多菜单：%v", err)
+	}
+	if _, ok := tt.Find("编辑配置"); !ok {
+		t.Fatal("更多菜单缺少编辑配置")
+	}
+	if err := tt.Click("编辑配置"); err != nil {
+		t.Fatalf("点击编辑配置：%v", err)
+	}
+	tt.Frame()
+	if !a.editor.open || a.editor.editingID != id || a.pointDetailOpen {
+		t.Fatalf("编辑入口未独立打开编辑器：open=%v editing=%q detail=%v", a.editor.open, a.editor.editingID, a.pointDetailOpen)
+	}
+}
+
+// 置顶不再作为行内常驻按钮，而是收进更多菜单；点击菜单项不改写编辑器状态。
+func TestPointPinLivesInMoreMenuNotInline(t *testing.T) {
+	a := layoutApp(t)
+	v, _ := a.mgr.View(a.cfg.Points[1].ID)
+	tt := ui.NewTester(func(c *ui.Context) { a.pointCard(c, v) }, 880, 520)
+	tt.Frame()
+	if _, ok := tt.Find("置顶 " + v.Name); ok {
+		t.Fatal("置顶不应作为行内常驻按钮")
+	}
+	if _, ok := tt.Find("取消置顶 " + v.Name); ok {
+		t.Fatal("取消置顶不应作为行内常驻按钮")
+	}
+	if err := tt.Click("更多操作 " + v.Name); err != nil {
+		t.Fatalf("打开更多菜单：%v", err)
+	}
+	for _, item := range []string{"编辑配置", "置顶", "复制地址"} {
+		if _, ok := tt.Find(item); !ok {
+			t.Errorf("更多菜单缺少 %q", item)
+		}
+	}
+	if err := tt.Click("置顶"); err != nil {
+		t.Fatalf("点击置顶：%v", err)
+	}
+	tt.Frame()
+	if a.editor.open || !a.librarySnapshot().IsPinned(v.ID) {
+		t.Fatal("置顶菜单项应只修改置顶状态")
+	}
+	if err := tt.Click("更多操作 " + v.Name); err != nil {
+		t.Fatalf("重新打开更多菜单：%v", err)
+	}
+	if _, ok := tt.Find("取消置顶"); !ok {
+		t.Fatal("置顶后菜单应显示取消置顶")
+	}
+}
+
+// 已连接行就地展示证据：隧道地址、接入点代理和拨号延迟都来自现有值。
+func TestOnlinePointShowsEvidenceRow(t *testing.T) {
+	a := layoutApp(t)
+	v, ok := a.mgr.View(a.cfg.Points[0].ID)
+	if !ok {
+		t.Fatal("缺少测试接入点")
+	}
+	v.Latency = 28 * time.Millisecond
+	tt := ui.NewTester(func(c *ui.Context) { a.pointCard(c, v) }, 880, 520)
+	tt.Frame()
+	for _, want := range []string{"隧道地址", "接入点代理", "拨号延迟"} {
+		if !tt.HasText(want) {
+			t.Errorf("已连接行缺少证据字段 %q；texts = %v", want, tt.Texts())
+		}
+	}
+	if v.ClientIP != "" && !tt.HasText(v.ClientIP) {
+		t.Errorf("证据行缺少隧道地址 %q", v.ClientIP)
+	}
+	if proxy := a.pointProxy(v); proxy != "" && !tt.HasText(proxy) {
+		t.Errorf("证据行缺少接入点代理 %q", proxy)
+	}
+	if !tt.HasText("28ms") {
+		t.Errorf("证据行缺少拨号延迟 28ms；texts = %v", tt.Texts())
 	}
 }
 

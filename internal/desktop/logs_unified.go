@@ -91,37 +91,37 @@ func (a *app) logsSection(c *ui.Context) {
 				failed++
 			}
 		}
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if ui.Segmented(c, &a.accessFilter, "全部结果", "成功", "失败").Label("筛选访问结果").Changed() {
 				a.logPage = 0
 			}
-			ui.Text(c, fmt.Sprintf("成功 %d · 失败 %d", succeeded, failed)).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("成功 %d · 失败 %d", succeeded, failed)).FontSize(fontSizeMeta).Font("monospace").TextColor(t.TextMuted)
 		})
 	}
 	entries := filterLogEntries(all, a.logCategory, a.accessFilter)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf("本次运行缓存 · 筛选结果 %d 条", len(entries))).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, fmt.Sprintf("本次运行缓存 · 筛选结果 %d 条", len(entries))).FontSize(fontSizeMeta).Font("monospace").TextColor(t.TextMuted)
 		ui.Row(c).Grow(1)
-		if ui.Button(c, "复制筛选结果").FontSize(11).Clicked() {
+		if ui.Button(c, "复制筛选结果").FontSize(fontSizeMeta).Clicked() {
 			a.copyText(formatLogEntries(entries))
 		}
-		if ui.Button(c, "清空筛选结果").FontSize(11).Clicked() {
+		if ui.Button(c, "清空筛选结果").FontSize(fontSizeMeta).Clicked() {
 			category, result := a.logCategory, a.accessFilter
 			a.bus.ClearMatching(func(e vpn.LogEntry) bool { return logMatches(e, category, result) })
 			entries = nil
 			a.logPage = 0
 		}
 	})
-	ui.Text(c, "按最新记录排序；复制和清空包含筛选后的所有页，清空仅影响窗口缓存。").FontSize(11).TextColor(t.TextMuted).Wrap()
+	ui.Text(c, "按最新记录排序；复制和清空包含筛选后的所有页，清空仅影响窗口缓存。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 	pages := max(1, (len(entries)+logRenderLimit-1)/logRenderLimit)
 	a.logPage = min(max(0, a.logPage), pages-1)
 	if pages > 1 {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c, "上一页").FontSize(11).Disabled(a.logPage == 0).Clicked() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if ui.Button(c, "上一页").FontSize(fontSizeMeta).Disabled(a.logPage == 0).Clicked() {
 				a.logPage--
 			}
-			ui.Text(c, fmt.Sprintf("第 %d / %d 页 · 每页最多 %d 条", a.logPage+1, pages, logRenderLimit)).FontSize(11).TextColor(t.TextMuted)
-			if ui.Button(c, "下一页").FontSize(11).Disabled(a.logPage == pages-1).Clicked() {
+			ui.Text(c, fmt.Sprintf("第 %d / %d 页 · 每页最多 %d 条", a.logPage+1, pages, logRenderLimit)).FontSize(fontSizeMeta).Font("monospace").TextColor(t.TextMuted)
+			if ui.Button(c, "下一页").FontSize(fontSizeMeta).Disabled(a.logPage == pages-1).Clicked() {
 				a.logPage++
 			}
 		})
@@ -142,10 +142,10 @@ func (a *app) logsSection(c *ui.Context) {
 			noResults(c, title, hint)
 			return
 		}
-		ui.Column(c).Padding(0, 10).Radius(8).Border(1, t.Border).Background(t.Surface).Children(func() {
+		ui.Column(c).Padding(0, 12).Radius(radiusCard).Border(1, hairline(t)).Background(t.Surface).Children(func() {
 			for i := end - 1; i >= start; i-- {
 				if i < end-1 {
-					ui.Divider(c)
+					divider(c)
 				}
 				a.logRow(c, entries[i])
 			}
@@ -155,8 +155,8 @@ func (a *app) logsSection(c *ui.Context) {
 
 func (a *app) logRow(c *ui.Context, e vpn.LogEntry) {
 	t := c.Theme()
-	ui.Row(c).Padding(7, 2).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, e.At.Format("15:04:05")).Font("monospace").FontSize(11).TextColor(t.TextMuted)
+	ui.Row(c).Padding(8, 2).Gap(8).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, e.At.Format("15:04:05")).Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		label, tone := "运行", t.TextMuted
 		switch logEntryCategory(e) {
 		case logCategoryAccess:
@@ -167,9 +167,9 @@ func (a *app) logRow(c *ui.Context, e vpn.LogEntry) {
 		case logCategoryCapture:
 			label, tone = "接管", t.Accent
 		}
-		ui.Text(c, label).FontSize(12).TextColor(tone).Tooltip(e.Source)
-		ui.Text(c, e.Line).FontSize(12).TextColor(t.Text).Grow(1).Wrap()
-		if e.Route != nil && ui.Button(c, "详情").Label("路由详情 "+e.Line).FontSize(11).Clicked() {
+		ui.Text(c, label).FontSize(fontSizeMeta).TextColor(tone).Tooltip(e.Source)
+		ui.Text(c, e.Line).FontSize(fontSizeMeta).TextColor(t.Text).Grow(1).Wrap()
+		if e.Route != nil && ui.Button(c, "详情").Label("路由详情 "+e.Line).FontSize(fontSizeMeta).Clicked() {
 			a.routeDetail = e.Route.Detail()
 			a.routeDetailOpen = true
 		}

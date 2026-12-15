@@ -147,42 +147,42 @@ func (a *app) dnsProbeView(c *ui.Context) {
 		}
 	}
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 			dialogHeader(c, "内网 DNS 诊断", d.name+" · "+d.summary)
 			ui.Field(c, "内网域名", func() { ui.TextInput(c, &d.domain).Placeholder("db.corp.example") })
 			ui.Field(c, "查询类型", func() { ui.Select(c, &d.kind, []string{"A", "AAAA", "CNAME", "TXT", "MX", "SRV"}) })
 			ui.Checkbox(c, &d.capture, "旧版 IP 授权兼容检查（不验证当前接管映射）")
 			ui.Checkbox(c, &d.automatic, "按资源归属查询（应用域名默认 DNS 归属）")
-			if ui.Button(c, "预览 DNS 归属").FontSize(11).Clicked() {
+			if ui.Button(c, "预览 DNS 归属").FontSize(fontSizeMeta).Clicked() {
 				id := d.id
 				if d.automatic {
 					id = ""
 				}
 				d.result = formatRouteDecision(a.mgr.PreviewDNS(d.domain, id))
 			}
-			ui.Text(c, "查询使用当前 VPN 的 DNS；公网名称不会被转发。此工具不修改系统 DNS，解析成功也不代表业务端口已经可用。").FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+			ui.Text(c, "查询使用当前 VPN 的 DNS；公网名称不会被转发。此工具不修改系统 DNS，解析成功也不代表业务端口已经可用。").FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
 			ui.Field(c, "接管 TCP 检查端口", func() { ui.TextInput(c, &d.port) })
 			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, "检查运行中映射 DNS").FontSize(11).Disabled(d.running).Clicked() {
+				if ui.Button(c, "检查运行中映射 DNS").FontSize(fontSizeMeta).Disabled(d.running).Clicked() {
 					a.startMappedProbe(false)
 				}
-				if ui.Button(c, "检查映射 DNS 并连接 TCP").FontSize(11).Disabled(d.running).Clicked() {
+				if ui.Button(c, "检查映射 DNS 并连接 TCP").FontSize(fontSizeMeta).Disabled(d.running).Clicked() {
 					a.startMappedProbe(true)
 				}
 			})
 			if d.result != "" {
-				ui.Scroll(c).MaxHeight(210).Children(func() { ui.Text(c, d.result).FontSize(13).Wrap() })
+				ui.Scroll(c).MaxHeight(210).Children(func() { ui.Text(c, d.result).FontSize(fontSizeBody).Wrap() })
 			}
 			dialogFooter(c, func() {
 				if d.running {
 					ui.Spinner(c)
-					ui.Text(c, "查询中…").FontSize(11).TextColor(c.Theme().TextMuted)
+					ui.Text(c, "查询中…").FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted)
 				}
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "关闭").FontSize(11).Clicked() {
+				if ui.Button(c, "关闭").FontSize(fontSizeMeta).Clicked() {
 					d.open = false
 				}
-				if ui.PrimaryButton(c, "查询").Label("查询 DNS").FontSize(11).Disabled(d.running).Clicked() {
+				if ui.PrimaryButton(c, "查询").Label("查询 DNS").FontSize(fontSizeMeta).Disabled(d.running).Clicked() {
 					a.startDNSProbe()
 				}
 			})

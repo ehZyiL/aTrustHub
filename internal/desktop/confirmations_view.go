@@ -25,20 +25,20 @@ func (a *app) deleteView(c *ui.Context) {
 	}
 	open := a.deleting != ""
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(12).Children(func() {
 			dialogHeader(c, "删除接入点", "只影响这个接入点，其他配置不变")
 			name := "这个接入点"
 			if p != nil {
 				name = "「" + p.Name + "」"
 			}
 			ui.Text(c, "删除 "+name+" 会断开它的登录，并删除保存的密码和 TOTP 密钥。").
-				FontSize(13).TextColor(t.Text)
+				FontSize(fontSizeBody).TextColor(t.Text)
 			dialogFooter(c, func() {
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "取消").FontSize(11).Clicked() {
+				if ui.Button(c, "取消").FontSize(fontSizeMeta).Clicked() {
 					a.deleting = ""
 				}
-				if ui.PrimaryButton(c, "确认删除").FontSize(11).Clicked() {
+				if ui.PrimaryButton(c, "确认删除").FontSize(fontSizeMeta).Clicked() {
 					a.removePoint(a.deleting)
 					a.deleting = ""
 				}
@@ -110,15 +110,15 @@ func (a *app) logoutView(c *ui.Context) {
 	}
 	open := a.logoutAsk != ""
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(12).Children(func() {
 			dialogHeader(c, "退出登录", body)
-			ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted).Wrap()
+			ui.Text(c, hint).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 			dialogFooter(c, func() {
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "取消").FontSize(11).Clicked() {
+				if ui.Button(c, "取消").FontSize(fontSizeMeta).Clicked() {
 					a.logoutAsk = ""
 				}
-				if ui.Button(c, "确认退出登录").FontSize(11).Background(t.Danger).
+				if ui.Button(c, "确认退出登录").FontSize(fontSizeMeta).Background(t.Danger).
 					TextColor(t.AccentText).Clicked() {
 					id := a.logoutAsk
 					a.logoutAsk = ""
@@ -151,17 +151,17 @@ func (a *app) quitView(c *ui.Context) {
 	line, hint := a.quitImpact()
 	open := a.quitAsk
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(12).Children(func() {
 			dialogHeader(c, "退出 "+appName+"？", line)
 			if hint != "" {
-				ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted).Wrap()
+				ui.Text(c, hint).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 			}
 			dialogFooter(c, func() {
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "取消").FontSize(11).Clicked() {
+				if ui.Button(c, "取消").FontSize(fontSizeMeta).Clicked() {
 					a.quitAsk = false
 				}
-				if ui.Button(c, "确认退出").FontSize(11).Background(t.Danger).
+				if ui.Button(c, "确认退出").FontSize(fontSizeMeta).Background(t.Danger).
 					TextColor(t.AccentText).Clicked() {
 					a.quitAsk = false
 					a.doQuit()

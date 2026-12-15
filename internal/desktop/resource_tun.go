@@ -197,33 +197,33 @@ func (a *app) captureStatus(c *ui.Context) {
 	switch {
 	case status.Running:
 		ui.Text(c, "应用接管：已接管 IPv4 TCP + DNS（UDP 试验）").
-			FontSize(13).TextColor(t.Success)
+			FontSize(fontSizeBody).TextColor(t.Success)
 	case status.Busy:
-		ui.Text(c, "应用接管：处理中…").FontSize(13).TextColor(t.Warning)
+		ui.Text(c, "应用接管：处理中…").FontSize(fontSizeBody).TextColor(t.Warning)
 	case status.CleanupPending:
-		ui.Text(c, "应用接管：上次的清理还没完成").FontSize(13).TextColor(t.Warning)
+		ui.Text(c, "应用接管：上次的清理还没完成").FontSize(fontSizeBody).TextColor(t.Warning)
 	case status.Error != "":
-		ui.Text(c, "应用接管：需检查").FontSize(13).TextColor(t.Danger).
+		ui.Text(c, "应用接管：需检查").FontSize(fontSizeBody).TextColor(t.Danger).
 			Tooltip(status.Error)
 	default:
-		ui.Text(c, "应用接管：未启用").FontSize(13).TextColor(t.TextMuted)
+		ui.Text(c, "应用接管：未启用").FontSize(fontSizeBody).TextColor(t.TextMuted)
 		// 没开始接管时直接把「还差什么」写在这里：EasyConnect 没有全局 TUN，
 		// 这一档就是它唯一的透明入口，不能只在下拉里默默少一项。
 		if reason := a.captureBlocker(captureAppCapture); reason != "" {
-			ui.Text(c, reason).FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+			ui.Text(c, reason).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 		}
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		if status.Error != "" && ui.Button(c, "查看失败原因").FontSize(11).Clicked() {
+		if status.Error != "" && ui.Button(c, "查看失败原因").FontSize(fontSizeMeta).Clicked() {
 			a.toast = status.Error
 		}
-		if status.Busy && a.resourceTUN != nil && ui.Button(c, "取消接管").FontSize(11).Clicked() {
+		if status.Busy && a.resourceTUN != nil && ui.Button(c, "取消接管").FontSize(fontSizeMeta).Clicked() {
 			a.stopAppCaptureByUser()
 		}
-		if status.CleanupPending && a.resourceTUN != nil && ui.Button(c, "重试清理").FontSize(11).Clicked() {
+		if status.CleanupPending && a.resourceTUN != nil && ui.Button(c, "重试清理").FontSize(fontSizeMeta).Clicked() {
 			a.resourceTUN.Stop()
 		}
-		if ui.Button(c, "接管日志").FontSize(11).Clicked() {
+		if ui.Button(c, "接管日志").FontSize(fontSizeMeta).Clicked() {
 			a.openTUNLog()
 		}
 	})

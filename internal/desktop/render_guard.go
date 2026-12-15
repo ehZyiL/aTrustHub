@@ -87,23 +87,23 @@ func (a *app) clearRenderPanic() {
 func (a *app) renderPanicPage(c *ui.Context, msg string) {
 	t := c.Theme()
 	count := a.renderPanicCount.Load()
-	ui.Column(c).Fill().Padding(28).Gap(12).Center().Background(t.Background).Children(func() {
-		ui.Text(c, "界面渲染出错").FontSize(15).Bold().TextColor(t.Danger)
+	ui.Column(c).Fill().Padding(16).Gap(12).Center().Background(t.Background).Children(func() {
+		ui.Text(c, "界面渲染出错").FontSize(fontSizeTitle).Bold().TextColor(t.Danger)
 		ui.Text(c, "这一帧的界面状态不完整，已停止重建，避免反复崩溃。后台连接与网络接管仍在运行。").
-			FontSize(12).TextColor(t.TextMuted).Wrap().MaxWidth(520).Center()
-		ui.Text(c, msg).Font("monospace").FontSize(11).TextColor(t.TextMuted).
+			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(520).Center()
+		ui.Text(c, msg).Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted).
 			Wrap().MaxWidth(520).Center()
 		// 连续两次以上说明不是偶发：重试只会闪回，主出口换成日志目录。
 		if count >= 2 {
 			ui.Text(c, fmt.Sprintf("已连续 %d 次渲染失败。这通常意味着某条配置或某个面板的状态坏了，重试大概率仍会失败；请先看日志定位，必要时重启应用。", count)).
-				FontSize(11).TextColor(t.Warning).Wrap().MaxWidth(520).Center()
+				FontSize(fontSizeMeta).TextColor(t.Warning).Wrap().MaxWidth(520).Center()
 		}
 		ui.Row(c).Gap(8).Children(func() {
 			if count >= 2 {
 				if ui.PrimaryButton(c, "打开日志目录").Clicked() {
 					a.openLogDir()
 				}
-				if ui.Button(c, "再次尝试").FontSize(11).Clicked() {
+				if ui.Button(c, "再次尝试").FontSize(fontSizeMeta).Clicked() {
 					a.clearRenderPanic()
 					a.invalidate()
 				}
@@ -113,7 +113,7 @@ func (a *app) renderPanicPage(c *ui.Context, msg string) {
 				a.clearRenderPanic()
 				a.invalidate()
 			}
-			if ui.Button(c, "打开日志目录").FontSize(11).Clicked() {
+			if ui.Button(c, "打开日志目录").FontSize(fontSizeMeta).Clicked() {
 				a.openLogDir()
 			}
 		})

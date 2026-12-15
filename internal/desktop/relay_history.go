@@ -133,19 +133,19 @@ func (a *app) relayHistoryConfirmView(c *ui.Context) {
 	t := c.Theme()
 	open := true
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 			dialogHeader(c, "解除历史保护", p.Name)
 			ui.Text(c, "该分享的历史归属缓存已损坏或缺失，无法证明哪些地址以前属于这个接入点。").
-				FontSize(12).Wrap()
+				FontSize(fontSizeMeta).Wrap()
 			ui.Text(c, "解除后，这些地址将不再被视为受管目标，可能按普通公网从本机直连。").
-				FontSize(12).TextColor(t.Warning).Wrap()
+				FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 			dialogFooter(c, func() {
-				if ui.Button(c, "保持保护").FontSize(11).Clicked() {
+				if ui.Button(c, "保持保护").FontSize(fontSizeMeta).Clicked() {
 					a.askingClearRelayHistory = ""
 					a.invalidate()
 				}
 				ui.Row(c).Grow(1)
-				if ui.PrimaryButton(c, "确认解除").FontSize(11).Clicked() {
+				if ui.PrimaryButton(c, "确认解除").FontSize(fontSizeMeta).Clicked() {
 					a.askingClearRelayHistory = ""
 					if err := a.clearRelayHistoryProtection(id); err != nil {
 						a.toast = "解除失败：" + err.Error()

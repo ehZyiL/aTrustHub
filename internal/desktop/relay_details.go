@@ -17,13 +17,45 @@ import (
 
 // relayDiagnoseDraft is the connection check panel for an imported node.
 type relayDiagnoseDraft struct {
-	open    bool
-	pointID string
-	name    string
-	running bool
-	lines   []string
-	err     string
-	results chan relayDiagnoseResult
+	open       bool
+	pointID    string
+	name       string
+	running    bool
+	lines      []string
+	lineStates []int
+	err        string
+	results    chan relayDiagnoseResult
+}
+
+const (
+	diagnoseLineNeutral = iota
+	diagnoseLineOK
+	diagnoseLineFail
+	diagnoseLineSkipped
+)
+
+// splitDiagnoseLines strips the textual check marks from relay.FormatReport and
+// records a state per line, so the panel can draw status dots instead of glyphs.
+func splitDiagnoseLines(raw []string) ([]string, []int) {
+	lines := make([]string, 0, len(raw))
+	states := make([]int, 0, len(raw))
+	for _, line := range raw {
+		state := diagnoseLineNeutral
+		switch {
+		case strings.HasPrefix(line, "\u2713 "):
+			line = strings.TrimPrefix(line, "\u2713 ")
+			state = diagnoseLineOK
+		case strings.HasPrefix(line, "\u2715 "):
+			line = strings.TrimPrefix(line, "\u2715 ")
+			state = diagnoseLineFail
+		case strings.HasPrefix(line, "\u2013 "):
+			line = strings.TrimPrefix(line, "\u2013 ")
+			state = diagnoseLineSkipped
+		}
+		lines = append(lines, line)
+		states = append(states, state)
+	}
+	return lines, states
 }
 
 type relayDiagnoseResult struct {
@@ -70,6 +102,7 @@ func (a *app) openRelayDiagnose(pointID string) {
 	d.pointID = pointID
 	d.name = p.Name
 	d.lines = nil
+	d.lineStates = nil
 	d.err = ""
 	d.running = true
 	if d.results == nil {
@@ -101,7 +134,7 @@ func (a *app) relayDiagnoseView(c *ui.Context) {
 	select {
 	case res := <-d.results:
 		d.running = false
-		d.lines = res.lines
+		d.lines, d.lineStates = splitDiagnoseLines(res.lines)
 		if res.err != nil {
 			d.err = res.err.Error()
 		}
@@ -109,39 +142,51 @@ func (a *app) relayDiagnoseView(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 			dialogHeader(c, "连接诊断", d.name)
 			ui.Text(c, "诊断按口令 → TCP → 身份 → 认证 → 资源 → 业务依次检查；超时只说明未在期限内完成，不能据此断定是防火墙。").
-				FontSize(11).TextColor(t.TextMuted).Wrap()
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).MinHeight(0).
 				ScrollbarInsets(4, 2, 4, 0).Children(func() {
-				ui.Column(c).Padding(0, 12, 6, 0).Gap(4).Children(func() {
+				ui.Column(c).Padding(0, 12, 8, 0).Gap(4).Children(func() {
 					if d.running {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Spinner(c)
-							ui.Text(c, "正在检查…").FontSize(12)
+							ui.Text(c, "正在检查…").FontSize(fontSizeMeta)
 						})
 					}
-					for _, line := range d.lines {
+					for i, line := range d.lines {
+						state := diagnoseLineNeutral
+						if i < len(d.lineStates) {
+							state = d.lineStates[i]
+						}
 						color := t.TextMuted
-						if strings.HasPrefix(line, "✓") {
+						switch state {
+						case diagnoseLineOK:
 							color = t.Success
-						} else if strings.HasPrefix(line, "✕") {
+						case diagnoseLineFail:
 							color = t.Danger
 						}
-						ui.Text(c, line).FontSize(12).TextColor(color).Wrap()
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							if state == diagnoseLineNeutral {
+								ui.Row(c).Width(6)
+							} else {
+								ui.Row(c).Size(6, 6).Radius(3).Background(color)
+							}
+							ui.Text(c, line).FontSize(fontSizeMeta).TextColor(color).Grow(1).Wrap()
+						})
 					}
 					if d.err != "" {
-						ui.Text(c, d.err).FontSize(11).TextColor(t.Danger).Wrap()
+						ui.Text(c, d.err).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 					}
 				})
 			})
 			dialogFooter(c, func() {
-				if ui.Button(c, "关闭").FontSize(11).Clicked() {
+				if ui.Button(c, "关闭").FontSize(fontSizeMeta).Clicked() {
 					d.open = false
 				}
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "重新检查").FontSize(11).Disabled(d.running).Clicked() {
+				if ui.Button(c, "重新检查").FontSize(fontSizeMeta).Disabled(d.running).Clicked() {
 					a.openRelayDiagnose(d.pointID)
 				}
 			})
@@ -160,21 +205,23 @@ func (a *app) openLANShareDiagnose() {
 	d.running = false
 	d.err = ""
 	d.lines = nil
+	d.lineStates = nil
 	view := relay.View{}
 	if a.lanShare != nil {
 		view = a.lanShare.View()
 	}
 	add := func(ok bool, text string) {
-		mark := "✓"
+		state := diagnoseLineOK
 		if !ok {
-			mark = "✕"
+			state = diagnoseLineFail
 		}
-		d.lines = append(d.lines, mark+" "+text)
+		d.lines = append(d.lines, text)
+		d.lineStates = append(d.lineStates, state)
 	}
 	add(view.State == relay.StateRunning, "监听状态："+stateLabelOf(view.State))
 	if view.State == relay.StateRunning {
 		add(true, fmt.Sprintf("监听地址：%s:%d", view.Address, view.Port))
-		add(true, fmt.Sprintf("活跃客户端：%d", view.Clients))
+		add(true, fmt.Sprintf("活跃客户端：%d 个", view.Clients))
 	}
 	code, err := a.lanShareCode()
 	if err == nil && code != "" {
@@ -185,6 +232,7 @@ func (a *app) openLANShareDiagnose() {
 	add(true, "共享范围：整个接入点「"+orDash(view.PointName)+"」")
 	if view.Failure != "" {
 		d.lines = append(d.lines, "原因："+view.Failure)
+		d.lineStates = append(d.lineStates, diagnoseLineNeutral)
 	}
 	a.invalidate()
 }
@@ -221,13 +269,13 @@ func (a *app) relayPointView(c *ui.Context) {
 	t := c.Theme()
 	view, _ := a.mgr.View(p.ID)
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 			dialogHeader(c, "局域网中继接入点", p.Name)
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).MinHeight(0).
 				ScrollbarInsets(4, 2, 4, 0).Children(func() {
-				ui.Column(c).Padding(0, 14, 8, 0).Gap(8).Children(func() {
+				ui.Column(c).Padding(0, 12, 8, 0).Gap(8).Children(func() {
 					ui.Text(c, "本机不直接登录这个网关：连接由同事的分享主机转发，公网走本机网络。").
-						FontSize(12).TextColor(t.TextMuted).Wrap()
+						FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 					rows := [][2]string{
 						{"分享主机", net.JoinHostPort(p.Server, strconv.Itoa(p.Port))},
 						{"状态", view.State.Label()},
@@ -238,20 +286,20 @@ func (a *app) relayPointView(c *ui.Context) {
 					}
 					for _, row := range rows {
 						ui.Row(c).Gap(8).Children(func() {
-							ui.Text(c, row[0]).FontSize(12).TextColor(t.TextMuted).Width(120)
-							ui.Text(c, row[1]).FontSize(12).Wrap()
+							ui.Text(c, row[0]).FontSize(fontSizeMeta).TextColor(t.TextMuted).Width(120)
+							ui.Text(c, row[1]).FontSize(fontSizeMeta).Wrap()
 						})
 					}
 					if view.Error != "" {
-						ui.Text(c, view.Error).FontSize(12).TextColor(t.Danger).Wrap()
+						ui.Text(c, view.Error).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 					}
 					// A node whose history is unknown or incomplete stays out of
 					// automatic login and keeps unknown targets off the direct
 					// path. Only the user can accept that loss.
 					if blocked := a.mgr.RelayAutoConnectBlocked(p.ID); blocked {
 						ui.Text(c, "历史归属不完整或无法读取：本节点不自动连接，未知目标不会直连。恢复可信历史前保持此状态。").
-							FontSize(11).TextColor(t.Warning).Wrap()
-						if ui.Button(c, "解除历史保护…").FontSize(11).Clicked() {
+							FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
+						if ui.Button(c, "解除历史保护…").FontSize(fontSizeMeta).Clicked() {
 							d.open = false
 							a.askingClearRelayHistory = p.ID
 							a.invalidate()
@@ -261,11 +309,11 @@ func (a *app) relayPointView(c *ui.Context) {
 					// share never changes it on its own.
 					if view.State == vpn.StateOnline {
 						if reason := a.captureBlocker(captureSystem); reason != "" {
-							ui.Text(c, "系统代理当前不可开启："+reason).FontSize(11).TextColor(t.TextMuted).Wrap()
+							ui.Text(c, "系统代理当前不可开启："+reason).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 						} else if a.captureMode() == captureSystem {
 							ui.Text(c, "系统代理已开启：支持系统代理的应用会走本机入口，再按资源归属分流。").
-								FontSize(11).TextColor(t.TextMuted).Wrap()
-						} else if ui.PrimaryButton(c, "开启系统代理").FontSize(11).Clicked() {
+								FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
+						} else if ui.PrimaryButton(c, "开启系统代理").FontSize(fontSizeMeta).Clicked() {
 							d.open = false
 							a.applyCaptureMode(captureSystem)
 							a.invalidate()
@@ -274,17 +322,17 @@ func (a *app) relayPointView(c *ui.Context) {
 				})
 			})
 			dialogFooter(c, func() {
-				if ui.Button(c, "删除接入点").FontSize(11).Background(t.Danger).
+				if ui.Button(c, "删除接入点").FontSize(fontSizeMeta).Background(t.Danger).
 					TextColor(t.AccentText).Clicked() {
 					d.open = false
 					a.deleting = p.ID
 				}
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "连接诊断").FontSize(11).Clicked() {
+				if ui.Button(c, "连接诊断").FontSize(fontSizeMeta).Clicked() {
 					d.open = false
 					a.openRelayDiagnose(p.ID)
 				}
-				if ui.Button(c, "关闭").FontSize(11).Clicked() {
+				if ui.Button(c, "关闭").FontSize(fontSizeMeta).Clicked() {
 					d.open = false
 				}
 			})

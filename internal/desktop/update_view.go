@@ -12,19 +12,19 @@ func (a *app) updateControls(c *ui.Context) {
 	t := c.Theme()
 
 	if a.updateBusy.Load() {
-		ui.Text(c, a.updateStageText()).FontSize(12).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, a.updateStageText()).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		ui.Progress(c, float64(a.updateProgressPercent())/100)
 		return
 	}
 	// 下载结束后阶段文案还会保留一阵：失败原因和「已下载，请按提示安装」
 	// 都要留在界面上，不能一闪而过。
 	if stage := a.updateStageText(); stage != "" {
-		ui.Text(c, stage).FontSize(12).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, stage).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 	}
 
 	// 旧链路只有发布页：没有可以校验的产物，只能开浏览器。
 	if !info.Signed {
-		if ui.PrimaryButton(c, "下载 v"+info.Version).FontSize(12).Clicked() {
+		if ui.PrimaryButton(c, "下载 v"+info.Version).FontSize(fontSizeMeta).Clicked() {
 			a.openUpdate()
 		}
 		return
@@ -32,7 +32,7 @@ func (a *app) updateControls(c *ui.Context) {
 
 	if info.ForceUpdate || info.Outdated {
 		ui.Text(c, "此版本必须升级后才能继续使用。").
-			FontSize(12).TextColor(t.Danger).Wrap()
+			FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 	}
 	// 有新版本时这一块只留「升级」这一个动作：更新说明在 cf-auth 的
 	// 历史版本页上看，「关于」页的「历史版本」按钮就是入口。
@@ -44,10 +44,10 @@ func (a *app) updateControls(c *ui.Context) {
 		if !canAuto {
 			label = "下载 v" + info.Version + " 安装包"
 		}
-		if ui.PrimaryButton(c, label).FontSize(12).Clicked() {
+		if ui.PrimaryButton(c, label).FontSize(fontSizeMeta).Clicked() {
 			a.startUpdate()
 		}
-		if canAuto && ui.Button(c, "只下载安装包").FontSize(12).Clicked() {
+		if canAuto && ui.Button(c, "只下载安装包").FontSize(fontSizeMeta).Clicked() {
 			a.downloadOnly()
 		}
 	})

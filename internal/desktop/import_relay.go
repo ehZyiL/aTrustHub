@@ -81,25 +81,42 @@ func (a *app) relayImportView(c *ui.Context) {
 			a.closeLANDiscovery()
 			a.stopPairImport()
 		}
-		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 			dialogHeader(c, "同事分享", "两边的设备需要在同一个局域网里")
-			ui.Row(c).Gap(6).Children(func() {
-				disc := "发现局域网分享"
-				codeLabel := "粘贴口令"
-				if d.tab == 0 {
-					disc = "● " + disc
-				} else {
-					codeLabel = "● " + codeLabel
+			tabButton := func(label string, active bool, onClick func()) {
+				btn := ui.ButtonBase(c).Padding(4, 12).Radius(radiusControl).
+					Background(t.Surface).Border(1, t.Border).Gap(8).
+					AlignItems(ui.Center).Label(label).Cursor(ui.CursorPointer)
+				if active {
+					btn = btn.Background(t.SurfaceHover)
 				}
-				if ui.Button(c, disc).FontSize(11).Clicked() {
+				if btn.Pressed() {
+					btn = btn.Background(t.SurfacePressed)
+				} else if btn.Hovered() {
+					btn = btn.Background(t.SurfaceHover)
+				}
+				btn.Children(func() {
+					dot := ui.Transparent
+					if active {
+						dot = t.Accent
+					}
+					ui.Row(c).Size(6, 6).Radius(3).Background(dot)
+					ui.Text(c, label).FontSize(fontSizeMeta).TextColor(t.Text)
+				})
+				if btn.Clicked() {
+					onClick()
+				}
+			}
+			ui.Row(c).Gap(8).Children(func() {
+				tabButton("发现局域网分享", d.tab == 0, func() {
 					if d.tab != 0 {
 						a.stopPairImport()
 						d.tab = 0
 						a.openLANDiscovery()
 					}
 					a.invalidate()
-				}
-				if ui.Button(c, codeLabel).FontSize(11).Clicked() {
+				})
+				tabButton("粘贴口令", d.tab != 0, func() {
 					a.stopPairImport()
 					if d.tab == 2 {
 						d.pinnedKey = ""
@@ -108,11 +125,11 @@ func (a *app) relayImportView(c *ui.Context) {
 					d.tab = 1
 					a.closeLANDiscovery()
 					a.invalidate()
-				}
+				})
 			})
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).MinHeight(0).
 				ScrollbarInsets(4, 2, 4, 0).Children(func() {
-				ui.Column(c).Padding(0, 14, 8, 0).Gap(10).Children(func() {
+				ui.Column(c).Padding(0, 12, 8, 0).Gap(12).Children(func() {
 					if d.tab == 0 {
 						a.relayDiscoveryBody(c, d)
 					} else if d.tab == 2 {
@@ -121,17 +138,17 @@ func (a *app) relayImportView(c *ui.Context) {
 						a.relayCodeBody(c, d)
 					}
 					if d.err != "" {
-						ui.Text(c, d.err).FontSize(11).TextColor(t.Danger).Wrap()
+						ui.Text(c, d.err).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 					}
 				})
 			})
 			dialogFooter(c, func() {
-				if ui.Button(c, "关闭").FontSize(11).Clicked() {
+				if ui.Button(c, "关闭").FontSize(fontSizeMeta).Clicked() {
 					a.closeRelayImport()
 				}
 				ui.Row(c).Grow(1)
 				if d.tab == 1 {
-					if ui.PrimaryButton(c, "添加并连接").FontSize(11).
+					if ui.PrimaryButton(c, "添加并连接").FontSize(fontSizeMeta).
 						Disabled(!d.parsed || d.busy).Clicked() {
 						a.submitRelayImport()
 					}
@@ -150,15 +167,15 @@ func (a *app) relayImportView(c *ui.Context) {
 func (a *app) relayCodeBody(c *ui.Context, d *relayImportDraft) {
 	t := c.Theme()
 	if d.pinnedKey != "" {
-		ui.Column(c).Gap(3).Children(func() {
+		ui.Column(c).Gap(4).Children(func() {
 			if d.pinned.Name != "" {
-				ui.Text(c, "正在加入："+d.pinned.Name).FontSize(12).Bold().Wrap()
+				ui.Text(c, "正在加入："+d.pinned.Name).FontSize(fontSizeMeta).Bold().Wrap()
 			}
 			ui.Text(c, d.pinned.Address+":"+fmt.Sprint(d.pinned.Port)).
-				FontSize(11).TextColor(t.TextMuted)
+				FontSize(fontSizeMeta).TextColor(t.TextMuted)
 			ui.Text(c, "口令里的分享 ID、地址和端口必须与这条发现记录一致。").
-				FontSize(11).TextColor(t.TextMuted).Wrap()
-			if ui.Button(c, "不指定候选，按普通口令导入").FontSize(11).Clicked() {
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
+			if ui.Button(c, "不指定候选，按普通口令导入").FontSize(fontSizeMeta).Clicked() {
 				d.pinned = discovery.Candidate{}
 				d.pinnedKey = ""
 				d.err = ""
@@ -172,23 +189,23 @@ func (a *app) relayCodeBody(c *ui.Context, d *relayImportDraft) {
 		}
 	})
 	ui.Text(c, "VPN 资源走共享主机，公网走本机。口令只在本机解析，不会联网；点击添加后才验证对端证书和口令。").
-		FontSize(11).TextColor(t.TextMuted).Wrap()
+		FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 	if d.parsed {
-		ui.Column(c).Gap(6).Children(func() {
+		ui.Column(c).Gap(8).Children(func() {
 			ui.Row(c).Gap(8).Children(func() {
-				ui.Text(c, "名称").FontSize(12).TextColor(t.TextMuted).Width(96)
-				ui.Text(c, orDash(d.code.DisplayName())).FontSize(12).Wrap()
+				ui.Text(c, "名称").FontSize(fontSizeMeta).TextColor(t.TextMuted).Width(96)
+				ui.Text(c, orDash(d.code.DisplayName())).FontSize(fontSizeMeta).Wrap()
 			})
 			ui.Row(c).Gap(8).Children(func() {
-				ui.Text(c, "地址").FontSize(12).TextColor(t.TextMuted).Width(96)
-				ui.Text(c, d.code.Address()).FontSize(12).Wrap()
+				ui.Text(c, "地址").FontSize(fontSizeMeta).TextColor(t.TextMuted).Width(96)
+				ui.Text(c, d.code.Address()).FontSize(fontSizeMeta).Wrap()
 			})
 			ui.Row(c).Gap(8).Children(func() {
-				ui.Text(c, "指纹").FontSize(12).TextColor(t.TextMuted).Width(96)
-				ui.Text(c, shortFingerprint(d.code.Fingerprint)).Font("monospace").FontSize(11).Wrap()
+				ui.Text(c, "指纹").FontSize(fontSizeMeta).TextColor(t.TextMuted).Width(96)
+				ui.Text(c, shortFingerprint(d.code.Fingerprint)).Font("monospace").FontSize(fontSizeMeta).Wrap()
 			})
 			if exists := a.findRelayPoint(d.code); exists != nil {
-				ui.Text(c, "已导入过同一分享："+exists.Name).FontSize(12).TextColor(t.Warning).Wrap()
+				ui.Text(c, "已导入过同一分享："+exists.Name).FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 			}
 		})
 	}

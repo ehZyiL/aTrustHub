@@ -30,31 +30,31 @@ func desktopOptionalFeatures(view license.DesktopRunView, windows bool) string {
 func (a *app) desktopAuthPage(c *ui.Context) {
 	theme := c.Theme()
 	view := *a.desktopAuth.view.Load()
-	ui.Column(c).Fill().Padding(24).Gap(12).Background(theme.Background).Children(func() {
+	ui.Column(c).Fill().Padding(16).Gap(12).Background(theme.Background).Children(func() {
 		pageBar(c, "桌面授权", "", func() {
-			if ui.Button(c, "退出应用").FontSize(12).Clicked() {
+			if ui.Button(c, "退出应用").FontSize(fontSizeMeta).Clicked() {
 				a.askQuit()
 			}
 		})
 		ui.Column(c).Grow(1).MinHeight(0).Center().Children(func() {
-			ui.Column(c).Width(520).Padding(28, 32).Gap(14).Center().Radius(18).
-				Background(theme.Surface).Border(1, theme.Border).
+			ui.Column(c).Width(520).Padding(16).Gap(12).Center().Radius(radiusCard).
+				Background(theme.Surface).Border(1, hairline(theme)).
 				Shadow(0, 2, 8, 0, cardShadow(theme)).Children(func() {
-				ui.Row(c).Size(56, 56).Radius(18).Center().Background(theme.Accent.Alpha(0.10)).Children(func() {
+				ui.Row(c).Size(56, 56).Radius(radiusControl).Center().Background(theme.Accent.Alpha(0.10)).Children(func() {
 					ui.Icon(c, shieldIcon).Size(26, 26).TextColor(theme.Accent)
 				})
-				ui.Text(c, view.message).FontSize(15).Bold().Wrap().MaxWidth(440).Center()
+				ui.Text(c, view.message).FontSize(fontSizeTitle).Bold().Wrap().MaxWidth(440).Center()
 				// 登录/检查/接管都要等一次跨区往返，没有动效会让人以为界面卡住。
 				if view.busy {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Spinner(c)
-						ui.Text(c, "正在处理，请稍候…").FontSize(11).TextColor(theme.TextMuted)
+						ui.Text(c, "正在处理，请稍候…").FontSize(fontSizeMeta).TextColor(theme.TextMuted)
 					})
 				}
 				if view.requestCode != "" {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "设备申请码").FontSize(11).TextColor(theme.TextMuted)
-						ui.Text(c, view.requestCode).Font("monospace").FontSize(15).TextColor(theme.Text)
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "设备申请码").FontSize(fontSizeMeta).TextColor(theme.TextMuted)
+						ui.Text(c, view.requestCode).Font("monospace").FontSize(fontSizeTitle).TextColor(theme.Text)
 						iconButton(c, copyIcon, "复制设备申请码", func() { a.copyText(view.requestCode) })
 					})
 				}
@@ -75,24 +75,24 @@ func (a *app) desktopAuthPage(c *ui.Context) {
 // 与按钮，不另做一份。
 func (a *app) desktopAuthUpdateControls(c *ui.Context) {
 	theme := c.Theme()
-	ui.Column(c).Gap(6).Width(440).Children(func() {
+	ui.Column(c).Gap(8).Width(440).Children(func() {
 		a.updateControls(c)
 		ui.Row(c).Gap(8).Wrap().Center().Children(func() {
 			checkLabel := "检查更新"
 			if a.updateChecking.Load() {
 				checkLabel = "正在检查…"
 			}
-			if ui.Button(c, checkLabel).FontSize(11).Clicked() {
+			if ui.Button(c, checkLabel).FontSize(fontSizeMeta).Clicked() {
 				go a.checkForUpdate(true)
 			}
-			if a.desktopAuth.config.Issuer != "" && ui.Button(c, "历史版本").FontSize(11).Clicked() {
+			if a.desktopAuth.config.Issuer != "" && ui.Button(c, "历史版本").FontSize(fontSizeMeta).Clicked() {
 				a.openReleases()
 			}
 		})
 		// 只留用户能行动的那半句：授权页把人挡在门外时，「不用先修好授权也能更新」
 		// 是他唯一的出路。签名机制是内部实现，用户拿它做不了任何决定。
 		ui.Text(c, "检查更新不需要登录。").
-			FontSize(10).TextColor(theme.TextMuted).Wrap()
+			FontSize(fontSizeMeta).TextColor(theme.TextMuted).Wrap()
 	})
 }
 
@@ -131,18 +131,18 @@ func (a *app) desktopResetView(c *ui.Context) {
 	t := c.Theme()
 	open := a.desktopResetAsk
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(12).Children(func() {
 			dialogHeader(c, "重置此设备身份？",
 				"本机会删除当前的设备密钥并重新提交申请，服务端会把它当成一台新设备。")
 			ui.Text(c, "旧设备记录会保留。如果它占着名额，请先在网页「我的设备」解绑。"+
 				"新申请按管理员设置审批。").
-				FontSize(11).TextColor(t.TextMuted).Wrap()
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 			dialogFooter(c, func() {
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "取消").FontSize(11).Clicked() {
+				if ui.Button(c, "取消").FontSize(fontSizeMeta).Clicked() {
 					a.desktopResetAsk = false
 				}
-				if ui.Button(c, "确认重置").FontSize(11).Background(t.Danger).
+				if ui.Button(c, "确认重置").FontSize(fontSizeMeta).Background(t.Danger).
 					TextColor(t.AccentText).Clicked() {
 					a.desktopResetAsk = false
 					a.desktopAuth.submit(desktopAuthResetDevice)

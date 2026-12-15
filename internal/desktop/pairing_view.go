@@ -99,8 +99,8 @@ func (a *app) pairingManageView(c *ui.Context, view relay.View) {
 	busy := d.busy || d.pairBusy
 	inv := d.pair.Invitation
 	activeInvite := inv != nil && !inv.Cancelled && time.Now().Before(inv.ExpiresAt) && inv.Approved < inv.Capacity
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Text(c, "邀请码与设备授权").FontSize(13).Bold()
+	ui.Column(c).Gap(8).Children(func() {
+		ui.Text(c, "邀请码与设备授权").FontSize(fontSizeBody).Bold()
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c, "生成邀请码").Disabled(busy || view.State != relay.StateRunning).Clicked() {
 				a.pairManageAction("create", "")
@@ -143,18 +143,18 @@ func (a *app) pairingManageView(c *ui.Context, view relay.View) {
 			} else if inv.Approved >= inv.Capacity {
 				status = "邀请码名额已用完"
 			}
-			ui.Text(c, status).FontSize(12).Wrap()
+			ui.Text(c, status).FontSize(fontSizeMeta).Font("monospace").Wrap()
 			if d.pairPIN != "" && !inv.Cancelled && remaining > 0 && inv.Approved < inv.Capacity {
-				ui.Text(c, d.pairPIN).Font("monospace").FontSize(22).Bold()
+				ui.Text(c, d.pairPIN).Font("monospace").FontSize(fontSizeDisplay).Bold()
 			}
 		}
-		ui.Text(c, "请双方核对会话校验码和设备标识后逐台批准。名称由申请者提供；取消/过期只阻止新申请。待批准请求独立保留 5 分钟。").FontSize(11).TextColor(t.TextMuted).Wrap()
-		ui.Text(c, fmt.Sprintf("待批准与最近请求（最多 %d 条）", relay.MaxPairRequests)).FontSize(12).Bold()
+		ui.Text(c, "请双方核对会话校验码和设备标识后逐台批准。名称由申请者提供；取消/过期只阻止新申请。待批准请求独立保留 5 分钟。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, fmt.Sprintf("待批准与最近请求（最多 %d 条）", relay.MaxPairRequests)).FontSize(fontSizeMeta).Bold()
 		for _, r := range d.pair.Requests {
 			r := r
-			ui.Column(c).Key("pair:" + r.ID).Gap(3).Children(func() {
-				ui.Text(c, r.Name+" · "+pairStateText(r.State)+" · 来源 "+r.Source).FontSize(12).Wrap()
-				ui.Text(c, "校验码 "+r.Verification+" · 设备 "+r.DeviceID).Font("monospace").FontSize(10).Wrap()
+			ui.Column(c).Key("pair:" + r.ID).Gap(4).Children(func() {
+				ui.Text(c, r.Name+" · "+pairStateText(r.State)+" · 来源 "+r.Source).FontSize(fontSizeMeta).Wrap()
+				ui.Text(c, "校验码 "+r.Verification+" · 设备 "+r.DeviceID).Font("monospace").FontSize(fontSizeMeta).Wrap()
 				if r.State == "pending" {
 					ui.Row(c).Gap(8).Children(func() {
 						if ui.Button(c, "批准").Label("批准 " + r.ID).Disabled(busy).Clicked() {
@@ -167,18 +167,18 @@ func (a *app) pairingManageView(c *ui.Context, view relay.View) {
 				}
 			})
 		}
-		ui.Text(c, fmt.Sprintf("已配对设备（%d）", len(d.pair.Devices))).FontSize(12).Bold()
+		ui.Text(c, fmt.Sprintf("已配对设备（%d 个）", len(d.pair.Devices))).FontSize(fontSizeMeta).Bold()
 		for _, device := range d.pair.Devices {
 			device := device
-			ui.Column(c).Key("device:" + device.ID).Gap(3).Children(func() {
-				ui.Text(c, device.Name+" · "+device.ID).FontSize(11).Wrap()
+			ui.Column(c).Key("device:" + device.ID).Gap(4).Children(func() {
+				ui.Text(c, device.Name+" · "+device.ID).FontSize(fontSizeMeta).Wrap()
 				if ui.Button(c, "撤销此设备").Label("撤销 " + device.ID).Disabled(busy).Clicked() {
 					a.pairManageAction("revoke", device.ID)
 				}
 			})
 		}
 		if d.pairConfirmAll {
-			ui.Text(c, "将断开并撤销全部 v2 设备；旧 v1 完整口令仍有效。要让所有口令失效请使用关闭共享。").FontSize(11).TextColor(t.Warning).Wrap()
+			ui.Text(c, "将断开并撤销全部 v2 设备；旧 v1 完整口令仍有效。要让所有口令失效请使用关闭共享。").FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 			if ui.Button(c, "确认撤销全部设备").Disabled(busy).Clicked() {
 				d.pairConfirmAll = false
 				a.pairManageAction("revoke-all", "")
@@ -189,7 +189,7 @@ func (a *app) pairingManageView(c *ui.Context, view relay.View) {
 		} else if ui.Button(c, "撤销全部已配对设备…").Disabled(busy || len(d.pair.Devices) == 0).Clicked() {
 			d.pairConfirmAll = true
 		}
-		ui.Text(c, "暂停共享保留已配对设备授权，但当前邀请码和临时配对请求会失效；恢复共享后已配对设备免输邀请码，新设备需重新生成邀请码。旧 v1 完整口令属于共享授权，无法单独识别或撤销其中一台设备；关闭共享会销毁主机身份并使全部口令和授权失效。").FontSize(11).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, "暂停共享保留已配对设备授权，但当前邀请码和临时配对请求会失效；恢复共享后已配对设备免输邀请码，新设备需重新生成邀请码。旧 v1 完整口令属于共享授权，无法单独识别或撤销其中一台设备；关闭共享会销毁主机身份并使全部口令和授权失效。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 	})
 }
 
@@ -349,8 +349,8 @@ func (a *app) drainPairImport() {
 
 func (a *app) pairImportView(c *ui.Context, d *relayImportDraft) {
 	t := c.Theme()
-	ui.Text(c, "邀请码配对："+d.pinned.Name).FontSize(13).Bold()
-	ui.Text(c, fmt.Sprintf("%s:%d", d.pinned.Address, d.pinned.Port)).FontSize(11)
+	ui.Text(c, "邀请码配对："+d.pinned.Name).FontSize(fontSizeBody).Bold()
+	ui.Text(c, fmt.Sprintf("%s:%d", d.pinned.Address, d.pinned.Port)).FontSize(fontSizeMeta).Font("monospace")
 	if d.pairAttempt == nil && d.pairProgress.Request.ID == "" {
 		ui.Field(c, "8 位邀请码", func() { ui.TextInput(c, &d.pin).Placeholder("主机上显示的限时数字码") })
 		ui.Field(c, "设备显示名称", func() { ui.TextInput(c, &d.deviceName) })
@@ -359,12 +359,12 @@ func (a *app) pairImportView(c *ui.Context, d *relayImportDraft) {
 		}
 	} else {
 		r := d.pairProgress.Request
-		ui.Text(c, pairStateText(r.State)).FontSize(12).Bold()
-		ui.Text(c, "会话校验码："+r.Verification).Font("monospace").FontSize(18).Wrap()
-		ui.Text(c, "设备标识："+r.DeviceID).Font("monospace").FontSize(10).Wrap()
-		ui.Text(c, "请与主机上的校验码和设备标识逐项核对；主机批准后再确认领取。发现名称不能证明主机身份。").FontSize(11).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, pairStateText(r.State)).FontSize(fontSizeMeta).Bold()
+		ui.Text(c, "会话校验码："+r.Verification).Font("monospace").FontSize(fontSizeLead).Wrap()
+		ui.Text(c, "设备标识："+r.DeviceID).Font("monospace").FontSize(fontSizeMeta).Wrap()
+		ui.Text(c, "请与主机上的校验码和设备标识逐项核对；主机批准后再确认领取。发现名称不能证明主机身份。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		if d.pairStoredID != "" {
-			ui.Text(c, "设备密钥和主机身份已安全保存。响应丢失时，可在节点列表中连接；拒绝或超时后可在发现列表重新配对。").FontSize(11).TextColor(t.TextMuted).Wrap()
+			ui.Text(c, "设备密钥和主机身份已安全保存。响应丢失时，可在节点列表中连接；拒绝或超时后可在发现列表重新配对。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		}
 		if r.State == "approved" && d.pairProgress.Code != nil {
 			if ui.PrimaryButton(c, "确认领取并连接").Disabled(d.busy || d.pairAttempt == nil).Clicked() {

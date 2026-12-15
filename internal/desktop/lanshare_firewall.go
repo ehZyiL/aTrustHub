@@ -289,14 +289,14 @@ func (a *app) lanShareFirewallView(c *ui.Context, view relay.View) {
 	info := relayfirewall.FirewallInfo()
 	t := c.Theme()
 	for _, line := range info.Lines {
-		ui.Text(c, line).FontSize(11).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, line).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 	}
 	if !info.Automatic {
 		return
 	}
 	journal, err := relayfirewall.LoadFirewallJournal(a.dir)
 	if err != nil {
-		ui.Text(c, "防火墙恢复记录无法读取："+err.Error()).FontSize(11).TextColor(t.Danger).Wrap()
+		ui.Text(c, "防火墙恢复记录无法读取："+err.Error()).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 		return
 	}
 	var own []relayfirewall.FirewallJournalEntry
@@ -308,11 +308,11 @@ func (a *app) lanShareFirewallView(c *ui.Context, view relay.View) {
 	for _, entry := range own {
 		switch entry.State {
 		case relayfirewall.FirewallEntryConfirmed:
-			ui.Text(c, fmt.Sprintf("已记录本程序端口 %d 的放行规则。", entry.Rule.Port)).FontSize(11).TextColor(t.TextMuted).Wrap()
+			ui.Text(c, fmt.Sprintf("已记录本程序端口 %d 的放行规则。", entry.Rule.Port)).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		case relayfirewall.FirewallEntryPending:
-			ui.Text(c, "上次授权未确认，规则状态未知；启动或关闭共享时会先核对再处理。").FontSize(11).TextColor(t.Warning).Wrap()
+			ui.Text(c, "上次授权未确认，规则状态未知；启动或关闭共享时会先核对再处理。").FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 		default:
-			ui.Text(c, "上次清理未完成，记录已保留，下次启动会重试。").FontSize(11).TextColor(t.Warning).Wrap()
+			ui.Text(c, "上次清理未完成，记录已保留，下次启动会重试。").FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 		}
 	}
 	ui.Row(c).Gap(8).Children(func() {
@@ -320,18 +320,18 @@ func (a *app) lanShareFirewallView(c *ui.Context, view relay.View) {
 		if len(own) > 0 {
 			label = "重新确认放行规则"
 		}
-		if ui.Button(c, label).FontSize(11).Disabled(a.firewallBusy).Clicked() {
+		if ui.Button(c, label).FontSize(fontSizeMeta).Disabled(a.firewallBusy).Clicked() {
 			a.allowLanShareFirewall(view)
 		}
-		if len(own) > 0 && ui.Button(c, "移除放行规则").FontSize(11).Disabled(a.firewallBusy).Clicked() {
+		if len(own) > 0 && ui.Button(c, "移除放行规则").FontSize(fontSizeMeta).Disabled(a.firewallBusy).Clicked() {
 			a.removeLanShareFirewall()
 		}
 	})
 	if a.firewallNotice != "" {
-		ui.Text(c, a.firewallNotice).FontSize(11).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, a.firewallNotice).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 	}
 	if a.firewallErr != "" {
-		ui.Text(c, a.firewallErr).FontSize(11).TextColor(t.Danger).Wrap()
+		ui.Text(c, a.firewallErr).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 	}
 }
 

@@ -38,7 +38,7 @@ func (a *app) loadInstalledApps() {
 func (a *app) installedAppsPicker(c *ui.Context) {
 	d := &a.localEditor
 	if !d.showInstalled {
-		if ui.Button(c, "从已安装软件选择…").FontSize(11).Clicked() {
+		if ui.Button(c, "从已安装软件选择…").FontSize(fontSizeMeta).Clicked() {
 			d.showInstalled = true
 			if len(a.localCatalog.apps) == 0 {
 				a.loadInstalledApps()
@@ -57,22 +57,22 @@ func (a *app) installedAppsPicker(c *ui.Context) {
 	default:
 	}
 	t := c.Theme()
-	ui.Column(c).Gap(6).Padding(8).Border(1, t.Border).Radius(8).Children(func() {
-		ui.Row(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(8).Padding(8).Border(1, hairline(t)).Radius(radiusCard).Children(func() {
+		ui.Row(c).Gap(8).Children(func() {
 			ui.TextInput(c, &d.appSearch).Placeholder("搜索 IDEA、Firefox、数据库工具…").Grow(1)
-			if ui.Button(c, "重新扫描").FontSize(11).Disabled(catalog.pending != nil).Clicked() {
+			if ui.Button(c, "重新扫描").FontSize(fontSizeMeta).Disabled(catalog.pending != nil).Clicked() {
 				a.loadInstalledApps()
 			}
-			if ui.Button(c, "收起列表").FontSize(11).Clicked() {
+			if ui.Button(c, "收起列表").FontSize(fontSizeMeta).Clicked() {
 				d.showInstalled = false
 			}
 		})
 		if catalog.pending != nil {
-			ui.Text(c, "正在读取已安装软件…").FontSize(13)
+			ui.Text(c, "正在读取已安装软件…").FontSize(fontSizeBody)
 			return
 		}
 		if catalog.err != "" {
-			ui.Text(c, catalog.err).FontSize(13).TextColor(t.Warning).Wrap()
+			ui.Text(c, catalog.err).FontSize(fontSizeBody).TextColor(t.Warning).Wrap()
 			return
 		}
 		query := strings.ToLower(strings.TrimSpace(d.appSearch))
@@ -85,18 +85,18 @@ func (a *app) installedAppsPicker(c *ui.Context) {
 					}
 					shown++
 					if shown > 40 {
-						ui.Text(c, "更多结果请缩小搜索范围").FontSize(11).TextColor(t.TextMuted)
+						ui.Text(c, "更多结果请缩小搜索范围").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 						break
 					}
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, entry.Name).FontSize(13).Grow(1).Ellipsis("…")
-						if ui.Button(c, "选择").Label("选择已安装软件 " + entry.ID).FontSize(11).Clicked() {
+						ui.Text(c, entry.Name).FontSize(fontSizeBody).Grow(1).Ellipsis("…")
+						if ui.Button(c, "选择").Label("选择已安装软件 " + entry.ID).FontSize(fontSizeMeta).Clicked() {
 							a.selectInstalledApp(entry)
 						}
 					})
 				}
 				if shown == 0 {
-					ui.Text(c, "未找到匹配的软件，可以手动选择程序文件").FontSize(13).Wrap()
+					ui.Text(c, "未找到匹配的软件，可以手动选择程序文件").FontSize(fontSizeBody).Wrap()
 				}
 			})
 		})

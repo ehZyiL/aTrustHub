@@ -92,6 +92,13 @@ func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
 	x, y = r.X+r.W-1, r.Y+r.H/2
 	tt.Move(x, y)
 	tt.ClickAt(x, y)
+	if service.URL != "" {
+		// Web 服务的主操作直接进入「打开网站」流程，不再只开详情。
+		if !a.libraryOpening.open || a.libraryOpening.item.URL != service.URL {
+			t.Fatalf("hovered scrollbar intercepted the visible gateway action: button=%+v click=(%v,%v) opening=%+v", r, x, y, a.libraryOpening)
+		}
+		return
+	}
 	if !a.detailOpen || a.catalogDetail == nil || a.catalogDetail.service.ID != service.ID {
 		t.Fatalf("hovered scrollbar intercepted the visible gateway action: button=%+v click=(%v,%v) detail=%+v", r, x, y, a.catalogDetail)
 	}

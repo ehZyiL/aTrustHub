@@ -215,44 +215,124 @@ func (a *app) localGroupHeader(c *ui.Context, g localGroup, collapsed bool) {
 		}, nil)
 }
 
+// localPointStatus 是项目所属接入点的三态：在线、离线、已删除。
+// 已删除不再借名称字符串表达，调用方才能分别给出「去连接」与「重新选择接入点」。
+type localPointStatus int
+
+const (
+	pointOnline localPointStatus = iota
+	pointOffline
+	pointMissing
+)
+
+func (a *app) localPointState(p model.LocalApp) (localPointStatus, string) {
+	point := a.cfg.Find(p.PointID)
+	if point == nil {
+		return pointMissing, ""
+	}
+	if state, ok := a.mgr.View(point.ID); ok && state.State == vpn.StateOnline {
+		return pointOnline, point.Name
+	}
+	return pointOffline, point.Name
+}
+
+type localAppActionKind int
+
+const (
+	localActionNone localAppActionKind = iota
+	localActionStart
+	localActionConnectPoint
+	localActionEditPoint
+	localActionCancel
+	localActionStop
+	localActionOpen
+	localActionRetry
+)
+
+type localAppAction struct {
+	kind  localAppActionKind
+	label string
+}
+
+func localAppRowAction(p model.LocalApp, v localapps.View, point localPointStatus) localAppAction {
+	if point == pointMissing {
+		return localAppAction{kind: localActionEditPoint, label: "重新选择接入点"}
+	}
+	switch {
+	case v.Stopping:
+		return localAppAction{}
+	case v.Starting:
+		return localAppAction{kind: localActionCancel, label: "取消"}
+	case point == pointOffline:
+		return localAppAction{kind: localActionConnectPoint, label: "去连接"}
+	case v.Error != "":
+		return localAppAction{kind: localActionRetry, label: "重试"}
+	case v.Running && p.Mode == model.LocalAppBrowser:
+		return localAppAction{kind: localActionOpen, label: "打开"}
+	case v.Running:
+		return localAppAction{kind: localActionStop, label: "停止"}
+	default:
+		return localAppAction{kind: localActionStart, label: "启动"}
+	}
+}
+
 func (a *app) localAppRow(c *ui.Context, p model.LocalApp) {
 	t := c.Theme()
 	v := a.localView(p.ID)
-	online, _ := a.localPointOnline(p)
-	status, tone := localStatusText(t, p, v, online)
+	pointState, _ := a.localPointState(p)
+	status, tone := localStatusText(t, p, v, pointState)
 	row := ui.Row(c).Padding(10, 14).Gap(10).AlignItems(ui.Center).Radius(8)
-	row.OnClick(func() {
-		a.openLocalAppEditor(p.ID)
-	})
-	if row.Hovered() {
-		row = row.Background(t.SurfaceHover)
-	}
 	row.Children(func() {
-		localModeMark(c, t, p.Mode, p.Name)
-		ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, p.Name).FontSize(13).Bold().Ellipsis("…")
-			// 接入点已经写在分组头上，行里只留目标与方式。
-			ui.Text(c, localModeLabel(p.Mode)+" · "+localTargetLine(p)).FontSize(12).
-				TextColor(t.TextMuted).Ellipsis("…")
+		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).
+			Radius(8).Cursor(ui.CursorPointer).Label("编辑项目 " + p.Name)
+		if open.Hovered() || open.Pressed() {
+			open.Background(t.SurfaceHover)
+		}
+		open.Children(func() {
+			localModeMark(c, t, p.Mode, p.Name)
+			ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
+				ui.Text(c, p.Name).FontSize(13).Bold().Ellipsis("…")
+				// 接入点已经写在分组头上，行里只留目标与方式。
+				ui.Text(c, localModeLabel(p.Mode)+" · "+localTargetLine(p)).FontSize(12).
+					TextColor(t.TextMuted).Ellipsis("…")
+			})
 		})
+		if open.Clicked() {
+			a.openLocalAppEditor(p.ID)
+		}
 		ui.Text(c, status).FontSize(12).TextColor(tone).Ellipsis("…").Tooltip(status)
-		// 行里只放一个常用动作，其余详情、编辑、删除都在弹窗里。
-		switch {
-		case !localProjectBusy(v):
-			if ui.PrimaryButton(c, "启动").Label("启动 " + p.Name).FontSize(12).Clicked() {
-				a.startLocalApp(p.ID)
-			}
-		case v.Stopping:
-			// 停止过程中不给按钮，行上已经写了状态。
-		case p.Mode == model.LocalAppBrowser:
-			// 浏览器在独立窗口里关，列表不提供停止。
+		action := localAppRowAction(p, v, pointState)
+		if action.kind == localActionNone {
+			return
+		}
+		buttonLabel := action.label + " " + p.Name
+		var clicked bool
+		switch action.kind {
+		case localActionStart, localActionConnectPoint, localActionRetry:
+			clicked = ui.PrimaryButton(c, action.label).Label(buttonLabel).FontSize(12).Clicked()
 		default:
-			label := "停止"
-			if v.Starting {
-				label = "取消"
+			clicked = ui.Button(c, action.label).Label(buttonLabel).FontSize(12).Clicked()
+		}
+		if !clicked {
+			return
+		}
+		switch action.kind {
+		case localActionStart, localActionRetry:
+			a.startLocalApp(p.ID)
+		case localActionConnectPoint:
+			a.revealPointID = p.PointID
+			a.goTab(0)
+		case localActionEditPoint:
+			a.openLocalAppEditor(p.ID)
+		case localActionCancel, localActionStop:
+			go func() { _ = a.local.Stop(p.ID) }()
+		case localActionOpen:
+			if strings.TrimSpace(p.URL) == "" {
+				a.setToast("这个项目没有设置起始网址")
+				break
 			}
-			if ui.Button(c, label).Label(label + " " + p.Name).FontSize(12).Clicked() {
-				go func() { _ = a.local.Stop(p.ID) }()
+			if err := mygo.Shell.OpenExternal(p.URL); err != nil {
+				a.setToast("打开失败：" + err.Error())
 			}
 		}
 	})
@@ -265,22 +345,9 @@ func (a *app) localView(id string) localapps.View {
 	return a.local.View(id)
 }
 
-// localPointOnline reports whether the project's access point is connected,
-// and the point name to show for it.
-func (a *app) localPointOnline(p model.LocalApp) (bool, string) {
-	point := a.cfg.Find(p.PointID)
-	if point == nil {
-		return false, "接入点已删除，请重新选择"
-	}
-	if state, ok := a.mgr.View(point.ID); ok {
-		return state.State == vpn.StateOnline, point.Name
-	}
-	return false, point.Name
-}
-
 // localStatusText is the one-line state shown in the project list. It follows
-// the same precedence the detail card used: a missing VPN wins over progress.
-func localStatusText(t *ui.Theme, p model.LocalApp, v localapps.View, online bool) (string, ui.Color) {
+// the same precedence the detail card used: a missing point wins over progress.
+func localStatusText(t *ui.Theme, p model.LocalApp, v localapps.View, point localPointStatus) (string, ui.Color) {
 	status := "未启动"
 	tone := t.TextMuted
 	if v.Running {
@@ -298,12 +365,20 @@ func localStatusText(t *ui.Theme, p model.LocalApp, v localapps.View, online boo
 		status = "正在停止…"
 		tone = t.Warning
 	}
-	if !online {
-		status = "VPN 未连接"
+	switch point {
+	case pointMissing:
+		status = "接入点已删除"
+		tone = t.Warning
+	case pointOffline:
+		status = "接入点未连接"
 		tone = t.Warning
 	}
 	if v.Error != "" {
-		status += " · 需处理"
+		if status == "未启动" {
+			status = "启动失败：" + v.Error
+		} else {
+			status += " · " + v.Error
+		}
 		tone = t.Danger
 	}
 	return status, tone
@@ -344,14 +419,18 @@ func localModeMark(c *ui.Context, t *ui.Theme, mode, name string) {
 func (a *app) localAppStatusBlock(c *ui.Context, p model.LocalApp) {
 	t := c.Theme()
 	v := a.localView(p.ID)
-	online, pointName := a.localPointOnline(p)
-	status, tone := localStatusText(t, p, v, online)
+	pointState, pointName := a.localPointState(p)
+	status, tone := localStatusText(t, p, v, pointState)
 	box := ui.Column(c).Padding(10, 12).Gap(6).Radius(12).
 		Border(1, t.Border).Background(t.Surface)
 	box.Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, status).FontSize(11).TextColor(tone)
-			ui.Text(c, "接入点 "+pointName).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
+			pointLabel := "接入点 " + pointName
+			if pointName == "" {
+				pointLabel = "接入点已删除"
+			}
+			ui.Text(c, pointLabel).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
 			ui.Row(c).Grow(1)
 			if v.Running && v.LocalAddress != "" {
 				ui.Text(c, v.LocalAddress).Font("monospace").FontSize(11)

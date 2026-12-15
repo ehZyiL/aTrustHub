@@ -23,9 +23,24 @@ type quickTile struct {
 	action tileAction
 }
 
-// quickTiles keeps pinned offline points alongside online points and running projects.
+// quickTiles 只列快捷动作：打开网站、代理浏览器和运行中项目。
+// 连接/断开属于接入点行内动作，不在快捷入口重复。
 func (a *app) quickTiles() []quickTile {
 	var tiles []quickTile
+	if a.libraryCommands() != nil {
+		for _, item := range commonWebsiteItems(a.librarySnapshot()) {
+			if len(tiles) >= siteTileLimit {
+				break
+			}
+			it := item
+			tiles = append(tiles, quickTile{
+				label:  it.Name,
+				hint:   it.URL,
+				status: "网站",
+				open:   func() { a.libraryOpening = siteOpenDraft{open: true, item: it} },
+			})
+		}
+	}
 	d := a.librarySnapshot()
 	for _, v := range orderedPointViews(a.mgr.Views(), d) {
 		if v.State != vpn.StateOnline && !d.IsPinned(v.ID) {
@@ -44,19 +59,13 @@ func (a *app) quickTiles() []quickTile {
 		}
 		switch v.State {
 		case vpn.StateOnline:
-			tile.action = tileAction{label: "断开", run: func() { a.disconnectPoint(id) }}
-		case vpn.StateConnecting:
-			tile.status = "处理中"
-		default:
-			tile.action = tileAction{label: "连接", run: func() {
-				current, exists := a.mgr.View(id)
-				if !exists || current.State == vpn.StateOnline || current.State == vpn.StateConnecting {
-					return
-				}
-				if err := a.mgr.ConnectAt(id, current.Generation); err != nil {
-					a.setToast("无法开始连接，请刷新后重试")
+			tile.action = tileAction{label: "代理浏览器", run: func() {
+				if err := openProxyBrowser(a.proxyFor(id), "about:blank"); err != nil {
+					a.setToast(err.Error())
 				}
 			}}
+		case vpn.StateConnecting:
+			tile.status = "处理中"
 		}
 		tiles = append(tiles, tile)
 	}
@@ -329,6 +338,7 @@ func (a *app) launcherBody(c *ui.Context) {
 					a.libraryNotice(c)
 					quickLaunch(c, a.quickTiles())
 					if len(views) == 0 {
+						a.failureSummary(c, views)
 						a.emptyState(c)
 						a.librarySites(c, false)
 						return
@@ -336,7 +346,6 @@ func (a *app) launcherBody(c *ui.Context) {
 					a.statusBanner(c, views)
 					a.groupedPoints(c, views)
 					a.librarySites(c, false)
-					a.recentFailures(c)
 				})
 			})
 		})

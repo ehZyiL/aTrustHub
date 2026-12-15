@@ -36,72 +36,122 @@ func (a *app) statusBanner(c *ui.Context, views []vpn.View) {
 	case online > 0:
 		tone = t.Success
 	}
-	ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(6, 10).Radius(8).
-		Background(t.Surface).Border(1, t.Border).Children(func() {
-		ui.Row(c).Size(7, 7).Radius(3.5).Background(tone)
-		ui.Text(c, fmt.Sprintf("%d 个接入点在线", online)).FontSize(13).Bold()
-		if connecting > 0 {
-			ui.Text(c, fmt.Sprintf("%d 个正在连接", connecting)).FontSize(12).TextColor(t.TextMuted)
-		}
-		if attention > 0 {
-			ui.Text(c, fmt.Sprintf("%d 个需要处理", attention)).FontSize(12).TextColor(t.Warning)
-		}
-		ui.Row(c).Grow(1)
-		if a.sysProxyOn.Load() {
-			ui.Text(c, "分流策略").FontSize(12).TextColor(t.TextMuted)
-			// 绑 app 字段而不是局部变量：局部变量每帧新地址，控件的展开
-			// 状态与选中项都挂在这个指针上。真实配置变了（别处改过分流）
-			// 就对齐回来；用户点选后 setRouting 同步落盘，下一帧会一致。
-			if current := a.cfg.Settings.Routing.Label(); a.routingDraft != current {
-				a.routingDraft = current
+	ui.Column(c).Gap(8).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(6, 10).Radius(8).
+			Background(t.Surface).Border(1, hairline(t)).Children(func() {
+			ui.Row(c).Size(7, 7).Radius(3.5).Background(tone)
+			ui.Text(c, fmt.Sprintf("%d 个接入点在线", online)).FontSize(13).Bold()
+			if connecting > 0 {
+				ui.Text(c, fmt.Sprintf("%d 个正在连接", connecting)).FontSize(12).TextColor(t.TextMuted)
 			}
-			sel := ui.Select(c, &a.routingDraft, routingLabelStrings()).Width(104)
-			if sel.Changed() {
-				a.setRouting(routingFromLabel(a.routingDraft))
+			if attention > 0 {
+				ui.Text(c, fmt.Sprintf("%d 个需要处理", attention)).FontSize(12).TextColor(t.Warning)
 			}
-		}
+			ui.Row(c).Grow(1)
+			if a.sysProxyOn.Load() {
+				ui.Text(c, "分流策略").FontSize(12).TextColor(t.TextMuted)
+				// 绑 app 字段而不是局部变量：局部变量每帧新地址，控件的展开
+				// 状态与选中项都挂在这个指针上。真实配置变了（别处改过分流）
+				// 就对齐回来；用户点选后 setRouting 同步落盘，下一帧会一致。
+				if current := a.cfg.Settings.Routing.Label(); a.routingDraft != current {
+					a.routingDraft = current
+				}
+				sel := ui.Select(c, &a.routingDraft, routingLabelStrings()).Width(104)
+				if sel.Changed() {
+					a.setRouting(routingFromLabel(a.routingDraft))
+				}
+			}
+		})
+		a.failureSummary(c, views)
 	})
 }
 
-// recentFailures 把最近几条失败放到首屏卡片下面：首屏下半屏不再空着，
-// 需要处理的事一看就能去日志里查。
-//
-// 两种模式都进入设置中的访问分类。
+// failureEntries 是最近失败汇总的唯一数据源：过滤在 LogBus 锁内完成，
+// 不把 200 条日志连同 Route 指针每帧深拷贝一遍。
+func (a *app) failureEntries() []vpn.LogEntry {
+	return a.bus.TailMatching(4, func(e vpn.LogEntry) bool {
+		return e.Source == vpn.AccessFail
+	})
+}
+
+// failureTargetPoint 优先把失败定位到日志里点名的接入点，其次定位到异常状态的接入点。
+func (a *app) failureTargetPoint(views []vpn.View, fails []vpn.LogEntry) string {
+	if len(fails) == 0 {
+		return ""
+	}
+	reason := fails[len(fails)-1].Line
+	for _, v := range views {
+		if v.Name != "" && strings.Contains(reason, v.Name) {
+			return v.ID
+		}
+	}
+	for _, v := range views {
+		if v.State == vpn.StateError || v.RetryPending || pointNeedsAttention(v) {
+			return v.ID
+		}
+	}
+	return ""
+}
+
+// failureSummaryRow 把多条失败收成一条可点击的摘要，整条是一个 ButtonBase，
+// 内部只有文字，避免嵌套可点区域。
+func (a *app) failureSummaryRow(c *ui.Context, fails []vpn.LogEntry, onOpen func()) {
+	if len(fails) == 0 || onOpen == nil {
+		return
+	}
+	t := c.Theme()
+	reason := strings.TrimSpace(fails[len(fails)-1].Line)
+	if reason == "" {
+		reason = "查看访问日志了解详情"
+	}
+	title := fmt.Sprintf("需要处理 %d 项", len(fails))
+	row := ui.ButtonBase(c).Padding(8, 12).Radius(8).Background(t.Surface).
+		Border(1, hairline(t)).AlignItems(ui.Center).Gap(10).
+		Label(title + "：" + reason + "，查看并处理").Cursor(ui.CursorPointer)
+	if row.Pressed() {
+		row = row.Background(t.SurfacePressed)
+	} else if row.Hovered() {
+		row = row.Background(t.SurfaceHover)
+	}
+	row.Children(func() {
+		ui.Row(c).Size(7, 7).Radius(3.5).Background(t.Warning)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(13).Bold()
+			ui.Text(c, reason).FontSize(12).TextColor(t.TextMuted).Ellipsis("…").Tooltip(reason)
+		})
+		ui.Text(c, "查看并处理").FontSize(12).TextColor(t.Accent)
+	})
+	if row.Clicked() {
+		onOpen()
+	}
+}
+
+// failureSummary 把失败汇总成一条可点击的「需要处理 N 项」：
+// 有异常接入点时定位到对应行，否则进入访问日志排查。
+func (a *app) failureSummary(c *ui.Context, views []vpn.View) {
+	fails := a.failureEntries()
+	if len(fails) == 0 {
+		return
+	}
+	target := a.failureTargetPoint(views, fails)
+	a.failureSummaryRow(c, fails, func() {
+		if target != "" {
+			a.revealPointID = target
+			a.goTab(0)
+			return
+		}
+		a.openLogs(logCategoryAccess)
+	})
+}
+
+// recentFailures 保留入口供单独渲染或旧调用使用；接入点页改由顶部摘要呈现。
 func (a *app) recentFailures(c *ui.Context) {
 	a.recentFailuresFor(c, func() { a.openLogs(logCategoryAccess) })
 }
 
-// recentFailuresFor 是同一块面板的可换动作版本。
+// recentFailuresFor 是同一块摘要的可换动作版本。
 func (a *app) recentFailuresFor(c *ui.Context, onOpen func()) {
-	t := c.Theme()
-	// 只要最后 4 条失败：过滤在 LogBus 锁内完成，不把 200 条日志连同
-	// Route 指针每帧深拷贝一遍。
-	fails := a.bus.TailMatching(4, func(e vpn.LogEntry) bool {
-		return e.Source == vpn.AccessFail
-	})
-	if len(fails) == 0 {
-		return
-	}
-	panel := ui.Column(c).Radius(12).Border(1, t.Border).Background(t.Surface)
-	panel.Children(func() {
-		ui.Row(c).Padding(10, 12).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "最近的失败").FontSize(13).Bold()
-			ui.Text(c, fmt.Sprintf("最近 %d 条", len(fails))).FontSize(11).TextColor(t.TextMuted)
-			ui.Row(c).Grow(1)
-			if ui.Button(c, "查看访问日志").FontSize(11).Clicked() {
-				onOpen()
-			}
-		})
-		ui.Divider(c)
-		for _, e := range fails {
-			ui.Row(c).Padding(6, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Size(5, 5).Radius(2.5).Background(t.Danger)
-				ui.Text(c, e.At.Format("15:04:05")).Font("monospace").
-					FontSize(11).TextColor(t.TextMuted)
-				ui.Text(c, e.Line).FontSize(11).Grow(1).MinWidth(0).Ellipsis("…")
-			})
-		}
-	})
+	a.failureSummaryRow(c, a.failureEntries(), onOpen)
 }
 
 func (a *app) emptyState(c *ui.Context) {

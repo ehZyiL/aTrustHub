@@ -183,8 +183,9 @@ EASYCONNECT_SHOTS=1 go test -run TestLayoutShots ./internal/desktop
 - M0–M3 已按任务拆分并行落地，提交序列见 `git log 9627e26..HEAD`（每条提交信息对应 T1.1–T3.4）。
 - T1.5 的发丝线拆分：`palette.borderHairline` + `hairline(t)`，14 处 `ui.Divider` 全部改为 `divider(c)`（style.go），面板/卡片改 `hairline(t)`，控件保留 `t.Border`。
 - 第三轮视觉令牌：`style.go` 提供 6 档字号、4 档圆角、`divider/vDivider`；`view.go` 顶部样式基准注释已同步。
-- 未执行项（需维护者本地验证）：`go build ./... && go vet ./...`、`GOWORK=off go test -mod=readonly ./...`、`EASYCONNECT_SHOTS=1 go test -run TestLayoutShots ./internal/desktop` 截图回归，以及方案「未验证」中的跨平台字体/读屏/缩放/简单模式实机确认。
+- 未执行项（需维护者本地验证）：`go build ./... && go vet ./...`、`GOWORK=off go test -mod=readonly ./...`、`EASYCONNECT_SHOTS=1 EASYCONNECT_SHOTS_DIR=build/shots-new go test -run TestLayoutShots ./internal/desktop` 截图回归（`EASYCONNECT_SHOTS_DIR` 用于避免覆盖 `build/shots` 基线），以及方案「未验证」中的跨平台字体/读屏/缩放/简单模式实机确认。
 - 既有测试已做静态同步（`test(desktop)` 提交）；若本地测试仍有个别断言因文案微调失败，按新行为修正测试断言，不要放宽实现。
+- Review 修复（后续提交）：运行中的代理浏览器不再用系统浏览器打开；接管芯片按 `resourceTUN.View()` 生命周期区分已生效/切换中/部分生效/未生效；应用接管说明改为按网关授权网段与域名；Web 服务主操作直接进入打开网站流程；服务不完整区分可重试与容量截断；失败汇总改用结构化路由定位并改为「最近 N 条访问失败」；简单模式多接入点隐藏统一入口；去除重复在线计数与详情重复字段；Windows 助手文案改为「首次使用需授权」；本机项目改用类型图标；截图测试支持独立输出目录。
 
 ## 风险与回滚
 

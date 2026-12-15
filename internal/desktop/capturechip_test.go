@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -8,6 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/ehzyil/connect-hub/internal/localapps"
+	"github.com/ehzyil/connect-hub/internal/localapps/takeover"
 	"github.com/ehzyil/connect-hub/internal/model"
 )
 
@@ -375,6 +378,119 @@ func TestCaptureChipStatesMatrix(t *testing.T) {
 			})
 		}
 	}
+}
+
+// 应用接管的后缀只认控制器真实生命周期：Busy/CleanupPending 不是成功。
+func TestCaptureAppCaptureSuffixMatrix(t *testing.T) {
+	cases := []struct {
+		name                              string
+		running, busy, cleanup, switching bool
+		errText                           string
+		want                              string
+	}{
+		{"已生效", true, false, false, false, "", "已生效"},
+		{"部分生效", true, false, false, false, "部分网关未接管：网关 B", "部分生效"},
+		{"启动中", false, true, false, false, "", "切换中…"},
+		{"清理中", false, false, true, false, "", "切换中…"},
+		{"切换目标等待落地", false, false, false, true, "", "切换中…"},
+		{"切换中优先于运行", true, false, false, true, "", "切换中…"},
+		{"清理失败", false, false, true, false, "cleanup pending", "未生效"},
+		{"未运行", false, false, false, false, "", "未生效"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := captureAppCaptureSuffix(tc.running, tc.busy, tc.cleanup, tc.errText, tc.switching); got != tc.want {
+				t.Errorf("captureAppCaptureSuffix() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func assertCaptureChipText(t *testing.T, a *app, want string) {
+	t.Helper()
+	tt := ui.NewTester(a.view, 1120, 780)
+	tt.Frame()
+	for _, text := range tt.Texts() {
+		if text == want {
+			return
+		}
+	}
+	t.Fatalf("芯片文案缺少 %q；texts = %s", want, strings.Join(tt.Texts(), "|"))
+}
+
+// 用真实 takeover.Controller 的启动、阻塞、部分失败与清理失败转场验证芯片展示。
+func TestCaptureChipAppCaptureLifecycle(t *testing.T) {
+	t.Run("Busy", func(t *testing.T) {
+		a := testApp(t)
+		release := make(chan struct{})
+		ctrl := &takeover.Controller{
+			Configs: func() ([]localapps.CaptureConfig, error) { return nil, nil },
+			StartCapture: func(ctx context.Context, _ []localapps.CaptureConfig) (localapps.SystemCapture, error) {
+				select {
+				case <-release:
+					return &controllerRuntime{done: make(chan struct{})}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			},
+			SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+		}
+		a.resourceTUN = ctrl
+		t.Cleanup(func() { _ = ctrl.Close() })
+		ctrl.Start()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Busy })
+		if mode, text := a.captureChipStatus(); mode != captureAppCapture || text != captureAppCapture+" · 切换中…" {
+			t.Fatalf("Busy 时芯片 = %q / %q", mode, text)
+		}
+		assertCaptureChipText(t, a, captureAppCapture+" · 切换中…")
+	})
+
+	t.Run("部分生效", func(t *testing.T) {
+		a := testApp(t)
+		r := &controllerRuntime{done: make(chan struct{})}
+		ctrl := &takeover.Controller{
+			Configs: func() ([]localapps.CaptureConfig, error) {
+				return nil, takeover.PartialError{Reasons: []string{"网关 B：不可用"}}
+			},
+			StartCapture: func(context.Context, []localapps.CaptureConfig) (localapps.SystemCapture, error) {
+				return r, nil
+			},
+			SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+		}
+		a.resourceTUN = ctrl
+		t.Cleanup(func() { _ = ctrl.Close() })
+		ctrl.Start()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Running && s.Error != "" })
+		if mode, text := a.captureChipStatus(); mode != captureAppCapture || text != captureAppCapture+" · 部分生效" {
+			t.Fatalf("部分错误时芯片 = %q / %q", mode, text)
+		}
+		assertCaptureChipText(t, a, captureAppCapture+" · 部分生效")
+	})
+
+	t.Run("清理失败", func(t *testing.T) {
+		a := testApp(t)
+		r := &controllerRuntime{done: make(chan struct{})}
+		r.cleanupFailures.Store(1)
+		ctrl := &takeover.Controller{
+			Configs:      func() ([]localapps.CaptureConfig, error) { return nil, nil },
+			StartCapture: func(context.Context, []localapps.CaptureConfig) (localapps.SystemCapture, error) { return r, nil },
+			SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+		}
+		a.resourceTUN = ctrl
+		t.Cleanup(func() { _ = ctrl.Close() })
+		ctrl.Start()
+		waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Running && s.Error == "" })
+		if err := ctrl.StopAndWait(); err == nil {
+			t.Fatal("预期清理失败")
+		}
+		waitController(t, ctrl, func(s resourceTUNStatus) bool {
+			return !s.Running && !s.Busy && s.CleanupPending && s.Error != ""
+		})
+		if mode, text := a.captureChipStatus(); mode != captureAppCapture || text != captureAppCapture+" · 未生效" {
+			t.Fatalf("清理失败时芯片 = %q / %q", mode, text)
+		}
+		assertCaptureChipText(t, a, captureAppCapture+" · 未生效")
+	})
 }
 
 // 芯片文案跟着真实运行时标志走：生效 / 切换中 / 未生效 / 不使用。

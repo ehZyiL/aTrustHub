@@ -50,6 +50,29 @@ func captureChipText(mode string, active, pending, ready bool) string {
 	return mode
 }
 
+// captureAppCaptureSuffix 只根据控制器的真实生命周期状态给应用接管档位定后缀。
+// resourceTUNActive 包含 Busy/CleanupPending，它表示“占用中”而不是“已成功”：
+// 只有 Running 且没有错误才是已生效；Running 同时带错误说明部分资源接管失败；
+// 正在启动/停止/清理都算切换中；清理失败或没在运行则是未生效。
+func captureAppCaptureSuffix(running, busy, cleanupPending bool, errText string, switching bool) string {
+	switch {
+	case switching || busy:
+		return "切换中…"
+	case cleanupPending:
+		if errText == "" {
+			return "切换中…"
+		}
+		return "未生效"
+	case running:
+		if errText != "" {
+			return "部分生效"
+		}
+		return "已生效"
+	default:
+		return "未生效"
+	}
+}
+
 // captureChipStatus 汇总芯片这一帧要显示的档位与运行时状态。切换中的目标
 // 档位优先于 captureMode() 回读到的旧档位，和设置页里的下拉保持一致。
 func (a *app) captureChipStatus() (mode, text string) {
@@ -61,6 +84,15 @@ func (a *app) captureChipStatus() (mode, text string) {
 	if mode == captureOff {
 		return mode, captureChipText(mode, false, false, false)
 	}
+	if mode == captureAppCapture {
+		status := resourceTUNStatus{}
+		if a.resourceTUN != nil {
+			status = a.resourceTUN.View()
+		}
+		suffix := captureAppCaptureSuffix(status.Running, status.Busy, status.CleanupPending,
+			status.Error, pendingMode == captureAppCapture)
+		return mode, mode + " · " + suffix
+	}
 	active, pending := false, pendingMode == mode
 	switch mode {
 	case captureSystem:
@@ -68,8 +100,6 @@ func (a *app) captureChipStatus() (mode, text string) {
 	case captureGlobalTUN:
 		active = a.tunOn.Load()
 		pending = pending || a.tunPending.Load()
-	case captureAppCapture:
-		active = a.resourceTUNActive()
 	}
 	ready, _ := a.captureReady(mode)
 	return mode, captureChipText(mode, active, pending, ready)

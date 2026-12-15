@@ -163,8 +163,11 @@ func TestLocalAppRowActionsRenderAndNavigate(t *testing.T) {
 		t.Fatal("已删除接入点的项目不应渲染启动按钮")
 	}
 
+	// 单独渲染这一行，避免点击后整页重绘把 revealPointID 消费掉，才能断言落点。
+	rowTT := ui.NewTester(func(c *ui.Context) { a.localAppRow(c, offlineApp) }, 640, 120)
+	rowTT.Frame()
 	a.revealPointID = ""
-	if err := tt.Click("去连接 " + offlineApp.Name); err != nil {
+	if err := rowTT.Click("去连接 " + offlineApp.Name); err != nil {
 		t.Fatalf("点击去连接：%v", err)
 	}
 	if a.tab != 0 || a.revealPointID != offlineID {

@@ -10,6 +10,10 @@ import (
 )
 
 func installCatalogBuild(a *app, result catalogBuild) {
+	// 固定住 cache 的输入指纹，让这一帧的 refreshCatalog 认为缓存仍对应当前
+	// 快照而不再重建，测试才能停在构造好的状态（重试时再清掉缓存走真实重建）。
+	result.revision = a.librarySnapshot().Revision
+	result.versions = a.mgr.DirectoryVersions()
 	a.serviceCatalog.catalogBuild = result
 	a.serviceCatalog.pending = nil
 	a.serviceCatalog.queried = false
@@ -120,21 +124,11 @@ func TestServicesCatalogStates(t *testing.T) {
 	})
 
 	t.Run("really empty", func(t *testing.T) {
-		a := catalogTestApp(t)
-		d := a.librarySnapshot()
-		versions := a.mgr.DirectoryVersions()
-		points := make([]vpn.DirectoryPoint, 0, len(versions))
-		for _, v := range versions {
-			if v.State == vpn.StateOnline {
-				v.Count = 0
-			}
-			points = append(points, vpn.DirectoryPoint{Version: v})
+		a := catalogWebTestApp(t, nil, &workeripc.ResourceSnapshot{})
+		waitDesktopCatalog(t, a)
+		if a.serviceCatalog.incomplete || a.serviceCatalog.truncated {
+			t.Fatalf("empty snapshot marked incomplete or truncated: %+v", a.serviceCatalog)
 		}
-		result := buildDesktopCatalog(d, points)
-		if result.incomplete || result.truncated {
-			t.Fatalf("empty snapshot marked incomplete or truncated: %+v", result)
-		}
-		installCatalogBuild(a, result)
 		a.tab = 1
 		tt := ui.NewTester(a.view, 1120, 780)
 		tt.Frame()

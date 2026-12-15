@@ -32,7 +32,7 @@ func catalogWebTestApp(t *testing.T, apps []vpn.App, resources *workeripc.Resour
 	a := testApp(t)
 	if _, err := a.store.Update(func(cfg *model.Config) error {
 		cfg.Settings.SimpleMode = false
-		cfg.Points = []model.AccessPoint{{ID: "p1", Name: "公司主网关", Server: "gw.example", Port: 443, Username: "alice", AuthMode: string(model.AuthModePassword)}}
+		cfg.Points = []model.AccessPoint{{ID: "p1", Name: "公司主网关", Server: "gw.example", Port: 443, Username: "alice", AuthMode: string(model.AuthModePassword), InPool: true}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -204,13 +204,23 @@ func TestGatewayServiceRowWebOpenAndTunnelDetail(t *testing.T) {
 	a.detailOpen = false
 	a.catalogDetail = nil
 	a.setAppEnabled("p1", "web", false)
+	a.configurationCommands().Sync()
 	a.clearToasts()
+	web.Disabled = true
 	tt = ui.NewTester(func(c *ui.Context) { a.gatewayServiceRow(c, web) }, 720, 200)
+	tt.Frame()
 	if err := tt.Click("打开服务 p1/web"); err != nil {
 		t.Fatal(err)
 	}
 	if a.libraryOpening.open {
 		t.Fatal("disabled web service still opened")
+	}
+	if a.lastToast() != "" {
+		t.Fatalf("disabled button should not fire a toast, got %q", a.lastToast())
+	}
+	// 其它入口（例如保存的网站别名）走同一校验时必须被拒绝并说明原因。
+	if a.catalogWebAllowed(catalog.Entry{Name: web.Name, URL: web.URL, PointRef: a.librarySnapshot().PointRef("p1"), Services: []catalog.Service{web}}) {
+		t.Fatal("catalogWebAllowed allowed a disabled service")
 	}
 	if !strings.Contains(a.lastToast(), "关联服务未启用") {
 		t.Fatalf("disabled web service failed silently: %q", a.lastToast())

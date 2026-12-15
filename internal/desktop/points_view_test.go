@@ -217,6 +217,11 @@ func (s routeResourceSession) Info() vpn.SessionInfo {
 	return info
 }
 
+// DialVPN 让这个会话满足 StrictSession，路由失败时才会带上结构化 Route 日志。
+func (s routeResourceSession) DialVPN(context.Context, string, string) (net.Conn, error) {
+	return nil, errors.New("fixture unreachable")
+}
+
 // failureTargetPoint 只认结构化路由证据：Actual/Planned/RuleID 指向接入点 ID 才定位；
 // 名称相似或没有证据时不猜测归属。
 func TestFailureTargetPointUsesStructuredRoute(t *testing.T) {
@@ -269,7 +274,7 @@ func TestFailureSummaryLocatesStructuredRouteAndIgnoresNameOnly(t *testing.T) {
 			return routeResourceSession{
 				stubSession: stubSession{ip: "10.10.1.23"},
 				resources: &workeripc.ResourceSnapshot{
-					DomainRules: []workeripc.DomainRule{{Domain: "b.test", PortMin: 443, PortMax: 443, Protocol: "tcp"}},
+					IPRules: []workeripc.IPRule{{Min: "10.20.0.1", Max: "10.20.0.1", PortMin: 443, PortMax: 443, Protocol: "tcp"}},
 				},
 			}, nil
 		},
@@ -296,7 +301,7 @@ func TestFailureSummaryLocatesStructuredRouteAndIgnoresNameOnly(t *testing.T) {
 	ctx := vpn.WithOriginalDial(context.Background(), func(context.Context, string, string) (net.Conn, error) {
 		return nil, errors.New("fixture unreachable")
 	})
-	_, _ = a.mgr.DialCaptured(ctx, "tcp", "b.test:443")
+	_, _ = a.mgr.DialCaptured(ctx, "tcp", "10.20.0.1:443")
 	fails := a.failureEntries()
 	if len(fails) == 0 || fails[len(fails)-1].Route == nil {
 		t.Fatalf("应产生带 Route 的访问失败日志：%+v", fails)

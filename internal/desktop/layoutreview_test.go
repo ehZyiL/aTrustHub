@@ -81,9 +81,9 @@ func layoutApp(t *testing.T) *app {
 func TestLayoutBoundsWithinWindow(t *testing.T) {
 	a := layoutApp(t)
 	labels := map[int][]string{
-		0: {"接入点", "全部接入点重新登录", "统一入口", "＋ 添加接入点"},
+		0: {"接入点", "全部接入点重新登录", "统一入口", "添加接入点"},
 		1: {"内网服务", "搜索网站和服务", "筛选内网服务", "收藏与最近使用"},
-		3: {"本机软件", "搜索本机项目", "＋ 添加项目", "公司主网关", "办公网线路"},
+		3: {"本机软件", "搜索本机项目", "添加项目", "公司主网关", "办公网线路"},
 	}
 	sizes := []struct{ w, h int }{{1120, 780}, {880, 560}, {1440, 900}, {720, 520}}
 	for _, size := range sizes {
@@ -122,7 +122,7 @@ func TestAccessPointActionsFitMinimumWindow(t *testing.T) {
 		t.Fatalf("摘要栏在最小窗口不可见：found=%v rect=%+v", hasSummary, summary)
 	}
 	for _, label := range []string{
-		"＋ 添加接入点",
+		"添加接入点",
 		"接管方式",
 		"全部接入点重新登录",
 	} {

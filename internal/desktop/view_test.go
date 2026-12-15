@@ -132,7 +132,7 @@ func TestEmptyView(t *testing.T) {
 func TestAddButtonOpensEditor(t *testing.T) {
 	a := testApp(t)
 	tt := ui.NewTester(a.view, 1120, 800)
-	if err := tt.Click("＋ 添加接入点"); err != nil {
+	if err := tt.Click("添加接入点"); err != nil {
 		t.Fatalf("click add: %v", err)
 	}
 	if !a.editor.open {
@@ -153,7 +153,7 @@ func TestEditorDropsAutoAuthMode(t *testing.T) {
 
 	a := testApp(t)
 	tt := ui.NewTester(a.view, 1120, 800)
-	if err := tt.Click("＋ 添加接入点"); err != nil {
+	if err := tt.Click("添加接入点"); err != nil {
 		t.Fatalf("click add: %v", err)
 	}
 	a.editor.protocol = "aTrust"
@@ -171,7 +171,7 @@ func TestEditorAddressAboveAuthMode(t *testing.T) {
 	// The address is what 检测 reads, so it sits above the auth row.
 	a := testApp(t)
 	tt := ui.NewTester(a.view, 1120, 800)
-	if err := tt.Click("＋ 添加接入点"); err != nil {
+	if err := tt.Click("添加接入点"); err != nil {
 		t.Fatalf("click add: %v", err)
 	}
 	a.editor.protocol = "aTrust"

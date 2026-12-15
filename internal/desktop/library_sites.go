@@ -314,7 +314,7 @@ func (a *app) librarySiteRow(c *ui.Context, item librarySiteItem, manage bool) {
 			})
 		})
 		if open.Clicked() {
-			a.libraryOpening = siteOpenDraft{true, item}
+			a.openLibrarySite(item)
 		}
 		if manage {
 			ui.PopoverMenuButton(c, "", func(m *ui.Menu) {
@@ -363,6 +363,7 @@ func (a *app) libraryDialogs(c *ui.Context) {
 					}
 				}
 				dialogFooter(c, func() {
+					ui.Row(c).Grow(1)
 					if ui.Button(c, "取消保存网站").Clicked() {
 						e.open = false
 					}
@@ -395,12 +396,15 @@ func (a *app) libraryDialogs(c *ui.Context) {
 		ui.Modal(c, &open, func() {
 			ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 				dialogHeader(c, "删除网站", "同时删除此网站的最近记录和本机启动关联；原浏览器项目保留。")
-				if ui.Button(c, "取消删除网站").Clicked() {
-					a.libraryDeleting = ""
-				}
-				if ui.Button(c, "确认删除网站").Clicked() && a.libraryMutation(library.Mutation{Operation: "site.delete", ID: a.libraryDeleting}) {
-					a.libraryDeleting = ""
-				}
+				dialogFooter(c, func() {
+					ui.Row(c).Grow(1)
+					if ui.Button(c, "取消删除网站").Clicked() {
+						a.libraryDeleting = ""
+					}
+					if ui.Button(c, "确认删除网站").Clicked() && a.libraryMutation(library.Mutation{Operation: "site.delete", ID: a.libraryDeleting}) {
+						a.libraryDeleting = ""
+					}
+				})
 			})
 		})
 		if !open {
@@ -482,9 +486,12 @@ func (a *app) libraryOpenDialog(c *ui.Context) {
 					}
 				})
 			})
-			if ui.Button(c, "取消打开网站").Clicked() {
-				o.open = false
-			}
+			dialogFooter(c, func() {
+				ui.Row(c).Grow(1)
+				if ui.Button(c, "取消").Label("取消打开网站").FontSize(fontSizeMeta).Clicked() {
+					o.open = false
+				}
+			})
 		})
 	})
 }

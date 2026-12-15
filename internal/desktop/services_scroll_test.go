@@ -49,21 +49,22 @@ func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
 		}
 	}
 	waitDesktopCatalog(t, a)
+	opened := stubProxyBrowser(t)
 	tt := ui.NewTester(a.view, 720, 520)
 	search, _ := tt.Find("搜索网站和服务")
 	filter, _ := tt.Find("筛选内网服务")
-	footer, _ := tt.Find("本机项目 0 个运行中")
 	first, _ := tt.Find("网站操作 " + a.librarySnapshot().Shared.Sites[0].ID)
+	const bottom float32 = 520 - 8
 	// Drag the actual scrollbar in the clear lane from the top to the bottom.
 	x, y := search.X+search.W-7, filter.Y+filter.H+20
 	tt.Move(x, y)
 	tt.Press(x, y)
-	tt.Move(x, footer.Y-24)
-	tt.Release(x, footer.Y-24)
+	tt.Move(x, bottom-24)
+	tt.Release(x, bottom-24)
 	if moved, _ := tt.Find("网站操作 " + a.librarySnapshot().Shared.Sites[0].ID); moved.Y >= first.Y {
 		t.Fatal("scrollbar drag did not move the list")
 	}
-	for label, expected := range map[string]ui.Rect{"搜索网站和服务": search, "筛选内网服务": filter, "本机项目 0 个运行中": footer} {
+	for label, expected := range map[string]ui.Rect{"搜索网站和服务": search, "筛选内网服务": filter} {
 		if actual, ok := tt.Find(label); !ok || actual != expected {
 			t.Errorf("scrolling moved fixed control %q: %+v, expected %+v", label, actual, expected)
 		}
@@ -78,12 +79,12 @@ func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
 			label = "打开服务 " + service.PointID + "/" + service.ID
 		}
 		candidate, ok := tt.Find(label)
-		if ok && candidate.W > 0 && candidate.H > 0 && candidate.Y > filter.Y+filter.H && candidate.Y+candidate.H < footer.Y && candidate.Y > r.Y {
+		if ok && candidate.W > 0 && candidate.H > 0 && candidate.Y > filter.Y+filter.H && candidate.Y+candidate.H < bottom && candidate.Y > r.Y {
 			selected, r = i, candidate
 		}
 	}
 	if selected < 0 {
-		t.Fatal("no gateway action is accessible above footer after dragging to the bottom")
+		t.Fatal("no gateway action is accessible after dragging to the bottom")
 	}
 	service := page.Entries[selected].Services[0]
 	if r.X+r.W >= search.X+search.W-16 {
@@ -93,9 +94,9 @@ func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
 	tt.Move(x, y)
 	tt.ClickAt(x, y)
 	if service.URL != "" {
-		// Web 服务的主操作直接进入「打开网站」流程，不再只开详情。
-		if !a.libraryOpening.open || a.libraryOpening.item.URL != service.URL {
-			t.Fatalf("hovered scrollbar intercepted the visible gateway action: button=%+v click=(%v,%v) opening=%+v", r, x, y, a.libraryOpening)
+		// Web 服务已登录时直接打开网站，不再经过选择弹窗。
+		if a.libraryOpening.open || len(*opened) == 0 || (*opened)[len(*opened)-1] != service.URL {
+			t.Fatalf("hovered scrollbar intercepted the visible gateway action: button=%+v click=(%v,%v) opened=%v opening=%+v", r, x, y, *opened, a.libraryOpening)
 		}
 		return
 	}

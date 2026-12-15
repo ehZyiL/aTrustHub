@@ -52,6 +52,19 @@ func (s stubSession) Info() vpn.SessionInfo {
 }
 func (stubSession) Close() error { return nil }
 
+// stubProxyBrowser 替换浏览器启动，让打开网站的系统动作在测试中可断言且不真的拉起 Chrome。
+func stubProxyBrowser(t *testing.T) *[]string {
+	t.Helper()
+	var opened []string
+	old := openProxyBrowserFn
+	openProxyBrowserFn = func(proxy, target string) error {
+		opened = append(opened, target)
+		return nil
+	}
+	t.Cleanup(func() { openProxyBrowserFn = old })
+	return &opened
+}
+
 func testApp(t *testing.T) *app {
 	t.Helper()
 	dir := t.TempDir()
@@ -591,21 +604,15 @@ func TestAccessLogKeepsUnifiedEntryVisible(t *testing.T) {
 	a := testApp(t)
 	a.openLogs(logCategoryAccess)
 	tt := ui.NewTester(a.view, 720, 520)
-	checkFooter := func(state string, height float32) {
-		t.Helper()
-		rect, ok := tt.Find("本机项目 0 个运行中")
-		if !ok || rect.Y < height-40 || rect.Y+rect.H > height {
-			t.Fatalf("%s：本机项目计数应固定在窗口底部，找到了 %v，位置 %+v", state, ok, rect)
-		}
+	tt.Frame()
+	if tt.HasText("本机项目 0 个运行中") {
+		t.Fatal("日志页不应展示本机项目计数")
 	}
-	checkFooter("打开空日志", 520)
 	for i := 0; i < 40; i++ {
 		a.bus.Add(vpn.AccessFail, fmt.Sprintf("reports.example.test:443 · 失败记录 %d", i))
 	}
 	tt.Frame()
-	checkFooter("有多条日志", 520)
 	tt.Scroll(350, 300, 0, 600)
-	checkFooter("滚动后", 520)
 	if _, ok := tt.Find("统一入口"); ok {
 		t.Fatal("日志页不应重复显示统一入口状态")
 	}

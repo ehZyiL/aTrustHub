@@ -86,7 +86,7 @@ func (a *app) view(c *ui.Context) {
 			a.lanShareStrip(c)
 		}
 		a.launcherBody(c)
-		if !a.simpleMode() && (!a.settings.open || a.logViewsVisible()) {
+		if !a.simpleMode() && a.tab == 3 && !a.settings.open {
 			a.envStrip(c)
 		}
 	})

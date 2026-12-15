@@ -47,6 +47,19 @@ func TestEnvStripIsRuntimeOnly(t *testing.T) {
 	if count != 1 {
 		t.Errorf("接管方式出现 %d 次，摘要栏不该重复；texts = %s", count, full)
 	}
+	if tt.HasText("本机项目 0 个运行中") {
+		t.Error("接入点页不应展示本机项目运行计数")
+	}
+	a.tab = 1
+	tt.Frame()
+	if tt.HasText("本机项目 0 个运行中") {
+		t.Error("内网服务页不应展示本机项目运行计数")
+	}
+	a.tab = 3
+	tt.Frame()
+	if !tt.HasText("本机项目 0 个运行中") {
+		t.Error("本机软件页应保留本机项目运行计数")
+	}
 }
 
 func TestPointCardSeparatesDetailAndEdit(t *testing.T) {

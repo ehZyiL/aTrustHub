@@ -272,7 +272,6 @@ func (a *app) pointsSummaryBar(c *ui.Context) {
 				}
 			})
 		}
-		ui.Row(c).Grow(1)
 		ui.Text(c, "接管方式").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		a.captureChip(c)
 	})
@@ -314,13 +313,6 @@ func (a *app) launcherBody(c *ui.Context) {
 		}
 		ui.Column(c).Grow(1).MinHeight(0).Gap(12).Children(func() {
 			a.pointsSummaryBar(c)
-			pageBar(c, "", fmt.Sprintf("%d 个", len(views)), func() {
-				if len(views) > 0 {
-					if ui.Button(c, "全部登录").Label("全部接入点重新登录").FontSize(fontSizeMeta).Clicked() {
-						a.mgr.ConnectAll(false)
-					}
-				}
-			})
 			ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
 				ui.Column(c).Padding(0, 12, 0, 4).Gap(12).Children(func() {
 					a.libraryNotice(c)

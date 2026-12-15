@@ -33,6 +33,9 @@ func openProxyBrowser(proxy, target string) error {
 	return localapps.OpenBrowser(bin, proxy, target)
 }
 
+// openProxyBrowserFn 是界面动作到浏览器启动的入口；测试替换它避免真的拉起 Chrome。
+var openProxyBrowserFn = openProxyBrowser
+
 // proxyBrowserCommand is the shell command openProxyBrowser runs, for the
 // clipboard when no Chromium browser is installed.
 func proxyBrowserCommand(proxy, target string) string {

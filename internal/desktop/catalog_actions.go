@@ -87,7 +87,7 @@ func (a *app) catalogSavedSource(c *ui.Context, d *catalogSourcesDetail, index i
 		ui.Row(c).Gap(8).Wrap().Children(func() {
 			if ui.Button(c, "打开网站").Label("打开来源网站 "+site.ID).Disabled(!valid).Clicked() && a.catalogWebAllowed(d.entry) {
 				d.open = false
-				a.libraryOpening = siteOpenDraft{true, current}
+				a.openLibrarySite(current)
 			}
 			label := "收藏"
 			if current.Favorite {
@@ -150,7 +150,7 @@ func (a *app) catalogServiceDialog(c *ui.Context) {
 								e := catalog.Entry{Name: current.Name, URL: publishedServiceURL(current), PointRef: a.librarySnapshot().PointRef(s.PointID), Services: []catalog.Service{s}}
 								if a.catalogWebAllowed(e) {
 									a.detailOpen = false
-									a.libraryOpening = siteOpenDraft{true, catalogItem(e)}
+									a.openLibrarySite(catalogItem(e))
 								}
 							}
 							if quietButton(c, "收藏网站").FontSize(fontSizeMeta).Clicked() {

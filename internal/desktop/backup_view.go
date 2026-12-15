@@ -221,6 +221,23 @@ func (a *app) backupSection(c *ui.Context) {
 	view := a.viewBackup()
 	p := &a.backupPanel
 
+	ui.Column(c).Gap(4).Children(func() {
+		ui.Text(c, a.backupStatusLine(view)).Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+		if view.busy || view.testing {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Spinner(c)
+				if view.message != "" {
+					ui.Text(c, view.message).FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
+				}
+			})
+		} else if view.message != "" {
+			ui.Text(c, view.message).FontSize(fontSizeMeta).TextColor(t.Text).Wrap().MaxWidth(560)
+		}
+		if view.failure != "" {
+			ui.Text(c, view.failure).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap().MaxWidth(560)
+		}
+	})
+
 	settingsCardGroup(c, "WebDAV 远端", func() {
 		ui.Field(c, "服务器地址", func() {
 			ui.TextInput(c, &p.endpoint).Placeholder("https://example.com/dav/user/webdav").Width(360)
@@ -300,13 +317,6 @@ func (a *app) backupSection(c *ui.Context) {
 				a.applyBackupSettings()
 			}
 		})
-		ui.Text(c, a.backupStatusLine(view)).Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
-		if view.message != "" {
-			ui.Text(c, view.message).FontSize(fontSizeMeta)
-		}
-		if view.failure != "" {
-			ui.Text(c, view.failure).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
-		}
 	})
 
 	if view.plan != nil {

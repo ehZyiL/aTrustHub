@@ -76,11 +76,37 @@ func (a *app) openLibraryWebsite(item librarySiteItem, selectedPointID string) {
 		return
 	}
 	pointID := a.librarySnapshot().LocalPointID(item.PointRef)
-	if err := openProxyBrowser(proxy, item.URL); err != nil {
+	if err := openProxyBrowserFn(proxy, item.URL); err != nil {
 		a.setToast("无法启动浏览器：" + err.Error())
 		return
 	}
 	a.browserOpened(item.Name, item.URL, pointID, item.SiteID, item.PointRef)
+}
+
+// openLibrarySite 已登录时直接用代理浏览器打开网站；未登录或没有唯一在线接入点时
+// 才展示选择弹窗，避免每次点击常用网站都多一次确认。
+func (a *app) openLibrarySite(item librarySiteItem) {
+	d := a.librarySnapshot()
+	if pointID := d.LocalPointID(item.PointRef); pointID != "" {
+		if v, ok := a.mgr.View(pointID); ok && v.State == vpn.StateOnline {
+			a.openLibraryWebsite(item, pointID)
+			return
+		}
+		a.libraryOpening = siteOpenDraft{open: true, item: item}
+		return
+	}
+	online := ""
+	count := 0
+	for _, p := range a.cfg.Points {
+		if v, ok := a.mgr.View(p.ID); ok && v.State == vpn.StateOnline {
+			online, count = p.ID, count+1
+		}
+	}
+	if count == 1 {
+		a.openLibraryWebsite(item, online)
+		return
+	}
+	a.libraryOpening = siteOpenDraft{open: true, item: item}
 }
 
 func (a *app) libraryWebsiteAllowed(item librarySiteItem, pointID string) bool {

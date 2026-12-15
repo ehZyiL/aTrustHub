@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/library"
 	"github.com/ehzyil/connect-hub/internal/model"
+	"github.com/ehzyil/connect-hub/internal/vpn"
 )
 
 func TestRecentAndStaleSiteActionsPreserveCurrentMetadata(t *testing.T) {
@@ -246,5 +248,86 @@ func TestLibrarySiteRowKeepsLongURLSingleLine(t *testing.T) {
 	}
 	if r.H > 22 {
 		t.Fatalf("长 URL 换行了：rect=%+v", r)
+	}
+}
+
+// 网站所属接入点在线时直接打开；未登录时才弹选择窗，取消按钮显示为「取消」。
+func TestLibrarySiteOpensDirectlyOnlyWhenOnline(t *testing.T) {
+	a := layoutApp(t)
+	opened := stubProxyBrowser(t)
+	d := a.librarySnapshot()
+	pointID := a.cfg.Points[0].ID
+	ref := d.PointRef(pointID)
+	if ref == "" {
+		t.Fatal("测试前提失败：无法为在线接入点建立引用")
+	}
+	item := librarySiteItem{SiteID: "direct-site", Name: "直接打开网站", URL: "https://direct.test/", PointRef: ref}
+	if !a.libraryMutation(library.Mutation{Operation: "site.upsert", ID: item.SiteID, Name: item.Name, URL: item.URL, PointRef: ref}) {
+		t.Fatal("保存测试网站失败")
+	}
+	a.openLibrarySite(item)
+	if a.libraryOpening.open {
+		t.Fatalf("在线时不应弹选择窗：%+v", a.libraryOpening)
+	}
+	if len(*opened) != 1 || (*opened)[0] != item.URL {
+		t.Fatalf("在线时应直接打开网站，实际 %v", *opened)
+	}
+
+	a.mgr.Disconnect(pointID)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if v, ok := a.mgr.View(pointID); !ok || v.State != vpn.StateOnline {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if v, ok := a.mgr.View(pointID); ok && v.State == vpn.StateOnline {
+		t.Fatal("测试前提失败：接入点未断开")
+	}
+	a.openLibrarySite(item)
+	if !a.libraryOpening.open {
+		t.Fatal("未登录时应弹出网站选择窗让用户选择接入点")
+	}
+	if len(*opened) != 1 {
+		t.Fatalf("未登录时不应直接打开浏览器：%v", *opened)
+	}
+	tt := ui.NewTester(a.libraryOpenDialog, 720, 520)
+	tt.Frame()
+	if _, ok := tt.Find("取消"); !ok {
+		t.Fatalf("选择窗底部应显示「取消」按钮；texts=%v", tt.Texts())
+	}
+	if _, ok := tt.Find("取消打开网站"); !ok {
+		t.Fatal("取消按钮应保留无障碍名称")
+	}
+	if err := tt.Click("取消打开网站"); err != nil || a.libraryOpening.open {
+		t.Fatalf("点击取消应关闭选择窗：err=%v open=%v", err, a.libraryOpening.open)
+	}
+}
+
+// 收藏网站的编辑与删除弹窗按钮应靠右，而不是贴着左侧排列。
+func TestLibraryDialogButtonsAlignRight(t *testing.T) {
+	a := layoutApp(t)
+	a.libraryEditor = siteEditorDraft{open: true, revision: a.librarySnapshot().Revision}
+	tt := ui.NewTester(func(c *ui.Context) { a.libraryDialogs(c) }, 980, 780)
+	tt.Frame()
+	cancel, okCancel := tt.Find("取消保存网站")
+	save, okSave := tt.Find("确认保存网站")
+	if !okCancel || !okSave {
+		t.Fatalf("编辑弹窗缺少取消/保存按钮：cancel=%v save=%v", okCancel, okSave)
+	}
+	if cancel.X <= 300 || save.X <= cancel.X+cancel.W {
+		t.Fatalf("编辑弹窗按钮应靠右排列：cancel=%+v save=%+v", cancel, save)
+	}
+	a.libraryEditor.open = false
+	a.libraryDeleting = a.librarySnapshot().Shared.Sites[0].ID
+	tt = ui.NewTester(func(c *ui.Context) { a.libraryDialogs(c) }, 980, 780)
+	tt.Frame()
+	cancel, okCancel = tt.Find("取消删除网站")
+	confirm, okConfirm := tt.Find("确认删除网站")
+	if !okCancel || !okConfirm {
+		t.Fatalf("删除弹窗缺少取消/确认按钮：cancel=%v confirm=%v", okCancel, okConfirm)
+	}
+	if cancel.X <= 300 || confirm.X <= cancel.X+cancel.W {
+		t.Fatalf("删除弹窗按钮应靠右排列：cancel=%+v confirm=%+v", cancel, confirm)
 	}
 }

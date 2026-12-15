@@ -131,3 +131,33 @@ func TestBackupLocalActionRequiresPassphrase(t *testing.T) {
 		t.Fatalf("没有口令时应提示：%q", p.failure)
 	}
 }
+
+// 等待与失败提示应在备份页顶部、操作区之前，不能在操作卡片底部才看见。
+func TestBackupStatusMessageAtTop(t *testing.T) {
+	a := testApp(t)
+	p := &a.backupPanel
+	p.mu.Lock()
+	p.busy = true
+	p.message = "正在同步…"
+	p.mu.Unlock()
+	tt := ui.NewTester(a.backupSection, 980, 900)
+	tt.Frame()
+	message, ok := tt.Find("正在同步…")
+	header, okHeader := tt.Find("WebDAV 远端")
+	if !ok || !okHeader {
+		t.Fatalf("备份等待提示或远端分组缺失：message=%v header=%v", ok, okHeader)
+	}
+	if message.Y >= header.Y {
+		t.Fatalf("等待提示应位于操作区域之前：message=%+v header=%+v", message, header)
+	}
+	p.mu.Lock()
+	p.busy = false
+	p.message = ""
+	p.failure = "同步失败"
+	p.mu.Unlock()
+	tt.Frame()
+	failure, ok := tt.Find("同步失败")
+	if !ok || failure.Y >= header.Y {
+		t.Fatalf("失败提示也应位于操作区域之前：found=%v failure=%+v header=%+v", ok, failure, header)
+	}
+}

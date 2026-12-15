@@ -81,7 +81,7 @@ func layoutApp(t *testing.T) *app {
 func TestLayoutBoundsWithinWindow(t *testing.T) {
 	a := layoutApp(t)
 	labels := map[int][]string{
-		0: {"接入点", "全部接入点重新登录", "统一入口", "添加接入点"},
+		0: {"接入点", "统一入口", "添加接入点"},
 		1: {a.pages()[1].Label, "搜索网站和服务", "筛选内网服务", "收藏与最近使用"},
 		3: {"本机软件", "搜索本机项目", "添加项目", "公司主网关", "办公网线路"},
 	}
@@ -124,7 +124,6 @@ func TestAccessPointActionsFitMinimumWindow(t *testing.T) {
 	for _, label := range []string{
 		"添加接入点",
 		"接管方式",
-		"全部接入点重新登录",
 	} {
 		r, ok := tt.Find(label)
 		if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.Y < 0 || r.X+r.W > 720.5 || r.Y+r.H > 520.5 {
@@ -159,13 +158,13 @@ func TestPointsSummaryBarFitsWithoutOverlap(t *testing.T) {
 				summary.X+summary.W > float32(size.w)+0.5 || summary.Y+summary.H > float32(size.h)+0.5 {
 				t.Fatalf("摘要栏越界：found=%v rect=%+v", ok, summary)
 			}
-			bar, ok := tt.Find("全部接入点重新登录")
-			if !ok || bar.W <= 0 || bar.H <= 0 || bar.X < 0 || bar.Y < 0 ||
-				bar.X+bar.W > float32(size.w)+0.5 || bar.Y+bar.H > float32(size.h)+0.5 {
-				t.Fatalf("页面栏越界：found=%v rect=%+v", ok, bar)
+			action, ok := tt.Find("代理浏览器 公司主网关")
+			if !ok || action.W <= 0 || action.H <= 0 || action.X < 0 || action.Y < 0 ||
+				action.X+action.W > float32(size.w)+0.5 || action.Y+action.H > float32(size.h)+0.5 {
+				t.Fatalf("接入点操作越界：found=%v rect=%+v", ok, action)
 			}
-			if summary.Y+summary.H > bar.Y+0.5 {
-				t.Fatalf("摘要栏与页面列表重叠：summary=%+v bar=%+v", summary, bar)
+			if summary.Y+summary.H > action.Y+0.5 {
+				t.Fatalf("摘要栏与页面列表重叠：summary=%+v action=%+v", summary, action)
 			}
 		})
 	}

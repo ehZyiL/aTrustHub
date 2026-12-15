@@ -172,6 +172,8 @@ func TestGatewayServiceRowWebOpenAndTunnelDetail(t *testing.T) {
 	if web.ID == "" || db.ID == "" {
 		t.Fatalf("missing services in catalog: %+v", page)
 	}
+	opened := stubProxyBrowser(t)
+	a.cfg.Points[0].SocksPort = freePorts(t, 1)[0]
 	a.openCatalogService(web)
 	if !a.detailOpen {
 		t.Fatal("service detail did not open")
@@ -183,14 +185,12 @@ func TestGatewayServiceRowWebOpenAndTunnelDetail(t *testing.T) {
 	if a.detailOpen {
 		t.Fatal("opening web service left detail open")
 	}
-	if !a.libraryOpening.open || a.libraryOpening.item.Name != "门户" || a.libraryOpening.item.URL != "https://portal.test/" ||
-		len(a.libraryOpening.item.Services) != 1 || a.libraryOpening.item.Services[0].ID != "web" {
-		t.Fatalf("web primary action did not start opening the site: %+v", a.libraryOpening)
+	if a.libraryOpening.open {
+		t.Fatalf("登录后的 Web 服务主操作应直接打开网站，不应再弹选择窗：%+v", a.libraryOpening)
 	}
-	if a.libraryOpening.item.PointRef != a.librarySnapshot().PointRef("p1") {
-		t.Fatal("web primary action lost the gateway point reference")
+	if len(*opened) != 1 || (*opened)[0] != "https://portal.test/" {
+		t.Fatalf("web primary action did not open the site: %v", *opened)
 	}
-	a.libraryOpening = siteOpenDraft{}
 	a.detailOpen = false
 	a.catalogDetail = nil
 	tunnel := ui.NewTester(func(c *ui.Context) { a.gatewayServiceRow(c, db) }, 720, 200)

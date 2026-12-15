@@ -236,7 +236,7 @@ func (a *app) proxySettings(c *ui.Context) {
 		})
 	})
 	ui.Field(c, "分流模式", func() {
-		if ui.Select(c, &d.routing, routingLabelStrings()).Width(160).Changed() {
+		if ui.Select(c, &d.routing, routingLabelStrings()).Width(140).Changed() {
 			a.applySettingsIfChanged()
 		}
 	})
@@ -303,12 +303,12 @@ func (a *app) appearanceFields(c *ui.Context) {
 	t := c.Theme()
 	d := &a.settings
 	ui.Field(c, "颜色模式", func() {
-		if ui.Select(c, &d.appearance, appearanceLabels()).Width(160).Changed() {
+		if ui.Select(c, &d.appearance, appearanceLabels()).Width(140).Changed() {
 			a.applySettingsIfChanged()
 		}
 	})
 	ui.Field(c, "界面缩放", func() {
-		if ui.Select(c, &d.zoom, zoomLabels()).Width(160).Changed() {
+		if ui.Select(c, &d.zoom, zoomLabels()).Width(140).Changed() {
 			a.applySettingsIfChanged()
 		}
 	})
@@ -362,7 +362,7 @@ func (a *app) captureSettings(c *ui.Context) {
 	// 会读到还没落地的旧档，用户看到「选了又弹回去」。
 	if pending := a.captureSwitchPending(); pending != "" {
 		d.mode = pending
-		ui.Select(c, &d.mode, a.captureModes()).Label("选择接管方式").Width(180).Disabled(true)
+		ui.Select(c, &d.mode, a.captureModes()).Label("选择接管方式").Width(140).Disabled(true)
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c)
 			ui.Text(c, "正在切换到「"+pending+"」…").FontSize(fontSizeMeta).TextColor(t.TextMuted)
@@ -370,7 +370,7 @@ func (a *app) captureSettings(c *ui.Context) {
 	} else {
 		// 下拉反映真实状态；用户改选时由 applyCaptureMode 负责先关掉其他方式。
 		d.mode = a.captureMode()
-		if ui.Select(c, &d.mode, a.captureModes()).Label("选择接管方式").Width(180).Changed() {
+		if ui.Select(c, &d.mode, a.captureModes()).Label("选择接管方式").Width(140).Changed() {
 			a.applyCaptureMode(d.mode)
 		}
 	}

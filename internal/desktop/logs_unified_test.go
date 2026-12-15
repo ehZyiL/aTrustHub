@@ -163,7 +163,7 @@ func TestUnifiedLogsControlsFitMinimumWindow(t *testing.T) {
 	}
 	a.openLogs(logCategoryAccess)
 	tt := ui.NewTester(a.view, 720, 520)
-	for _, label := range []string{"日志分类", "筛选访问结果", "复制筛选结果", "清空筛选结果", "上一页", "下一页", "关闭设置", "本机项目 0 个运行中"} {
+	for _, label := range []string{"日志分类", "筛选访问结果", "复制筛选结果", "清空筛选结果", "上一页", "下一页", "关闭设置"} {
 		r, ok := tt.Find(label)
 		if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.Y < 0 || r.X+r.W > 720.5 || r.Y+r.H > 520.5 {
 			t.Errorf("control %q is inaccessible: found=%v rect=%+v", label, ok, r)

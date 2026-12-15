@@ -439,14 +439,33 @@ func TestOnlinePointShowsEvidenceRow(t *testing.T) {
 func TestPageBarOmitsEmptyTitle(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		pageBar(c, "", "3 个", func() {
-			ui.Button(c, "全部登录")
+			ui.Button(c, "管理")
 		})
 	}, 480, 100)
 	tt.Frame()
-	if !tt.HasText("3 个") || !tt.HasText("全部登录") {
+	if !tt.HasText("3 个") || !tt.HasText("管理") {
 		t.Fatalf("去标题后计数与动作应保留；texts = %v", tt.Texts())
 	}
 	if tt.HasText("接入点") {
 		t.Fatalf("title 为空时不应渲染页标题；texts = %v", tt.Texts())
+	}
+}
+
+// 接入点页不再保留「全部登录」和它左侧的计数。
+func TestAccessPointsPageHasNoBatchLoginOrCount(t *testing.T) {
+	a := layoutApp(t)
+	tt := ui.NewTester(a.view, 1120, 780)
+	tt.Frame()
+	if _, ok := tt.Find("全部接入点重新登录"); ok {
+		t.Fatal("接入点页不应保留全部登录入口")
+	}
+	if _, ok := tt.Find("全部登录"); ok {
+		t.Fatal("接入点页不应保留全部登录按钮")
+	}
+	count := fmt.Sprintf("%d 个", len(a.mgr.Views()))
+	for _, text := range tt.Texts() {
+		if text == count {
+			t.Fatalf("接入点页不应保留独立计数 %q；texts=%v", count, tt.Texts())
+		}
 	}
 }

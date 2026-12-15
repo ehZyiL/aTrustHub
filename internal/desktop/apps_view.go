@@ -185,7 +185,7 @@ func (a *app) gatewayServiceRow(c *ui.Context, service catalog.Service) {
 				}
 				if a.catalogWebAllowed(entry) {
 					a.detailOpen = false
-					a.libraryOpening = siteOpenDraft{true, catalogItem(entry)}
+					a.openLibrarySite(catalogItem(entry))
 				}
 			}
 		}

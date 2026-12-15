@@ -53,7 +53,7 @@ func (a *app) pointChoice(p model.AccessPoint) string {
 
 func (a *app) localAppsSection(c *ui.Context) {
 	ui.Column(c).Grow(1).MinHeight(0).Gap(10).Children(func() {
-		pageBar(c, "本机软件", fmt.Sprintf("%d 个", len(a.cfg.LocalApps)), func() {
+		pageBar(c, "", fmt.Sprintf("%d 个", len(a.cfg.LocalApps)), func() {
 			if ui.PrimaryButton(c, "＋ 添加项目").FontSize(12).Clicked() {
 				a.openLocalAppEditor("")
 			}
@@ -63,6 +63,7 @@ func (a *app) localAppsSection(c *ui.Context) {
 				Label("搜索本机项目").Grow(1).MinWidth(0)
 			ui.Text(c, "点击项目编辑").FontSize(12).TextColor(c.Theme().TextMuted)
 		})
+		ui.Text(c, localAppsHint()).FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
 		if captureExperimentEnabled() {
 			a.captureSetupView(c)
 		}
@@ -78,11 +79,11 @@ func (a *app) localAppsSection(c *ui.Context) {
 // localAppsHint 把原来卡片上方的两段说明合成一行提示：解释留在提示行，
 // 需要全文时悬停即可，页面不再为它空出两三行。
 func localAppsHint() string {
-	hint := "先连接 VPN 再启动；统计只计经过项目入口的 TCP 连接，成功表示 TCP 已建立。"
+	hint := "本机项目是保存在本机的常用入口：连接接入点后启动，浏览器经接入点访问内网，数据库转发映射到 127.0.0.1。"
 	if captureExperimentEnabled() {
-		hint = "先连接 VPN 再启动项目；软件接管需先安装网络助手，仅支持 IPv4 TCP；统计只计经过项目入口的连接。"
+		hint = "本机项目是保存在本机的常用入口：连接接入点后启动；软件接管需先安装网络助手，仅支持 IPv4 TCP。"
 		if runtime.GOOS == "windows" {
-			hint = "先连接 VPN 再启动项目；Windows 软件 TCP 接管需要管理员授权网络助手，仅支持 IPv4 TCP；统计只计经过项目入口的连接。"
+			hint = "本机项目是保存在本机的常用入口：连接接入点后启动；Windows 软件接管需管理员授权网络助手，仅支持 IPv4 TCP。"
 		}
 	}
 	return hint
@@ -93,8 +94,8 @@ func (a *app) localAppsEmpty(c *ui.Context) {
 	ui.Column(c).Padding(32).Gap(10).Center().Radius(12).Border(1, t.Border).
 		Background(t.Surface).Children(func() {
 		ui.Text(c, "保存常用入口，下次一键启动").FontSize(15).Bold()
-		ui.Text(c, "浏览器可记住起始网址；数据库转发会提供 127.0.0.1 的本地地址。").FontSize(13).TextColor(t.TextMuted).Wrap().MaxWidth(460)
-		if ui.PrimaryButton(c, "添加第一个项目").Clicked() {
+		ui.Text(c, "连接接入点后从这里启动；浏览器可记住起始网址，数据库转发会提供 127.0.0.1 的本地地址。").FontSize(13).TextColor(t.TextMuted).Wrap().MaxWidth(460)
+		if ui.PrimaryButton(c, "添加本机项目").Clicked() {
 			a.openLocalAppEditor("")
 		}
 	})

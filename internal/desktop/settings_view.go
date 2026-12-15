@@ -90,7 +90,7 @@ func (a *app) settingsPage(c *ui.Context) {
 	t := c.Theme()
 	d := &a.settings
 	ui.Column(c).Grow(1).MinHeight(0).Gap(10).Children(func() {
-		pageBar(c, "设置", "", func() {
+		pageBar(c, "", "", func() {
 			if d.section == settingGeneral || d.section == settingNetwork {
 				ui.Text(c, "改动即时生效").FontSize(12).TextColor(t.TextMuted)
 			}
@@ -182,6 +182,11 @@ func (a *app) generalSection(c *ui.Context) {
 		})
 	}
 }
+
+const (
+	unifiedEntryHint = "统一入口是本机上的 SOCKS5/HTTP 代理入口，把应用代理指向它即可经已连接接入点访问内网。"
+	appCaptureHint   = "应用接管只接管选定软件的流量，仅覆盖在线接入点授权的网段和域名。"
+)
 
 func settingsGroup(c *ui.Context, title string, content func()) {
 	t := c.Theme()
@@ -325,6 +330,9 @@ func (a *app) commonSwitches(c *ui.Context) {
 		// 「关闭窗口时退出程序」只在 Linux/Windows 有，并进同一个勾选区。
 		a.quitOnCloseSwitch(c)
 	})
+	if !a.simpleMode() {
+		ui.Text(c, unifiedEntryHint).FontSize(11).TextColor(c.Theme().TextMuted).Wrap().MaxWidth(560)
+	}
 	if a.quitOnCloseSupported() {
 		ui.Text(c, quitOnCloseHint()).FontSize(11).TextColor(c.Theme().TextMuted).Wrap().MaxWidth(560)
 	}
@@ -363,20 +371,20 @@ func (a *app) captureSettings(c *ui.Context) {
 	case captureGlobalTUN:
 		description = "使用 aTrust 会话接管整机 IPv4 TCP 流量。"
 	case captureAppCapture:
-		description = "仅接管在线接入点授权的网段和域名，公网默认路由保持原样。支持 IPv4 TCP，UDP 为试验功能。"
+		description = "只接管选定软件的 IPv4 TCP 流量，仅覆盖在线接入点授权的网段和域名，公网默认路由保持原样；UDP 为试验功能。"
 	}
 	ui.Text(c, description).FontSize(12).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 	if supportsResourceTUN() {
 		if ok, reason := autoCaptureSupportedFn(); ok {
 			if ui.Checkbox(c, &d.autoRestoreAppCapture,
-				"启动 / 登录后自动恢复应用接管").Changed() {
+				"启动 / 登录后自动恢复应用接管").Tooltip(appCaptureHint).Changed() {
 				if err := a.setAutoRestoreAppCapture(d.autoRestoreAppCapture); err != nil {
 					// 关闭失败也会强制本次运行保持关闭；不要在界面上又勾回去。
 					d.autoRestoreAppCapture = false
 					a.toast = "保存自动恢复设置失败：" + err.Error()
 				}
 			}
-			ui.Text(c, "网络助手就绪且有网关在线时自动恢复。手动切换或取消接管会关闭此选项；取消勾选只影响下次恢复。").
+			ui.Text(c, "网络助手就绪且有在线接入点（网关）时自动恢复。手动切换或取消接管会关闭此选项；取消勾选只影响下次恢复。").
 				FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(620)
 			// 上次用的是应用接管、本次却没有自动接管：把原因写在用户看得见的地方，
 			// 而不是让人对着一个「不使用」猜。

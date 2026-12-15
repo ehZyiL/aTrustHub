@@ -58,36 +58,52 @@ func (a *app) gatewayAppsSection(c *ui.Context) {
 			groups[service.PointID] = append(groups[service.PointID], service)
 		}
 	}
-	online := false
+	online, hasServices := false, false
 	for _, v := range a.serviceCatalog.versions {
 		if v.State != vpn.StateOnline {
 			continue
 		}
 		online = true
-		services := groups[v.ID]
-		collapsed := a.appCollapsed[v.ID] && strings.TrimSpace(a.appQuery) == ""
-		ui.Column(c).Key("gateway:"+v.ID).Radius(8).Border(1, t.Border).Background(t.Surface).Children(func() {
-			a.appGroupHeader(c, v, len(services), collapsed)
-			if collapsed {
-				return
-			}
-			for _, service := range services {
-				ui.Divider(c)
-				a.gatewayServiceRow(c, service)
-			}
-			if v.Count == 0 {
-				ui.Text(c, "服务器没有发布服务。你仍可保存并打开有权访问的内网网站。").FontSize(12).Padding(10).Wrap()
-			} else if len(services) == 0 {
-				// 分页只装了当前页的服务；这个网关的服务全在别的页。
-				ui.Text(c, "该网关的服务在其他页，翻页查看。").FontSize(12).Padding(10).TextColor(t.TextMuted).Wrap()
-			}
-		})
+		if v.Count > 0 {
+			hasServices = true
+		}
 	}
-	if a.serviceCatalog.pending == nil {
-		if !online {
+	settled := a.serviceCatalog.pending == nil && !a.serviceCatalog.incomplete && a.serviceCatalog.index != nil
+	noServices := settled && online && !hasServices
+	if !noServices {
+		for _, v := range a.serviceCatalog.versions {
+			if v.State != vpn.StateOnline {
+				continue
+			}
+			services := groups[v.ID]
+			collapsed := a.appCollapsed[v.ID] && strings.TrimSpace(a.appQuery) == ""
+			ui.Column(c).Key("gateway:"+v.ID).Radius(8).Border(1, t.Border).Background(t.Surface).Children(func() {
+				a.appGroupHeader(c, v, len(services), collapsed)
+				if collapsed {
+					return
+				}
+				for _, service := range services {
+					ui.Divider(c)
+					a.gatewayServiceRow(c, service)
+				}
+				if v.Count == 0 {
+					ui.Text(c, "服务器没有发布服务。你仍可保存并打开有权访问的内网网站。").FontSize(12).Padding(10).Wrap()
+				} else if len(services) == 0 {
+					// 分页只装了当前页的服务；这个网关的服务全在别的页。
+					ui.Text(c, "该网关的服务在其他页，翻页查看。").FontSize(12).Padding(10).TextColor(t.TextMuted).Wrap()
+				}
+			})
+		}
+	}
+	if settled {
+		if !online || noServices {
 			a.appsEmpty(c)
 		} else if page.Total == 0 {
-			ui.Text(c, "没有匹配的服务，试试其他名称或地址。").FontSize(12).TextColor(t.TextMuted)
+			if strings.TrimSpace(a.appQuery) == "" {
+				ui.Text(c, "没有符合当前筛选的服务，试试其他筛选。").FontSize(12).TextColor(t.TextMuted)
+			} else {
+				ui.Text(c, "没有匹配的服务，试试其他名称或地址。").FontSize(12).TextColor(t.TextMuted)
+			}
 		}
 	}
 	if page.Total > 32 {
@@ -120,13 +136,22 @@ func (a *app) gatewayServiceRow(c *ui.Context, service catalog.Service) {
 		if open.Clicked() {
 			a.openCatalogService(service)
 		}
-		label := "停用"
-		if service.Disabled {
-			label = "启用"
+		action, actionLabel := "连接方式", "连接方式 "+service.PointID+"/"+service.ID
+		if service.URL != "" {
+			action, actionLabel = "打开", "打开服务 "+service.PointID+"/"+service.ID
 		}
-		if ui.Button(c, label).Label("切换服务 " + service.PointID + "/" + service.ID).FontSize(11).Clicked() {
-			a.toggleCatalogService(service)
+		if ui.Button(c, action).Label(actionLabel).FontSize(11).Clicked() {
+			a.openCatalogService(service)
 		}
+		ui.PopoverMenuButton(c, "", func(m *ui.Menu) {
+			label := "停用"
+			if service.Disabled {
+				label = "启用"
+			}
+			if m.Item(label).Chosen() {
+				a.toggleCatalogService(service)
+			}
+		}).Label("服务操作 " + service.PointID + "/" + service.ID).FontSize(11)
 	})
 }
 
@@ -147,31 +172,45 @@ func (a *app) appsEmpty(c *ui.Context) {
 			return
 		}
 		ui.Text(c, "已登录，服务器没有下发应用").FontSize(15).Bold()
-		ui.Text(c, "可点击接入点卡片打开代理浏览器，也可以为软件手动配置代理。").
-			FontSize(13).TextColor(t.TextMuted).Wrap().MaxWidth(460)
+		ui.Text(c, "可点击接入点卡片打开代理浏览器，也可以为软件手动配置代理；"+
+			"统一入口是各接入点共用的本地代理地址。").
+			FontSize(13).TextColor(t.TextMuted).Wrap().MaxWidth(460).
+			Tooltip("统一入口是本机共用的代理地址，代理浏览器和本机软件都通过它访问内网")
+		ui.Row(c).Gap(8).Children(func() {
+			if ui.Button(c, "去接入点页").Label("去接入点页查看连接状态").Clicked() {
+				a.goTab(0)
+			}
+			if ui.Button(c, "打开本机软件").Label("打开本机软件配置代理").Clicked() {
+				a.goTab(3)
+			}
+		})
 	})
 }
 
-// appGroupHeader 是资源分组头：网关名、资源数，右侧整组启停。
+// appGroupHeader 是资源分组头：网关名、资源数，右侧是折叠条与整组管理菜单。
 func (a *app) appGroupHeader(c *ui.Context, version vpn.DirectoryVersion, count int, collapsed bool) {
 	pid, name := version.ID, version.Name
-	groupBar(c, collapsed, ui.Transparent, name, "", fmt.Sprintf("本页 %d 项", count), func() {
-		if a.appCollapsed == nil {
-			a.appCollapsed = map[string]bool{}
-		}
-		a.appCollapsed[pid] = !collapsed
-		a.invalidate()
-	}, nil)
-	ui.Row(c).Padding(6, 12).Gap(8).Wrap().Children(func() {
-		if ui.Button(c, "网络规则与诊断").Label("网络规则与诊断 " + name).FontSize(11).Clicked() {
-			a.openRoutes()
-		}
-		if ui.Button(c, "启用所有").Label("启用所有 " + name).FontSize(11).Clicked() {
-			a.setCatalogGroupEnabled(version, true)
-		}
-		if ui.Button(c, "停用所有").Label("停用所有 " + name).FontSize(11).Clicked() {
-			a.setCatalogGroupEnabled(version, false)
-		}
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+			groupBar(c, collapsed, ui.Transparent, name, "", fmt.Sprintf("本页 %d 项", count), func() {
+				if a.appCollapsed == nil {
+					a.appCollapsed = map[string]bool{}
+				}
+				a.appCollapsed[pid] = !collapsed
+				a.invalidate()
+			}, nil)
+		})
+		ui.PopoverMenuButton(c, "管理", func(m *ui.Menu) {
+			if m.Item("网络规则与诊断").Chosen() {
+				a.openRoutes()
+			}
+			if m.Item("启用所有").Chosen() {
+				a.setCatalogGroupEnabled(version, true)
+			}
+			if m.Item("停用所有").Chosen() {
+				a.setCatalogGroupEnabled(version, false)
+			}
+		}).Label("网关管理 " + name).FontSize(11)
 	})
 }
 

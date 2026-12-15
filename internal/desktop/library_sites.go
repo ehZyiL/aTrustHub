@@ -254,11 +254,19 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 			items = items[start:min(start+pageSize, len(items))]
 		}
 		if len(items) == 0 {
-			text := "把常用内网网站放在这里，下次直接打开。"
 			if complete && hasWebsites {
-				text = "没有匹配的网站。"
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+					ui.Text(c, "没有匹配的网站。").FontSize(12).TextColor(c.Theme().TextMuted).Wrap()
+					if ui.Button(c, "清除搜索和筛选").Label("清除网站搜索和筛选").FontSize(12).Clicked() {
+						a.appQuery = ""
+						a.serviceFilter = 0
+						a.catalogSiteOffset = 0
+						a.catalogOffset = 0
+					}
+				})
+			} else {
+				ui.Text(c, "把常用内网网站放在这里，下次直接打开。").FontSize(12).TextColor(c.Theme().TextMuted).Wrap()
 			}
-			ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted).Wrap()
 		}
 		if len(items) > 0 {
 			ui.Column(c).Radius(8).Border(1, c.Theme().Border).Background(c.Theme().Surface).Children(func() {

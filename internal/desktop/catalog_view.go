@@ -106,11 +106,20 @@ func (a *app) catalogPage() catalog.Page {
 	return cache.page
 }
 
+func (a *app) retryCatalog() {
+	cache := &a.serviceCatalog
+	cache.index = nil
+	cache.catalogBuild = catalogBuild{}
+	cache.queried = false
+	a.refreshCatalog()
+	a.invalidate()
+}
+
 func (a *app) appsSection(c *ui.Context) {
 	a.refreshCatalog()
 	t := c.Theme()
 	ui.Column(c).Grow(1).MinHeight(0).Gap(10).Children(func() {
-		pageBar(c, "内网服务", "常用网站与网关服务，集中在这里。", func() {
+		pageBar(c, "", "常用网站与网关服务，集中在这里。", func() {
 			if a.serviceSearchOpen && ui.Button(c, "返回首页").FontSize(12).Clicked() {
 				a.goTab(0)
 			}
@@ -127,12 +136,18 @@ func (a *app) appsSection(c *ui.Context) {
 				a.libraryNotice(c)
 				a.librarySites(c, true)
 				ui.Column(c).Gap(8).Children(func() {
-					ui.Text(c, "网关发布").FontSize(14).Bold()
-					if a.serviceCatalog.pending != nil {
+					ui.Text(c, "网关发布").FontSize(14).Bold().Tooltip("网关发布指服务器下发给你的内网服务列表")
+					ui.Text(c, "服务器发布给你的内网服务列表").FontSize(12).TextColor(t.TextMuted).Wrap()
+					switch {
+					case a.serviceCatalog.pending != nil:
 						ui.Text(c, "正在更新服务列表…").FontSize(12).TextColor(t.TextMuted)
-					}
-					if a.serviceCatalog.incomplete {
-						ui.Text(c, "部分网关资源尚未完整加载，或摘要已截断；搜索结果可能不完整。").FontSize(12).TextColor(t.Warning).Wrap()
+					case a.serviceCatalog.incomplete:
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, "部分网关资源尚未完整加载，可能少显示部分服务。").FontSize(12).TextColor(t.Warning).Wrap()
+							if ui.Button(c, "重新加载服务").Label("重新加载不完整的服务列表").FontSize(12).Clicked() {
+								a.retryCatalog()
+							}
+						})
 					}
 					a.gatewayAppsSection(c)
 				})

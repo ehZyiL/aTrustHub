@@ -93,6 +93,23 @@ func libraryFailureText(code string) string {
 	}
 }
 
+func libraryFailureHint(code string) string {
+	switch code {
+	case "library_version":
+		return "请升级应用后再重试读取资料；当前配置和连接功能仍可使用。"
+	case "library_conflict":
+		return "资料已在其他窗口更新，重试读取最新内容后再操作。"
+	case "library_limit":
+		return "可先清理部分收藏或最近记录，再重试保存。"
+	case "library_deleted", "library_not_found":
+		return "重试读取资料后重新选择；当前连接功能不受影响。"
+	case "library_invalid":
+		return "原文件已保留；可重试读取，或继续使用当前配置和连接功能。"
+	default:
+		return "可重试读取资料；连接功能仍不受影响。"
+	}
+}
+
 func (a *app) libraryNotice(c *ui.Context) {
 	s := a.libraryCommands()
 	if s == nil {
@@ -102,13 +119,16 @@ func (a *app) libraryNotice(c *ui.Context) {
 	if status.Code == "" {
 		return
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Gap(4).Children(func() {
 		ui.Text(c, libraryFailureText(status.Code)).FontSize(12).TextColor(c.Theme().Warning).Wrap()
-		if ui.Button(c, "重试读取资料").FontSize(12).Clicked() {
-			if err := s.Retry(); err != nil {
-				a.setToast(libraryFailureText(appcore.LibraryErrorCode(err)))
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Text(c, libraryFailureHint(status.Code)).FontSize(12).TextColor(c.Theme().TextMuted).Wrap()
+			if ui.Button(c, "重试读取资料").FontSize(12).Clicked() {
+				if err := s.Retry(); err != nil {
+					a.setToast(libraryFailureText(appcore.LibraryErrorCode(err)))
+				}
+				a.invalidate()
 			}
-			a.invalidate()
-		}
+		})
 	})
 }

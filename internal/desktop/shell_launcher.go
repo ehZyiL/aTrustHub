@@ -267,22 +267,24 @@ func (a *app) pointsSummaryBar(c *ui.Context) {
 			ui.Row(c).Size(7, 7).Radius(3.5).Background(tone)
 			ui.Text(c, status).FontSize(fontSizeMeta).Bold().Ellipsis("…").Tooltip(status)
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, "统一入口").FontSize(fontSizeMeta).Bold()
-			switch {
-			case listening:
-				addr := "socks5://" + displayAddr(agg.Addr)
-				ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted).
-					Ellipsis("…").Tooltip(addr)
-				iconButton(c, copyIcon, "复制统一入口地址", func() { a.copyText(addr) })
-			case !a.cfg.Settings.AggregateEnabled:
-				ui.Text(c, "已关闭").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-			case agg.Error != "":
-				ui.Text(c, "监听失败").FontSize(fontSizeMeta).TextColor(t.Danger).Tooltip(agg.Error)
-			default:
-				ui.Text(c, "未启动").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-			}
-		})
+		if !a.simpleMode() {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {
+				ui.Text(c, "统一入口").FontSize(fontSizeMeta).Bold()
+				switch {
+				case listening:
+					addr := "socks5://" + displayAddr(agg.Addr)
+					ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted).
+						Ellipsis("…").Tooltip(addr)
+					iconButton(c, copyIcon, "复制统一入口地址", func() { a.copyText(addr) })
+				case !a.cfg.Settings.AggregateEnabled:
+					ui.Text(c, "已关闭").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+				case agg.Error != "":
+					ui.Text(c, "监听失败").FontSize(fontSizeMeta).TextColor(t.Danger).Tooltip(agg.Error)
+				default:
+					ui.Text(c, "未启动").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+				}
+			})
+		}
 		ui.Row(c).Grow(1)
 		ui.Text(c, "接管方式").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		a.captureChip(c)

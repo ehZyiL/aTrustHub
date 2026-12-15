@@ -1,7 +1,10 @@
 package desktop
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/vpn"
+	"github.com/ehzyil/connect-hub/internal/workeripc"
 )
 
 // 状态摘要栏只属于接入点页：连接状态、统一入口和接管方式不在其它页面重复。
@@ -83,7 +87,7 @@ func TestFailureSummaryMatchesRecentFailuresAndOpensLogs(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 780)
 	tt.Frame()
 	fails := a.bus.TailMatching(4, func(e vpn.LogEntry) bool { return e.Source == vpn.AccessFail })
-	title := fmt.Sprintf("需要处理 %d 项", len(fails))
+	title := fmt.Sprintf("最近 %d 条访问失败", len(fails))
 	if len(fails) != 2 {
 		t.Fatalf("测试前提失败：最近失败 = %d", len(fails))
 	}
@@ -106,7 +110,7 @@ func TestFailureSummaryMatchesRecentFailuresAndOpensLogs(t *testing.T) {
 	tt2 := ui.NewTester(a2.view, 1120, 780)
 	tt2.Frame()
 	fails2 := a2.bus.TailMatching(4, func(e vpn.LogEntry) bool { return e.Source == vpn.AccessFail })
-	if len(fails2) != 4 || !tt2.HasText(fmt.Sprintf("需要处理 %d 项", len(fails2))) {
+	if len(fails2) != 4 || !tt2.HasText(fmt.Sprintf("最近 %d 条访问失败", len(fails2))) {
 		t.Fatalf("失败汇总应使用 recentFailures 窗口计数：count=%d texts=%v", len(fails2), tt2.Texts())
 	}
 }
@@ -131,7 +135,7 @@ func TestPointDetailModalShowsViewFieldsAndEditIsSeparate(t *testing.T) {
 	if a.editor.open {
 		t.Fatal("打开连接详情不应同时打开编辑器")
 	}
-	for _, want := range []string{"连接详情", "名称", "地址", "状态", "协议", "延迟", "代理地址", "隧道地址"} {
+	for _, want := range []string{"连接详情", "名称", "地址", "状态", "协议", "代理地址", "隧道 IP", "连接"} {
 		if !tt.HasText(want) {
 			t.Errorf("详情弹窗缺少字段 %q；texts = %v", want, tt.Texts())
 		}
@@ -199,6 +203,165 @@ func TestPointPinLivesInMoreMenuNotInline(t *testing.T) {
 	}
 	if _, ok := tt.Find("取消置顶"); !ok {
 		t.Fatal("置顶后菜单应显示取消置顶")
+	}
+}
+
+type routeResourceSession struct {
+	stubSession
+	resources *workeripc.ResourceSnapshot
+}
+
+func (s routeResourceSession) Info() vpn.SessionInfo {
+	info := s.stubSession.Info()
+	info.Resources = s.resources
+	return info
+}
+
+// failureTargetPoint 只认结构化路由证据：Actual/Planned/RuleID 指向接入点 ID 才定位；
+// 名称相似或没有证据时不猜测归属。
+func TestFailureTargetPointUsesStructuredRoute(t *testing.T) {
+	views := []vpn.View{
+		{ID: "P1", Name: "公司主网关", State: vpn.StateError},
+		{ID: "P2", Name: "办公网线路", State: vpn.StateOnline},
+	}
+	fail := func(line string, route *vpn.RouteEvent) vpn.LogEntry {
+		return vpn.LogEntry{Source: vpn.AccessFail, Line: line, Route: route}
+	}
+	cases := []struct {
+		name  string
+		fails []vpn.LogEntry
+		want  string
+	}{
+		{"Actual", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{Actual: "P2"})}, "P2"},
+		{"Planned", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{Planned: "P1"})}, "P1"},
+		{"RuleID", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{RuleID: "unknown/rule; P1/resource-rule"})}, "P1"},
+		{"名称相似无结构化证据", []vpn.LogEntry{fail("公司主网关 连接失败", nil)}, ""},
+		{"Route 指向名称而非 ID", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{Actual: "公司主网关"})}, ""},
+		{"Route 不匹配任何接入点", []vpn.LogEntry{fail("公司主网关 连接失败", &vpn.RouteEvent{Actual: "ghost", Planned: "原网络", RuleID: "未命中受管规则"})}, ""},
+	}
+	a := &app{}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := a.failureTargetPoint(views, c.fails); got != c.want {
+				t.Fatalf("failureTargetPoint = %q，期望 %q", got, c.want)
+			}
+		})
+	}
+}
+
+// 带结构化 Route 的失败日志应定位到对应接入点；名称相似但没有证据时进入访问日志。
+func TestFailureSummaryLocatesStructuredRouteAndIgnoresNameOnly(t *testing.T) {
+	a := testApp(t)
+	const id = "route-point"
+	if _, err := a.store.Update(func(cfg *model.Config) error {
+		cfg.Add(model.AccessPoint{
+			ID: id, Name: "公司主网关", Server: "vpn.example.test", Port: 443,
+			Username: "alice", AuthMode: string(model.AuthModePassword), InPool: true,
+			SocksPort: freePorts(t, 1)[0],
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.cfg = a.store.Config()
+	a.mgr = vpn.NewManager(
+		func(ctx context.Context, p model.AccessPoint, creds vpn.Credentials) (vpn.Session, error) {
+			return routeResourceSession{
+				stubSession: stubSession{ip: "10.10.1.23"},
+				resources: &workeripc.ResourceSnapshot{
+					DomainRules: []workeripc.DomainRule{{Domain: "b.test", PortMin: 443, PortMax: 443, Protocol: "tcp"}},
+				},
+			}, nil
+		},
+		a.credentials,
+		a.bus,
+		a.invalidate,
+	)
+	t.Cleanup(a.mgr.Close)
+	a.mgr.Apply(a.cfg)
+	if err := a.store.SetPassword(id, "pw"); err != nil {
+		t.Fatal(err)
+	}
+	a.mgr.Connect(id)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if online, _, _ := a.mgr.Counts(); online >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if online, _, _ := a.mgr.Counts(); online != 1 {
+		t.Fatal("测试前提失败：接入点未上线")
+	}
+	ctx := vpn.WithOriginalDial(context.Background(), func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("fixture unreachable")
+	})
+	_, _ = a.mgr.DialCaptured(ctx, "tcp", "b.test:443")
+	fails := a.failureEntries()
+	if len(fails) == 0 || fails[len(fails)-1].Route == nil {
+		t.Fatalf("应产生带 Route 的访问失败日志：%+v", fails)
+	}
+	if got := a.failureTargetPoint(a.mgr.Views(), fails); got != id {
+		t.Fatalf("结构化路由应定位到 %q，实际 %q；route=%+v", id, got, fails[len(fails)-1].Route)
+	}
+	tt := ui.NewTester(a.view, 1120, 780)
+	tt.Frame()
+	title := fmt.Sprintf("最近 %d 条访问失败", len(fails))
+	if err := tt.Click(title); err != nil {
+		t.Fatalf("点击失败汇总：%v", err)
+	}
+	tt.Frame()
+	if a.settings.open || a.tab != 0 {
+		t.Fatalf("结构化定位应留在接入点页，实际 settings=%v tab=%d", a.settings.open, a.tab)
+	}
+
+	// 名称相似但日志没有结构化 Route：不能猜接入点，必须进入访问日志。
+	a.bus.ClearMatching(func(e vpn.LogEntry) bool { return e.Source == vpn.AccessFail })
+	a.bus.Add(vpn.AccessFail, "公司主网关 连接失败")
+	tt.Frame()
+	if err := tt.Click("最近 1 条访问失败"); err != nil {
+		t.Fatalf("点击失败汇总：%v", err)
+	}
+	tt.Frame()
+	if !a.settings.open || a.settings.section != settingLogs || a.logCategory != logCategoryAccess {
+		t.Fatalf("无结构化证据时应进入访问日志：open=%v section=%d category=%d", a.settings.open, a.settings.section, a.logCategory)
+	}
+}
+
+// 连接详情弹窗里隧道 IP 与拨号延迟只由 pointFacts 展示一次，meta 行不再重复。
+func TestPointDetailModalFactsDoNotDuplicateFields(t *testing.T) {
+	a := testApp(t)
+	v := vpn.View{
+		ID: "detail", Name: "详情网关", Server: "vpn.example.test", Port: 443,
+		Protocol: model.ProtocolATrust, State: vpn.StateOnline,
+		Username: "alice", ClientIP: "10.20.30.40", Latency: 28 * time.Millisecond,
+	}
+	a.pointDetailID = v.ID
+	a.pointDetailSnapshot = v
+	a.pointDetailOpen = true
+	tt := ui.NewTester(func(c *ui.Context) { a.pointDetailModal(c) }, 720, 560)
+	tt.Frame()
+	for _, want := range []string{
+		"连接详情", "名称", "地址", "状态", "协议", "代理地址",
+		"隧道 IP", "10.20.30.40", "拨号延迟", "28ms",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("连接详情缺少字段或值 %q；texts = %v", want, tt.Texts())
+		}
+	}
+	counts := make(map[string]int)
+	for _, text := range tt.Texts() {
+		counts[text]++
+	}
+	for _, removed := range []string{"隧道地址", "延迟"} {
+		if counts[removed] != 0 {
+			t.Errorf("meta 行不应再重复展示 %q；count=%d texts=%v", removed, counts[removed], tt.Texts())
+		}
+	}
+	for _, once := range []string{"隧道 IP", "拨号延迟", "代理地址"} {
+		if counts[once] != 1 {
+			t.Errorf("%q 应恰好出现一次，实际 %d；texts=%v", once, counts[once], tt.Texts())
+		}
 	}
 }
 

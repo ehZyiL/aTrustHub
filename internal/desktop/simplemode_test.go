@@ -448,10 +448,10 @@ func TestSimpleFallbackLogEntry(t *testing.T) {
 	a.setSimpleMode(true)
 	a.bus.Add(vpn.AccessFail, "生产报表数据库 127.0.0.1:3306 本地端口被占用")
 	texts, tt := frames(t, a, 1120, 780)
-	if !strings.Contains(texts, "需要处理 1 项") {
+	if !strings.Contains(texts, "最近 1 条访问失败") {
 		t.Fatalf("失败汇总没有渲染；texts = %s", texts)
 	}
-	if err := tt.Click("需要处理 1 项"); err != nil {
+	if err := tt.Click("最近 1 条访问失败"); err != nil {
 		t.Fatalf("点失败汇总失败: %v", err)
 	}
 	tt.Frame()
@@ -461,6 +461,34 @@ func TestSimpleFallbackLogEntry(t *testing.T) {
 	if !a.settings.open || a.settings.section != settingLogs {
 		t.Errorf("日志入口应当落到设置页的日志分区，实际 open=%v section=%d",
 			a.settings.open, a.settings.section)
+	}
+}
+
+// 简单模式多接入点退回列表时也不重新露出统一入口地址与复制按钮。
+func TestSimpleModeMultiPointHidesUnifiedEntry(t *testing.T) {
+	a := twoPointApp(t)
+	a.setSimpleMode(true)
+	a.cfg.Settings.AggregatePort = freePorts(t, 1)[0]
+	a.mgr.Apply(a.cfg)
+	a.mgr.Start()
+	agg := a.mgr.Aggregate()
+	if !agg.Running || agg.Addr == "" {
+		t.Fatalf("测试前提失败：统一入口未启动：%+v", agg)
+	}
+	texts, tt := frames(t, a, 1120, 780)
+	if strings.Contains(texts, agg.Addr) || strings.Contains(texts, "socks5://") {
+		t.Errorf("简单模式多接入点不应显示统一入口地址；texts = %s", texts)
+	}
+	if tt.HasText("统一入口") {
+		t.Errorf("简单模式多接入点不应显示统一入口状态；texts = %s", texts)
+	}
+	if _, ok := tt.Find("复制统一入口地址"); ok {
+		t.Error("简单模式多接入点不应显示复制统一入口地址按钮")
+	}
+	for _, want := range []string{"公司主网关", "办公网线路"} {
+		if !tt.HasText(want) {
+			t.Errorf("简单模式多接入点仍应渲染接入点列表，缺少 %q；texts = %s", want, texts)
+		}
 	}
 }
 

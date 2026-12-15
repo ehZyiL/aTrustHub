@@ -36,32 +36,34 @@ func (a *app) statusBanner(c *ui.Context, views []vpn.View) {
 	case online > 0:
 		tone = t.Success
 	}
+	sysProxyOn := a.sysProxyOn.Load()
 	ui.Column(c).Gap(8).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 12).Radius(radiusCard).
-			Background(t.Surface).Border(1, hairline(t)).Children(func() {
-			ui.Row(c).Size(7, 7).Radius(3.5).Background(tone)
-			ui.Text(c, fmt.Sprintf("%d 个接入点在线", online)).FontSize(fontSizeBody).Bold()
-			if connecting > 0 {
-				ui.Text(c, fmt.Sprintf("%d 个正在连接", connecting)).FontSize(fontSizeMeta).TextColor(t.TextMuted)
-			}
-			if attention > 0 {
-				ui.Text(c, fmt.Sprintf("%d 个需要处理", attention)).FontSize(fontSizeMeta).TextColor(t.Warning)
-			}
-			ui.Row(c).Grow(1)
-			if a.sysProxyOn.Load() {
-				ui.Text(c, "分流策略").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-				// 绑 app 字段而不是局部变量：局部变量每帧新地址，控件的展开
-				// 状态与选中项都挂在这个指针上。真实配置变了（别处改过分流）
-				// 就对齐回来；用户点选后 setRouting 同步落盘，下一帧会一致。
-				if current := a.cfg.Settings.Routing.Label(); a.routingDraft != current {
-					a.routingDraft = current
+		if connecting > 0 || attention > 0 || sysProxyOn {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 12).Radius(radiusCard).
+				Background(t.Surface).Border(1, hairline(t)).Children(func() {
+				ui.Row(c).Size(7, 7).Radius(3.5).Background(tone)
+				if connecting > 0 {
+					ui.Text(c, fmt.Sprintf("%d 个正在连接", connecting)).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 				}
-				sel := ui.Select(c, &a.routingDraft, routingLabelStrings()).Width(104)
-				if sel.Changed() {
-					a.setRouting(routingFromLabel(a.routingDraft))
+				if attention > 0 {
+					ui.Text(c, fmt.Sprintf("%d 个需要处理", attention)).FontSize(fontSizeMeta).TextColor(t.Warning)
 				}
-			}
-		})
+				ui.Row(c).Grow(1)
+				if sysProxyOn {
+					ui.Text(c, "分流策略").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+					// 绑 app 字段而不是局部变量：局部变量每帧新地址，控件的展开
+					// 状态与选中项都挂在这个指针上。真实配置变了（别处改过分流）
+					// 就对齐回来；用户点选后 setRouting 同步落盘，下一帧会一致。
+					if current := a.cfg.Settings.Routing.Label(); a.routingDraft != current {
+						a.routingDraft = current
+					}
+					sel := ui.Select(c, &a.routingDraft, routingLabelStrings()).Width(104)
+					if sel.Changed() {
+						a.setRouting(routingFromLabel(a.routingDraft))
+					}
+				}
+			})
+		}
 		a.failureSummary(c, views)
 	})
 }
@@ -74,20 +76,45 @@ func (a *app) failureEntries() []vpn.LogEntry {
 	})
 }
 
-// failureTargetPoint 优先把失败定位到日志里点名的接入点，其次定位到异常状态的接入点。
+// failureTargetPoint 只用结构化路由证据把失败定位到接入点 ID；
+// 名称相似或没有路由证据时返回空，由调用方进入访问日志，不猜测归属。
 func (a *app) failureTargetPoint(views []vpn.View, fails []vpn.LogEntry) string {
 	if len(fails) == 0 {
 		return ""
 	}
-	reason := fails[len(fails)-1].Line
+	ids := make(map[string]bool, len(views))
 	for _, v := range views {
-		if v.Name != "" && strings.Contains(reason, v.Name) {
-			return v.ID
+		if v.ID != "" {
+			ids[v.ID] = true
 		}
 	}
-	for _, v := range views {
-		if v.State == vpn.StateError || v.RetryPending || pointNeedsAttention(v) {
-			return v.ID
+	match := func(id string) string {
+		id = strings.TrimSpace(id)
+		if id != "" && ids[id] {
+			return id
+		}
+		return ""
+	}
+	for i := len(fails) - 1; i >= 0; i-- {
+		r := fails[i].Route
+		if r == nil {
+			continue
+		}
+		if id := match(r.Actual); id != "" {
+			return id
+		}
+		if id := match(r.Planned); id != "" {
+			return id
+		}
+		for _, part := range strings.Split(r.RuleID, ";") {
+			part = strings.TrimSpace(part)
+			id, _, ok := strings.Cut(part, "/")
+			if !ok {
+				continue
+			}
+			if id = match(id); id != "" {
+				return id
+			}
 		}
 	}
 	return ""
@@ -104,7 +131,7 @@ func (a *app) failureSummaryRow(c *ui.Context, fails []vpn.LogEntry, onOpen func
 	if reason == "" {
 		reason = "查看访问日志了解详情"
 	}
-	title := fmt.Sprintf("需要处理 %d 项", len(fails))
+	title := fmt.Sprintf("最近 %d 条访问失败", len(fails))
 	row := ui.ButtonBase(c).Padding(8, 12).Radius(radiusCard).Background(t.Surface).
 		Border(1, hairline(t)).AlignItems(ui.Center).Gap(8).
 		Label(title + "：" + reason + "，查看并处理").Cursor(ui.CursorPointer)
@@ -126,8 +153,8 @@ func (a *app) failureSummaryRow(c *ui.Context, fails []vpn.LogEntry, onOpen func
 	}
 }
 
-// failureSummary 把失败汇总成一条可点击的「需要处理 N 项」：
-// 有异常接入点时定位到对应行，否则进入访问日志排查。
+// failureSummary 把失败汇总成一条可点击的「最近 N 条访问失败」：
+// 有结构化路由证据时定位到对应行，否则进入访问日志排查。
 func (a *app) failureSummary(c *ui.Context, views []vpn.View) {
 	fails := a.failureEntries()
 	if len(fails) == 0 {
@@ -225,10 +252,6 @@ func (a *app) pointDetailModal(c *ui.Context) {
 	if proxy == "" {
 		proxy = "—"
 	}
-	tunnel := v.ClientIP
-	if tunnel == "" {
-		tunnel = "—"
-	}
 	ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 		dialogHeader(c, "连接详情", v.Name)
 		ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).ScrollbarInsets(6, 2, 6, 0).Children(func() {
@@ -242,9 +265,7 @@ func (a *app) pointDetailModal(c *ui.Context) {
 					meta(c, t, "地址", addrOf(v))
 					meta(c, t, "状态", state)
 					meta(c, t, "协议", protocolLabel(v.Protocol))
-					meta(c, t, "延迟", pointLatencyLabel(v))
 					meta(c, t, "代理地址", proxy)
-					meta(c, t, "隧道地址", tunnel)
 					if v.Username != "" {
 						meta(c, t, "账号", v.Username)
 					}

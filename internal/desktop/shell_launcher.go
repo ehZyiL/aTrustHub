@@ -23,24 +23,11 @@ type quickTile struct {
 	action tileAction
 }
 
-// quickTiles 只列快捷动作：打开网站、代理浏览器和运行中项目。
-// 连接/断开属于接入点行内动作，不在快捷入口重复。
+// quickTiles 只列接入点（代理浏览器）与运行中的本机项目。
+// 常用网站由页面下方的「常用网站」区统一展示，不在常用入口重复一份；
+// 连接/断开属于接入点行内动作，也不在快捷入口重复。
 func (a *app) quickTiles() []quickTile {
 	var tiles []quickTile
-	if a.libraryCommands() != nil {
-		for _, item := range commonWebsiteItems(a.librarySnapshot()) {
-			if len(tiles) >= siteTileLimit {
-				break
-			}
-			it := item
-			tiles = append(tiles, quickTile{
-				label:  it.Name,
-				hint:   it.URL,
-				status: "网站",
-				open:   func() { a.libraryOpening = siteOpenDraft{open: true, item: it} },
-			})
-		}
-	}
 	d := a.librarySnapshot()
 	for _, v := range orderedPointViews(a.mgr.Views(), d) {
 		if v.State != vpn.StateOnline && !d.IsPinned(v.ID) {
@@ -112,7 +99,7 @@ func quickLaunch(c *ui.Context, tiles []quickTile) {
 
 func quickEntry(c *ui.Context, tile quickTile) {
 	t := c.Theme()
-	ui.Row(c).Width(248).Radius(radiusCard).Background(t.Surface).Border(1, hairline(t)).
+	ui.Row(c).Width(248).Height(60).Radius(radiusCard).Background(t.Surface).Border(1, hairline(t)).
 		AlignItems(ui.Center).Children(func() {
 		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Padding(8, 12).Gap(8).
 			Radius(radiusControl).AlignItems(ui.Center).Cursor(ui.CursorPointer).
@@ -122,8 +109,8 @@ func quickEntry(c *ui.Context, tile quickTile) {
 		}
 		open.Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, tile.label).FontSize(fontSizeBody).Bold().Ellipsis("…")
-				ui.Text(c, tile.hint).FontSize(fontSizeMeta).TextColor(t.TextMuted).Ellipsis("…")
+				ui.Text(c, tile.label).FontSize(fontSizeBody).Bold().SingleLine().Ellipsis("…")
+				ui.Text(c, tile.hint).FontSize(fontSizeMeta).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 			})
 			color := t.TextMuted
 			if tile.status == vpn.StateOnline.Label() || tile.status == "运行中" {
@@ -136,7 +123,7 @@ func quickEntry(c *ui.Context, tile quickTile) {
 		}
 		if action := tile.action; action.run != nil {
 			ui.Row(c).Padding(0, 8, 0, 0).Children(func() {
-				if ui.Button(c, action.label).Label("常用入口：" + action.label + " " + tile.label).FontSize(fontSizeMeta).Clicked() {
+				if quietButton(c, action.label).Label("常用入口：" + action.label + " " + tile.label).FontSize(fontSizeMeta).Clicked() {
 					action.run()
 				}
 			})

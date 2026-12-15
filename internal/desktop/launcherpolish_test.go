@@ -362,3 +362,34 @@ func TestDarkAccentStaysForEmphasis(t *testing.T) {
 		t.Errorf("选中底色比背景亮了 %d，夜里看着像贴在屏幕上的色块", lift)
 	}
 }
+
+// 常用入口不重复展示常用网站；卡片高度固定，长 URL 也只占一行，不把卡片撑高。
+func TestQuickEntriesExcludeWebsitesAndKeepUniformHeight(t *testing.T) {
+	a := layoutApp(t)
+	site := a.librarySnapshot().Shared.Sites[0]
+	for _, tile := range a.quickTiles() {
+		if tile.status == "网站" || tile.label == site.Name {
+			t.Fatalf("常用入口不应重复展示常用网站：%+v", tile)
+		}
+	}
+	longHint := "http://192.168.132.16:9011/eps73/login/very/long/path/that/must/not/wrap"
+	shortHint := "aTrust"
+	tt := ui.NewTester(func(c *ui.Context) {
+		quickLaunch(c, []quickTile{
+			{label: "长地址", hint: longHint, status: "在线", open: func() {}},
+			{label: "短地址", hint: shortHint, status: "在线", open: func() {}},
+		})
+	}, 720, 240)
+	tt.Frame()
+	long, okLong := tt.Find("打开常用入口 长地址")
+	short, okShort := tt.Find("打开常用入口 短地址")
+	if !okLong || !okShort {
+		t.Fatalf("缺少常用入口卡片：long=%v short=%v", okLong, okShort)
+	}
+	if diff := long.H - short.H; diff < -0.5 || diff > 0.5 || long.H < 50 {
+		t.Fatalf("常用入口卡片高度应一致且不被长 URL 撑高：long=%+v short=%+v", long, short)
+	}
+	if hint, ok := tt.Find(longHint); !ok || hint.H > 22 {
+		t.Fatalf("长 URL 应单行省略而不是换行撑高：found=%v rect=%+v", ok, hint)
+	}
+}

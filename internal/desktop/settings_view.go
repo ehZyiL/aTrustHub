@@ -94,7 +94,7 @@ func (a *app) settingsPage(c *ui.Context) {
 			if d.section == settingGeneral || d.section == settingNetwork {
 				ui.Text(c, "改动即时生效").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 			}
-			if ui.Button(c, "返回").Label("关闭设置").FontSize(fontSizeMeta).Clicked() {
+			if quietButton(c, "返回").Label("关闭设置").FontSize(fontSizeMeta).TextColor(t.TextMuted).Clicked() {
 				d.open = false
 			}
 		})
@@ -189,9 +189,7 @@ const (
 )
 
 func settingsGroup(c *ui.Context, title string, content func()) {
-	t := c.Theme()
-	ui.Column(c).Padding(12, 12).Gap(8).Radius(radiusCard).Border(1, hairline(t)).
-		Background(t.Surface).Children(func() {
+	ui.Column(c).Padding(2, 0).Gap(8).Children(func() {
 		ui.Text(c, title).FontSize(fontSizeSection).Bold()
 		content()
 	})

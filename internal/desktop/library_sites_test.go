@@ -210,3 +210,23 @@ func TestLibraryEditorAndRecentViewHaveVisibleActions(t *testing.T) {
 		t.Fatal("clearing recent websites changed saved websites")
 	}
 }
+
+// 「添加网站收藏」「清空最近使用」放在「收藏与最近使用」标题右侧，不沉在列表底部。
+func TestLibraryHeaderActionsAlignRight(t *testing.T) {
+	a := layoutApp(t)
+	a.browserOpened("最近门户", "https://recent-only.test/", "", "")
+	tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true) }, 880, 600)
+	tt.Frame()
+	title, ok := tt.Find("收藏与最近使用")
+	add, okAdd := tt.Find("添加网站收藏")
+	clear, okClear := tt.Find("清空最近使用")
+	if !ok || !okAdd || !okClear {
+		t.Fatalf("缺少标题或动作：title=%v add=%v clear=%v", ok, okAdd, okClear)
+	}
+	if add.X <= title.X+title.W || clear.X <= title.X+title.W {
+		t.Fatalf("动作应在标题右侧：title=%+v add=%+v clear=%+v", title, add, clear)
+	}
+	if add.X < clear.X {
+		t.Fatalf("添加网站收藏应在最右侧：add=%+v clear=%+v", add, clear)
+	}
+}

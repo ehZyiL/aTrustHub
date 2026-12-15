@@ -117,7 +117,7 @@ func (a *app) themeCards(c *ui.Context) {
 			active := d.theme == option
 			label := themeLabel(option) + " " + themeBlurb(option)
 			card := ui.Column(c).Width(186).Padding(12).Radius(radiusCard).Gap(4).
-				Background(t.Surface).Border(1, t.Border).
+				Background(t.Surface).Border(1, hairline(t)).
 				Focusable().Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer)
 			if card.Pressed() {
 				card = card.Background(t.SurfacePressed)

@@ -46,6 +46,12 @@ func iconButton(c *ui.Context, icon *ui.SVG, tooltip string, onClick func()) {
 	}
 }
 
+// quietButton 是次要动作使用的无描边按钮：保留文字、悬停底色与键盘可达，
+// 去掉默认那圈描边，避免页面里每个动作都套一个圆框。
+func quietButton(c *ui.Context, label string) ui.Element {
+	return ui.Button(c, label).Border(0, ui.Transparent)
+}
+
 // groupBar 画分组头共用的那一行：折叠箭头、可选状态灯、名称、可选状态文字、
 // 计数和右侧动作。资源分组与本机项目分组都用它，两处形状不会走样。
 func groupBar(c *ui.Context, collapsed bool, dot ui.Color, name, status, count string, onToggle func(), trailing func()) {

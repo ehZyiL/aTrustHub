@@ -233,7 +233,20 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 		if complete {
 			title = "收藏与最近使用"
 		}
-		ui.Text(c, title).FontSize(fontSizeSection).Bold()
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, title).FontSize(fontSizeSection).Bold()
+			if complete {
+				ui.Row(c).Grow(1)
+				if len(d.Local.Recents) > 0 && quietButton(c, "清空最近使用").FontSize(fontSizeMeta).
+					TextColor(c.Theme().TextMuted).Clicked() {
+					a.libraryMutation(library.Mutation{Operation: "recent.clear"})
+				}
+				if quietButton(c, "添加网站收藏").FontSize(fontSizeMeta).
+					TextColor(c.Theme().Accent).Clicked() {
+					a.editLibrarySite(librarySiteItem{})
+				}
+			}
+		})
 		if !complete {
 			items = items[:min(len(items), siteTileLimit)]
 		} else if len(items) > 0 {
@@ -278,16 +291,7 @@ func (a *app) librarySites(c *ui.Context, complete bool) {
 				}
 			})
 		}
-		if complete {
-			ui.Row(c).Gap(8).Wrap().Children(func() {
-				if ui.Button(c, "添加网站收藏").FontSize(fontSizeMeta).Clicked() {
-					a.editLibrarySite(librarySiteItem{})
-				}
-				if len(d.Local.Recents) > 0 && ui.Button(c, "清空最近使用").FontSize(fontSizeMeta).Clicked() {
-					a.libraryMutation(library.Mutation{Operation: "recent.clear"})
-				}
-			})
-		} else if ui.Button(c, "查看全部内网服务").FontSize(fontSizeMeta).Clicked() {
+		if !complete && ui.Button(c, "查看全部内网服务").FontSize(fontSizeMeta).Clicked() {
 			a.serviceSearchOpen = true
 			a.settings.open = false
 			a.serviceFilter, a.catalogSiteOffset, a.catalogOffset = 0, 0, 0

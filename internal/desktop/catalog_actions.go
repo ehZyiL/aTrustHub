@@ -126,7 +126,7 @@ func (a *app) catalogServiceDialog(c *ui.Context) {
 					for _, address := range a.detailApp.AddressLines() {
 						ui.Text(c, address).FontSize(fontSizeMeta).Wrap()
 					}
-					if ui.Button(c, "复制全部地址").Clicked() {
+					if quietButton(c, "复制全部地址").FontSize(fontSizeMeta).Clicked() {
 						a.copyText(strings.Join(a.detailApp.AddressLines(), "\n"))
 					}
 					if disabled {
@@ -137,23 +137,23 @@ func (a *app) catalogServiceDialog(c *ui.Context) {
 						if disabled {
 							label = "启用代理"
 						}
-						if ui.Button(c, label).Disabled(!valid).Clicked() {
+						if quietButton(c, label).FontSize(fontSizeMeta).Disabled(!valid).Clicked() {
 							choice := s
 							choice.Disabled = disabled
 							a.toggleCatalogService(choice)
 						}
-						if ui.Button(c, "检查服务 TCP").Disabled(!valid || disabled || d.pending != nil).Clicked() {
+						if quietButton(c, "检查服务 TCP").FontSize(fontSizeMeta).Disabled(!valid || disabled || d.pending != nil).Clicked() {
 							a.probeCatalogService(d)
 						}
 						if valid && publishedServiceURL(current) != "" {
-							if ui.Button(c, "打开网站").Disabled(disabled).Clicked() {
+							if ui.PrimaryButton(c, "打开网站").FontSize(fontSizeMeta).Disabled(disabled).Clicked() {
 								e := catalog.Entry{Name: current.Name, URL: publishedServiceURL(current), PointRef: a.librarySnapshot().PointRef(s.PointID), Services: []catalog.Service{s}}
 								if a.catalogWebAllowed(e) {
 									a.detailOpen = false
 									a.libraryOpening = siteOpenDraft{true, catalogItem(e)}
 								}
 							}
-							if ui.Button(c, "收藏网站").Clicked() {
+							if quietButton(c, "收藏网站").FontSize(fontSizeMeta).Clicked() {
 								a.toggleFavorite(librarySiteItem{Name: current.Name, URL: publishedServiceURL(current), PointRef: a.librarySnapshot().PointRef(s.PointID)})
 							}
 						}
@@ -167,7 +167,7 @@ func (a *app) catalogServiceDialog(c *ui.Context) {
 					}
 				})
 			})
-			if ui.Button(c, "关闭详情").Clicked() {
+			if quietButton(c, "关闭详情").FontSize(fontSizeMeta).Clicked() {
 				a.detailOpen = false
 			}
 		})

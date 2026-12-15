@@ -556,7 +556,7 @@ func TestSimpleModeMultiPointHidesPointProxyBeforeAndInDetail(t *testing.T) {
 	if err := tt.Click("打开连接详情 公司主网关"); err != nil {
 		t.Fatalf("点击打开连接详情：%v", err)
 	}
-	t.Frame()
+	tt.Frame()
 	modalTexts := strings.Join(tt.Texts(), "|")
 	if strings.Contains(modalTexts, agg.Addr) || strings.Contains(modalTexts, proxy) {
 		t.Errorf("简单模式连接详情不应露出聚合/代理地址；texts = %s", modalTexts)

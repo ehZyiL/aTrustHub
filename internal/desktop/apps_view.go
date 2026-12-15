@@ -78,8 +78,10 @@ func (a *app) gatewayAppsSection(c *ui.Context) {
 	filtering := query != "" || a.serviceFilter != 0
 	settled := a.serviceCatalog.pending == nil && !a.serviceCatalog.incomplete && !a.serviceCatalog.truncated && a.serviceCatalog.index != nil
 	noServices := settled && online && !hasServices
-	filteredEmpty := filtering && page.Total == 0
-	if !noServices && !filteredEmpty {
+	// 搜索无结果时只保留统一的「没有匹配」提示，不逐个网关解释；
+	// 仅筛选（如「已启用」为空）仍保留网关分组与管理菜单。
+	queryEmpty := query != "" && page.Total == 0
+	if !noServices && !queryEmpty {
 		for _, v := range a.serviceCatalog.versions {
 			if v.State != vpn.StateOnline {
 				continue
@@ -124,14 +126,16 @@ func (a *app) gatewayAppsSection(c *ui.Context) {
 			})
 		}
 	}
-	if filteredEmpty {
-		if query == "" {
-			ui.Text(c, "没有符合当前筛选的服务，试试其他筛选。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-		} else {
-			ui.Text(c, "没有匹配的服务，试试其他名称或地址。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+	if settled {
+		if !online || noServices {
+			a.appsEmpty(c)
+		} else if page.Total == 0 {
+			if query == "" {
+				ui.Text(c, "没有符合当前筛选的服务，试试其他筛选。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+			} else {
+				ui.Text(c, "没有匹配的服务，试试其他名称或地址。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+			}
 		}
-	} else if settled && (!online || noServices) {
-		a.appsEmpty(c)
 	}
 	if page.Total > 32 {
 		ui.Row(c).Gap(8).Children(func() {

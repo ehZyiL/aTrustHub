@@ -3,7 +3,7 @@
 日期：2026-12-15。对应方案：[desktop-ui-polish-2026-12-15.md](desktop-ui-polish-2026-12-15.md)
 原型：[docs/prototypes/desktop-ui-redesign/](../prototypes/desktop-ui-redesign/index.html)
 状态：**已实施（代码已提交，未 push）**。范围仅 `internal/desktop`（Go + MyGo 原生控件），不改框架、不改协议常量与构建门禁。
-说明：按仓库 AGENTS.md 约定，本轮未执行 `go build` / `go vet` / `go test` 与截图回归，需由维护者本地跑完验证命令与 `EASYCONNECT_SHOTS=1 go test -run TestLayoutShots ./internal/desktop`；执行结果与遗留见文末「实施记录」。
+说明：按仓库 AGENTS.md 约定，本轮未执行 `go build` / `go vet` / `go test` 与截图回归，需由维护者本地跑完验证命令与 `EASYCONNECT_SHOTS=1 EASYCONNECT_SHOTS_DIR=build/shots-new go test -count=1 -run TestLayoutShots ./internal/desktop`；执行结果与遗留见文末「实施记录」。
 
 任务拆分口径：单任务 0.5–1.5 个工作日、单一技术领域、可独立提交；依赖关系用 `←` 标出。
 所有任务的 DoD 见文末；命令由用户执行，助手只做静态检查与代码修改。
@@ -135,7 +135,7 @@ T0.1 基线
 
 | ID | 任务 | 文件 | 改动要点 | 验收 |
 |---|---|---|---|---|
-| T3.1 | 字号尺度收敛 | 新增 `style.go`（字号/间距/圆角常量）、[view.go:15-27](../../internal/desktop/view.go) 基准注释、按页分批（接入点 → 内网服务 → 本机软件 → 设置） | 9 档收 6 档：12/13/14/15/18/20；先按页把 292 处 11px 提到 12，再单独处理 10/17/18/22；每批跑一次 `EASYCONNECT_SHOTS=1 go test -run TestLayoutShots ./internal/desktop` 逐张核对 | 每批改完 35 张截图无溢出/截断；`view.go` 注释与新档位一致 |
+| T3.1 | 字号尺度收敛 | 新增 `style.go`（字号/间距/圆角常量）、[view.go:15-27](../../internal/desktop/view.go) 基准注释、按页分批（接入点 → 内网服务 → 本机软件 → 设置） | 9 档收 6 档：12/13/14/15/18/20；先按页把 292 处 11px 提到 12，再单独处理 10/17/18/22；每批跑一次 `EASYCONNECT_SHOTS=1 EASYCONNECT_SHOTS_DIR=build/shots-new go test -count=1 -run TestLayoutShots ./internal/desktop` 逐张核对 | 每批改完 35 张截图无溢出/截断；`view.go` 注释与新档位一致 |
 | T3.2 | 间距与圆角网格 | 全部视图文件、`theme_soft.go:187`（`t.Radius`） | `Gap/Padding` 归 4/8/12/16（现混 6/10/14/5/7/9）；圆角锁 8 控件 / 12 卡片 / 999 胶囊 / 点随尺寸（清 `Radius(6/7/9/10/14/18/3.5)`） | `rg -o 'Radius\([0-9.]+\)'` 只剩 4 类；gofmt 无输出 |
 | T3.3 | 图标体系统一 | `widgets.go`（图标常量表）、[access_view.go:41](../../internal/desktop/access_view.go)、[capture_chip.go:65](../../internal/desktop/capture_chip.go)、[appearance.go:136](../../internal/desktop/appearance.go)、[relay_details.go:168-170](../../internal/desktop/relay_details.go)、[lanshare_view.go:39](../../internal/desktop/lanshare_view.go)、[widgets.go:13](../../internal/desktop/widgets.go) | 清掉 `▾ ▸ ✓ ● ＋` 文本字形与 `refreshIcon`（fill / viewBox 1024）；统一 16px、`stroke-width 1.5`、线性图标，集中在 `widgets.go` 常量表 | 非测试代码 grep 无 `▾\|▸\|✓\|●\|✅\|❌`；图标常量只有一处定义 |
 | T3.4 | 文案与数字格式 | [shell_launcher.go:283](../../internal/desktop/shell_launcher.go)、[certificate.go:195](../../internal/desktop/certificate.go)、[view.go:161-168](../../internal/desktop/view.go)（主按钮 `＋`）、各页计数文案 | 删「点击卡片编辑」与唯一一处感叹号；主按钮 `＋` 换图标；`N 个` 格式统一（含空格）；数字用等宽/`tabular-nums` | grep 无 `！`；计数文案单一样式；截图核对 |
@@ -175,7 +175,7 @@ T0.1 基线
 gofmt -l $(git ls-files '*.go' | grep -v '^third_party/')
 go build ./... && go vet ./...
 GOWORK=off go test -mod=readonly ./internal/desktop -count=1
-EASYCONNECT_SHOTS=1 go test -run TestLayoutShots ./internal/desktop
+EASYCONNECT_SHOTS=1 EASYCONNECT_SHOTS_DIR=build/shots-new go test -count=1 -run TestLayoutShots ./internal/desktop
 ```
 
 ## 实施记录

@@ -34,6 +34,9 @@ func TestLayoutShots(t *testing.T) {
 	out := os.Getenv("EASYCONNECT_SHOTS_DIR")
 	if out == "" {
 		out = filepath.Join(desktopRepoRoot(t), "build", "shots")
+	} else if !filepath.IsAbs(out) {
+		// 相对路径按仓库根解析：go test 的工作目录是包目录，不能让截图落进 internal/desktop/build。
+		out = filepath.Join(desktopRepoRoot(t), out)
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)

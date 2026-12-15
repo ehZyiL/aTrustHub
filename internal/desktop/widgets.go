@@ -91,12 +91,16 @@ func firstRune(s string) string {
 func pageBar(c *ui.Context, title, count string, trailing func()) {
 	t := c.Theme()
 	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Text(c, title).FontSize(17).Bold()
+		if title != "" {
+			ui.Text(c, title).FontSize(17).Bold()
+		}
 		if count != "" {
 			ui.Text(c, count).FontSize(12).TextColor(t.TextMuted)
 		}
 		ui.Row(c).Grow(1)
-		trailing()
+		if trailing != nil {
+			trailing()
+		}
 	})
 }
 

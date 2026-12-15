@@ -146,21 +146,19 @@ func appTabLabel(n int) string {
 // gearIcon 是设置入口的齿轮。
 var gearIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.11a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.11a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.11a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.11a1.7 1.7 0 0 0-1.56 1z"/></svg>`))
 
-// toolbar 是窗口顶部唯一的操作栏：品牌、页面导航、网络状态、设置与主操作全在一行。
-// 全局 TUN / 系统代理这类开关不再堆在这里，而是放进设置页的「网络」分组，
-// 顶栏只保留一个能看出当前接管方式、又能就地切换的入口。
+// toolbar 是窗口顶部唯一的操作栏：品牌、页面导航、许可、设置与主操作全在一行。
+// 接管方式芯片移到了接入点页的状态摘要栏，顶栏不再重复同一个入口。
 func (a *app) toolbar(c *ui.Context) {
 	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 		if a.icon != nil {
 			ui.Image(c, a.icon).Size(24, 24)
 		}
-		// 顶栏一行要放品牌、三段导航、两个芯片、设置与主按钮。窗口收到最小
+		// 顶栏一行要放品牌、三段导航、许可、设置与主按钮。窗口收到最小
 		// 宽度时，让品牌名先缩短，别把右侧按钮挤出可视区。
 		ui.Text(c, appName).FontSize(15).Bold().MinWidth(0).Shrink(1).Ellipsis("…")
 		ui.Row(c).Grow(1)
 		a.pageNav(c)
 		a.licenseChip(c)
-		a.captureChip(c)
 		iconButton(c, gearIcon, "设置", func() { a.openSettingsAt(a.settings.section) })
 		if ui.PrimaryButton(c, "＋ 接入点").Label("＋ 添加接入点").FontSize(12).Clicked() {
 			a.openNewEditor()

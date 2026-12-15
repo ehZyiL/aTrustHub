@@ -116,23 +116,56 @@ func TestAccessPointActionsFitMinimumWindow(t *testing.T) {
 	a := layoutApp(t)
 	tt := ui.NewTester(a.view, 720, 520)
 	tt.Frame()
+	summary, hasSummary := tt.Find("统一入口")
+	if !hasSummary || summary.W <= 0 || summary.H <= 0 || summary.X < 0 || summary.Y < 0 ||
+		summary.X+summary.W > 720.5 || summary.Y+summary.H > 520.5 {
+		t.Fatalf("摘要栏在最小窗口不可见：found=%v rect=%+v", hasSummary, summary)
+	}
 	for _, label := range []string{
 		"＋ 添加接入点",
-		"打开常用入口 公司主网关",
-		"代理浏览器 公司主网关",
-		"断开 公司主网关",
-		"登录 办公网线路",
+		"接管方式",
+		"全部接入点重新登录",
 	} {
 		r, ok := tt.Find(label)
 		if !ok || r.W <= 0 || r.H <= 0 || r.X < 0 || r.Y < 0 || r.X+r.W > 720.5 || r.Y+r.H > 520.5 {
 			t.Errorf("%q 在最小窗口不可见：found=%v rect=%+v", label, ok, r)
 		}
 	}
-	tt.Scroll(400, 370, 0, 240)
+	tt.Scroll(400, 370, 0, 1200)
 	tt.Frame()
-	footer, hasFooter := tt.Find("统一入口")
-	if r, ok := tt.Find("登录 浙江大学网关"); !ok || r.W <= 0 || r.H <= 0 || !hasFooter || r.Y+r.H > footer.Y {
-		t.Errorf("滚动后应能操作靠后的接入点：found=%v rect=%+v footer=%+v", ok, r, footer)
+	scrolled, hasScrolled := tt.Find("统一入口")
+	if !hasScrolled || scrolled != summary {
+		t.Errorf("摘要栏应固定在顶部不随列表滚动：before=%+v after=%+v", summary, scrolled)
+	}
+	if r, ok := tt.Find("登录 浙江大学网关"); !ok || r.W <= 0 || r.H <= 0 ||
+		r.X < 0 || r.Y < 0 || r.X+r.W > 720.5 || r.Y+r.H > 520.5 {
+		t.Errorf("滚动后应能操作靠后的接入点：found=%v rect=%+v", ok, r)
+	}
+}
+
+func TestPointsSummaryBarFitsWithoutOverlap(t *testing.T) {
+	for _, size := range []struct {
+		name string
+		w, h int
+	}{{"wide", 1120, 780}, {"minimum", 720, 520}} {
+		t.Run(size.name, func(t *testing.T) {
+			a := layoutApp(t)
+			tt := ui.NewTester(a.view, size.w, size.h)
+			tt.Frame()
+			summary, ok := tt.Find("统一入口")
+			if !ok || summary.W <= 0 || summary.H <= 0 || summary.X < 0 || summary.Y < 0 ||
+				summary.X+summary.W > float32(size.w)+0.5 || summary.Y+summary.H > float32(size.h)+0.5 {
+				t.Fatalf("摘要栏越界：found=%v rect=%+v", ok, summary)
+			}
+			bar, ok := tt.Find("全部接入点重新登录")
+			if !ok || bar.W <= 0 || bar.H <= 0 || bar.X < 0 || bar.Y < 0 ||
+				bar.X+bar.W > float32(size.w)+0.5 || bar.Y+bar.H > float32(size.h)+0.5 {
+				t.Fatalf("页面栏越界：found=%v rect=%+v", ok, bar)
+			}
+			if summary.Y+summary.H > bar.Y+0.5 {
+				t.Fatalf("摘要栏与页面列表重叠：summary=%+v bar=%+v", summary, bar)
+			}
+		})
 	}
 }
 

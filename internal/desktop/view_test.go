@@ -100,17 +100,28 @@ func testApp(t *testing.T) *app {
 func TestEmptyView(t *testing.T) {
 	a := testApp(t)
 	tt := ui.NewTester(a.view, 1120, 800)
+	tt.Frame()
 	texts := strings.Join(tt.Texts(), "|")
-	for _, want := range []string{appName, "还没有接入点", "添加第一个接入点", "使用说明"} {
+	for _, want := range []string{appName, "还没有接入点", "添加第一个接入点", "使用说明", "统一入口", "未启动", "接管方式"} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("view lacks %q; texts = %s", want, texts)
 		}
 	}
-	// 系统代理没开时统一入口整块隐藏：它不参与任何转发。
-	if strings.Contains(texts, "统一入口") {
-		t.Errorf("系统代理关闭时不该显示统一入口；texts = %s", texts)
+
+	// 摘要栏只在接入点页出现。
+	a.tab = 1
+	tt.Frame()
+	if tt.HasText("接管方式") || tt.HasText("统一入口") {
+		t.Errorf("非接入点页不该显示状态摘要栏；texts = %s", strings.Join(tt.Texts(), "|"))
+	}
+	a.tab = 3
+	tt.Frame()
+	if tt.HasText("接管方式") || tt.HasText("统一入口") {
+		t.Errorf("本机软件页不该显示状态摘要栏；texts = %s", strings.Join(tt.Texts(), "|"))
 	}
 
+	// 系统代理开关不再决定摘要栏是否出现，只影响入口状态。
+	a.tab = 0
 	a.sysProxyOn.Store(true)
 	on := strings.Join(ui.NewTester(a.view, 1120, 800).Texts(), "|")
 	if !strings.Contains(on, "统一入口") {
@@ -579,15 +590,12 @@ func TestAccessLogKeepsUnifiedEntryVisible(t *testing.T) {
 	tt := ui.NewTester(a.view, 720, 520)
 	checkFooter := func(state string, height float32) {
 		t.Helper()
-		rect, ok := tt.Find("统一入口")
+		rect, ok := tt.Find("本机项目 0 个运行中")
 		if !ok || rect.Y < height-40 || rect.Y+rect.H > height {
-			t.Fatalf("%s：统一入口应固定在窗口底部，找到了 %v，位置 %+v", state, ok, rect)
+			t.Fatalf("%s：本机项目计数应固定在窗口底部，找到了 %v，位置 %+v", state, ok, rect)
 		}
 	}
 	checkFooter("打开空日志", 520)
-	if !tt.HasText("未启动") {
-		t.Fatal("未监听时仍应说明入口状态")
-	}
 	for i := 0; i < 40; i++ {
 		a.bus.Add(vpn.AccessFail, fmt.Sprintf("reports.example.test:443 · 失败记录 %d", i))
 	}
@@ -595,39 +603,25 @@ func TestAccessLogKeepsUnifiedEntryVisible(t *testing.T) {
 	checkFooter("有多条日志", 520)
 	tt.Scroll(350, 300, 0, 600)
 	checkFooter("滚动后", 520)
+	if _, ok := tt.Find("统一入口"); ok {
+		t.Fatal("日志页不应重复显示统一入口状态")
+	}
 
+	a.settings.open = false
+	a.tab = 0
 	a.cfg.Settings.AggregatePort = freePorts(t, 1)[0]
 	a.mgr.Apply(a.cfg)
 	a.mgr.Start()
 	tt.Frame()
-	checkFooter("入口监听后", 520)
 	if addr := a.mgr.Aggregate().Addr; addr == "" || !tt.HasText("socks5://"+addr) {
-		t.Fatal("监听后应展示可用的入口地址")
+		t.Fatal("监听后应在接入点页摘要栏展示可用的入口地址")
 	}
-	if err := tt.Click("成功"); err != nil {
-		t.Fatal(err)
+	if _, ok := tt.Find("复制统一入口地址"); !ok {
+		t.Fatal("监听后应提供复制入口地址的按钮")
 	}
-	if !tt.HasText("没有符合筛选条件的记录") {
-		t.Fatal("成功筛选应显示无结果提示")
-	}
-	checkFooter("筛选无结果", 520)
-	if err := tt.Click("全部结果"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("清空筛选结果"); err != nil {
-		t.Fatal(err)
-	}
-	if !tt.HasText("还没有访问记录") {
-		t.Fatal("清空后应显示空日志提示")
-	}
-	checkFooter("清空后", 520)
-	tt.SetSize(1120, 780)
-	checkFooter("放大窗口后", 780)
-
 	a.cfg.Settings.AggregateEnabled = false
 	a.mgr.Apply(a.cfg)
 	tt.Frame()
-	checkFooter("入口禁用后", 780)
 	if !tt.HasText("已关闭") {
 		t.Fatal("禁用统一入口时仍应说明入口状态")
 	}

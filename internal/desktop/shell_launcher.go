@@ -207,11 +207,10 @@ func (a *app) groupedPoints(c *ui.Context, views []vpn.View) {
 	}
 }
 
-// envStrip 是页面底部的「运行环境」：只报事实，不放接管控件——
-// 接管方式属于顶栏，两处都写会让同一件事有两个入口。
+// envStrip 是页面底部的「运行环境」：只报本机项目运行数。
+// 统一入口状态在接入点页的状态摘要栏里，页脚不再重复。
 func (a *app) envStrip(c *ui.Context) {
 	t := c.Theme()
-	agg := a.mgr.Aggregate()
 	running := 0
 	for _, p := range a.cfg.LocalApps {
 		if a.localView(p.ID).Running {
@@ -220,27 +219,64 @@ func (a *app) envStrip(c *ui.Context) {
 	}
 	ui.Divider(c)
 	ui.Row(c).AlignItems(ui.Center).Gap(14).Padding(2, 4).Children(func() {
-		listening := agg.Running && agg.Addr != ""
-		// 在日志分区保留入口状态，便于排查为什么没有访问记录。
-		if a.logViewsVisible() || listening || a.sysProxyOn.Load() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, "统一入口").FontSize(12).Bold()
-				switch {
-				case listening:
-					addr := "socks5://" + displayAddr(agg.Addr)
-					ui.Text(c, addr).Font("monospace").FontSize(12).TextColor(t.TextMuted)
-					iconButton(c, copyIcon, "复制统一入口地址", func() { a.copyText(addr) })
-				case !a.cfg.Settings.AggregateEnabled:
-					ui.Text(c, "已关闭").FontSize(12).TextColor(t.TextMuted)
-				case agg.Error != "":
-					ui.Text(c, "监听失败").FontSize(12).TextColor(t.Danger).Tooltip(agg.Error)
-				default:
-					ui.Text(c, "未启动").FontSize(12).TextColor(t.TextMuted)
-				}
-			})
-		}
 		ui.Row(c).Grow(1)
 		ui.Text(c, fmt.Sprintf("本机项目 %d 个运行中", running)).FontSize(12).TextColor(t.TextMuted)
+	})
+}
+
+// pointSummaryConnectionText 把接入点计数换成摘要栏的一句状态。
+func pointSummaryConnectionText(online, connecting, total int) string {
+	switch {
+	case connecting > 0:
+		return fmt.Sprintf("%d 个在线，%d 个登录中", online, connecting)
+	case online > 0:
+		return fmt.Sprintf("%d 个接入点已连接", online)
+	case total == 0:
+		return "还没有接入点"
+	default:
+		return fmt.Sprintf("%d 个接入点未连接", total)
+	}
+}
+
+// pointsSummaryBar 是接入点页专属的页面级状态摘要：连接状态、统一入口与接管方式。
+// 只在接入点页出现，其它页面与设置页不重复这一栏。
+func (a *app) pointsSummaryBar(c *ui.Context) {
+	t := c.Theme()
+	online, connecting, total := a.mgr.Counts()
+	status := pointSummaryConnectionText(online, connecting, total)
+	tone := t.TextMuted
+	if connecting > 0 {
+		tone = t.Warning
+	} else if online > 0 {
+		tone = t.Success
+	}
+	agg := a.mgr.Aggregate()
+	listening := agg.Running && agg.Addr != ""
+	ui.Row(c).AlignItems(ui.Center).Gap(10).Padding(8, 12).Radius(8).
+		Background(t.Surface).Border(1, hairline(t)).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {
+			ui.Row(c).Size(7, 7).Radius(3.5).Background(tone)
+			ui.Text(c, status).FontSize(12).Bold().Ellipsis("…").Tooltip(status)
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {
+			ui.Text(c, "统一入口").FontSize(12).Bold()
+			switch {
+			case listening:
+				addr := "socks5://" + displayAddr(agg.Addr)
+				ui.Text(c, addr).Font("monospace").FontSize(12).TextColor(t.TextMuted).
+					Ellipsis("…").Tooltip(addr)
+				iconButton(c, copyIcon, "复制统一入口地址", func() { a.copyText(addr) })
+			case !a.cfg.Settings.AggregateEnabled:
+				ui.Text(c, "已关闭").FontSize(12).TextColor(t.TextMuted)
+			case agg.Error != "":
+				ui.Text(c, "监听失败").FontSize(12).TextColor(t.Danger).Tooltip(agg.Error)
+			default:
+				ui.Text(c, "未启动").FontSize(12).TextColor(t.TextMuted)
+			}
+		})
+		ui.Row(c).Grow(1)
+		ui.Text(c, "接管方式").FontSize(12).TextColor(t.TextMuted)
+		a.captureChip(c)
 	})
 }
 
@@ -279,7 +315,8 @@ func (a *app) launcherBody(c *ui.Context) {
 			}
 		}
 		ui.Column(c).Grow(1).MinHeight(0).Gap(12).Children(func() {
-			pageBar(c, "接入点", fmt.Sprintf("%d 个", len(views)), func() {
+			a.pointsSummaryBar(c)
+			pageBar(c, "", fmt.Sprintf("%d 个", len(views)), func() {
 				if len(views) > 0 {
 					ui.Text(c, "点击卡片编辑").FontSize(12).TextColor(c.Theme().TextMuted)
 					if ui.Button(c, "全部登录").Label("全部接入点重新登录").FontSize(12).Clicked() {

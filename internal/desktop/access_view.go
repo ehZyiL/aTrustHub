@@ -153,7 +153,7 @@ func (a *app) failureSummaryRow(c *ui.Context, fails []vpn.LogEntry, onOpen func
 		ui.Row(c).Size(7, 7).Radius(3.5).Background(t.Warning)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, title).FontSize(fontSizeBody).Bold()
-			ui.Text(c, reason).FontSize(fontSizeMeta).TextColor(t.TextMuted).Ellipsis("…").Tooltip(reason)
+			ui.Text(c, reason).FontSize(fontSizeMeta).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(reason)
 		})
 		ui.Text(c, "查看并处理").FontSize(fontSizeMeta).TextColor(t.Accent)
 	})
@@ -355,9 +355,9 @@ func (a *app) pointCardRow(c *ui.Context, v vpn.View) {
 		}
 		open.Children(func() {
 			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, v.Name).FontSize(fontSizeSection).Bold().Ellipsis("…").Tooltip(v.Name)
+				ui.Text(c, v.Name).FontSize(fontSizeSection).Bold().SingleLine().Ellipsis("…").Tooltip(v.Name)
 				ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).
-					TextColor(t.TextMuted).Ellipsis("…").Tooltip(addr)
+					TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(addr)
 			})
 		})
 		if open.Clicked() {
@@ -417,7 +417,7 @@ func (a *app) pointEvidence(c *ui.Context, v vpn.View) {
 func (a *app) pointCardNotice(c *ui.Context, v vpn.View) {
 	t := c.Theme()
 	if v.State == vpn.StateError && v.Error != "" {
-		ui.Text(c, v.Error).FontSize(fontSizeMeta).TextColor(t.Danger).Ellipsis("…").Tooltip(v.Error)
+		ui.Text(c, v.Error).FontSize(fontSizeMeta).TextColor(t.Danger).SingleLine().Ellipsis("…").Tooltip(v.Error)
 	} else if v.State == vpn.StateOnline {
 		switch {
 		case v.MonitorOn && v.Alive == "无法确认":
@@ -425,7 +425,7 @@ func (a *app) pointCardNotice(c *ui.Context, v vpn.View) {
 			if v.AliveErr != "" {
 				message += " · " + v.AliveErr
 			}
-			ui.Text(c, message).FontSize(fontSizeMeta).TextColor(t.Warning).Ellipsis("…").Tooltip(message)
+			ui.Text(c, message).FontSize(fontSizeMeta).TextColor(t.Warning).SingleLine().Ellipsis("…").Tooltip(message)
 		case pointNeedsAttention(v):
 			ui.Text(c, "连接异常 · 打开连接详情").FontSize(fontSizeMeta).TextColor(t.Warning)
 		}
@@ -442,9 +442,9 @@ func (a *app) pointHeading(c *ui.Context, v vpn.View) {
 	}
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 		ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, v.Name).FontSize(fontSizeSection).Bold().Ellipsis("…").Tooltip(v.Name)
+			ui.Text(c, v.Name).FontSize(fontSizeSection).Bold().SingleLine().Ellipsis("…").Tooltip(v.Name)
 			ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).
-				TextColor(t.TextMuted).Ellipsis("…").Tooltip(addr)
+				TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(addr)
 		})
 		if v.RetryPending {
 			stateBadge(c, "等待重连", t.Warning)
@@ -454,7 +454,7 @@ func (a *app) pointHeading(c *ui.Context, v vpn.View) {
 		a.pointAction(c, v)
 	})
 	if v.State == vpn.StateError && v.Error != "" {
-		ui.Text(c, v.Error).FontSize(fontSizeMeta).TextColor(t.Danger).Ellipsis("…").Tooltip(v.Error)
+		ui.Text(c, v.Error).FontSize(fontSizeMeta).TextColor(t.Danger).SingleLine().Ellipsis("…").Tooltip(v.Error)
 	} else if v.State == vpn.StateOnline {
 		switch {
 		case v.MonitorOn && v.Alive == "无法确认":
@@ -462,7 +462,7 @@ func (a *app) pointHeading(c *ui.Context, v vpn.View) {
 			if v.AliveErr != "" {
 				message += " · " + v.AliveErr
 			}
-			ui.Text(c, message).FontSize(fontSizeMeta).TextColor(t.Warning).Ellipsis("…").Tooltip(message)
+			ui.Text(c, message).FontSize(fontSizeMeta).TextColor(t.Warning).SingleLine().Ellipsis("…").Tooltip(message)
 		case pointNeedsAttention(v):
 			ui.Text(c, "连接异常 · 点击卡片查看详情").FontSize(fontSizeMeta).TextColor(t.Warning)
 		}
@@ -548,7 +548,7 @@ func (a *app) pointFacts(c *ui.Context, v vpn.View) {
 	})
 	if summary := vpn.NodeSummary(v); len(summary) > 0 {
 		line := "节点组 " + strings.Join(summary, " · ")
-		ui.Text(c, line).FontSize(fontSizeMeta).TextColor(t.TextMuted).Ellipsis("…").Tooltip(line)
+		ui.Text(c, line).FontSize(fontSizeMeta).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(line)
 	}
 }
 

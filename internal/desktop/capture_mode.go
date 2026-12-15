@@ -251,6 +251,13 @@ func (a *app) captureSwitchPending() string {
 	if sw == nil {
 		return ""
 	}
+	// 用户选「不使用」但清理失败时，不能因为宽限过期就把目标改写成别的档位：
+	// 清理残留仍需用户处理，界面必须继续显示清理未完成。
+	if sw.target == captureOff && a.resourceTUN != nil {
+		if view := a.resourceTUN.View(); view.CleanupPending && view.Error != "" {
+			return captureOff
+		}
+	}
 	if a.captureMode() == sw.target || time.Since(sw.at) > captureSwitchGrace {
 		// 只清自己读到的这一次：期间可能已经有新的切换写进来。
 		a.captureSwitch.CompareAndSwap(sw, nil)

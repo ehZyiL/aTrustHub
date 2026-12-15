@@ -301,9 +301,9 @@ func (a *app) siteTiles(c *ui.Context, v vpn.View) {
 				card = card.Background(t.Selection)
 			}
 			card.Children(func() {
-				ui.Text(c, it.Name).FontSize(fontSizeBody).Bold().Ellipsis("…")
+				ui.Text(c, it.Name).FontSize(fontSizeBody).Bold().SingleLine().Ellipsis("…")
 				ui.Text(c, it.URL).Font("monospace").FontSize(fontSizeMeta).
-					TextColor(t.TextMuted).Ellipsis("…")
+					TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 			})
 			if card.Clicked() {
 				a.openSiteInProxyBrowser(v, it.URL)

@@ -339,71 +339,58 @@ func TestCaptureSwitchCancelIsRaceFree(t *testing.T) {
 	reader.Wait()
 }
 
-// 四档 × 四态的纯函数矩阵：不改运行时状态也能把后缀规则与圆点颜色钉死。
-func TestCaptureChipStatesMatrix(t *testing.T) {
-	theme := appTheme(themeBlue, false)
-	states := []struct {
-		name                 string
-		active, pending, rdy bool
-		suffix               string
-	}{
-		{"已生效", true, false, true, "已生效"},
-		{"切换中", true, true, false, "切换中…"},
-		{"未生效", true, false, false, "未生效"},
-		{"不使用", false, false, false, ""},
-	}
-	for _, mode := range allCaptureModes {
-		for _, st := range states {
-			t.Run(mode+"/"+st.name, func(t *testing.T) {
-				wantSuffix := st.suffix
-				if mode == captureOff {
-					wantSuffix = ""
-				}
-				if got := captureChipSuffix(mode, st.active, st.pending, st.rdy); got != wantSuffix {
-					t.Errorf("captureChipSuffix(%q) = %q, want %q", mode, got, wantSuffix)
-				}
-				wantText := mode
-				if wantSuffix != "" {
-					wantText = mode + " · " + wantSuffix
-				}
-				if got := captureChipText(mode, st.active, st.pending, st.rdy); got != wantText {
-					t.Errorf("captureChipText(%q) = %q, want %q", mode, got, wantText)
-				}
-				// 圆点只表连接状态，与接管档位和后缀无关。
-				if got := captureChipDotColor(theme, 0); got != theme.TextMuted {
-					t.Errorf("离线圆点 = %v, want TextMuted %v", got, theme.TextMuted)
-				}
-				if got := captureChipDotColor(theme, 2); got != theme.Success {
-					t.Errorf("在线圆点 = %v, want Success %v", got, theme.Success)
-				}
-			})
-		}
-	}
-}
-
-// 应用接管的后缀只认控制器真实生命周期：Busy/CleanupPending 不是成功。
-func TestCaptureAppCaptureSuffixMatrix(t *testing.T) {
+// 应用接管生命周期矩阵直接测生产用的 appCaptureState：Busy/CleanupPending 不是成功。
+func TestAppCaptureStateMatrix(t *testing.T) {
 	cases := []struct {
-		name                              string
-		running, busy, cleanup, switching bool
-		errText                           string
-		want                              string
+		name   string
+		status resourceTUNStatus
+		kind   captureRuntimeKind
+		suffix string
+		label  string
 	}{
-		{"已生效", true, false, false, false, "", "已生效"},
-		{"部分生效", true, false, false, false, "部分网关未接管：网关 B", "部分生效"},
-		{"启动中", false, true, false, false, "", "切换中…"},
-		{"清理中", false, false, true, false, "", "切换中…"},
-		{"切换目标等待落地", false, false, false, true, "", "切换中…"},
-		{"切换中优先于运行", true, false, false, true, "", "切换中…"},
-		{"清理失败", false, false, true, false, "cleanup pending", "清理未完成"},
-		{"未运行", false, false, false, false, "", "未生效"},
+		{"已生效", resourceTUNStatus{Running: true}, captureRuntimeActive, "已生效", "应用接管生效中"},
+		{"部分生效", resourceTUNStatus{Running: true, Error: "部分网关未接管：网关 B"}, captureRuntimePartial, "部分生效", "应用接管部分生效"},
+		{"启动中", resourceTUNStatus{Busy: true}, captureRuntimeSwitching, "切换中…", "应用接管处理中…"},
+		{"清理中", resourceTUNStatus{CleanupPending: true}, captureRuntimeSwitching, "切换中…", "应用接管正在停止…"},
+		{"清理失败", resourceTUNStatus{CleanupPending: true, Error: "cleanup pending"}, captureRuntimeCleanupFailed, "清理未完成", "应用接管清理未完成"},
+		{"未运行", resourceTUNStatus{}, captureRuntimeFailed, "未生效", "应用接管未生效"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := captureAppCaptureSuffix(tc.running, tc.busy, tc.cleanup, tc.errText, tc.switching); got != tc.want {
-				t.Errorf("captureAppCaptureSuffix() = %q, want %q", got, tc.want)
+			got := appCaptureState(tc.status)
+			if got.Mode != captureAppCapture || got.Kind != tc.kind || got.Suffix != tc.suffix || got.Label != tc.label {
+				t.Fatalf("appCaptureState(%+v) = %+v，想要 kind=%v suffix=%q label=%q",
+					tc.status, got, tc.kind, tc.suffix, tc.label)
 			}
 		})
+	}
+}
+
+// 关闭后的清理失败即使超过切换宽限，也不能把用户选择的「不使用」改写成别的档位。
+func TestCaptureOffCleanupFailureStaysPending(t *testing.T) {
+	a := testApp(t)
+	r := &controllerRuntime{done: make(chan struct{})}
+	r.cleanupFailures.Store(1)
+	ctrl := &takeover.Controller{
+		Configs:      func() ([]localapps.CaptureConfig, error) { return nil, nil },
+		StartCapture: func(context.Context, []localapps.CaptureConfig) (localapps.SystemCapture, error) { return r, nil },
+		SuspendProxy: func() (func() error, error) { return func() error { return nil }, nil },
+	}
+	a.resourceTUN = ctrl
+	t.Cleanup(func() { _ = ctrl.Close() })
+	ctrl.Start()
+	waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Running && s.Error == "" })
+	a.applyCaptureMode(captureOff)
+	waitController(t, ctrl, func(s resourceTUNStatus) bool {
+		return !s.Running && !s.Busy && s.CleanupPending && s.Error != ""
+	})
+	// 模拟宽限已过：用户目标仍是「不使用」，显示必须保持「不使用 · 清理未完成」。
+	a.captureSwitch.Store(&captureSwitch{target: captureOff, at: time.Now().Add(-captureSwitchGrace - time.Second)})
+	if got := a.captureSwitchPending(); got != captureOff {
+		t.Fatalf("清理失败时 pending = %q，想要 %q", got, captureOff)
+	}
+	if mode, text := a.captureChipStatus(); mode != captureOff || text != captureOff+" · 清理未完成" {
+		t.Fatalf("宽限后清理失败芯片 = %q / %q", mode, text)
 	}
 }
 

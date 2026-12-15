@@ -155,7 +155,7 @@ func (a *app) toolbar(c *ui.Context) {
 		}
 		// 顶栏一行要放品牌、三段导航、许可、设置与主按钮。窗口收到最小
 		// 宽度时，让品牌名先缩短，别把右侧按钮挤出可视区。
-		ui.Text(c, appName).FontSize(fontSizeTitle).Bold().MinWidth(0).Shrink(1).Ellipsis("…")
+		ui.Text(c, appName).FontSize(fontSizeTitle).Bold().MinWidth(0).Shrink(1).SingleLine().Ellipsis("…")
 		ui.Row(c).Grow(1)
 		a.pageNav(c)
 		a.licenseChip(c)

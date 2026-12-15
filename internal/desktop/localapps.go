@@ -296,16 +296,16 @@ func (a *app) localAppRowView(c *ui.Context, p model.LocalApp, v localapps.View)
 		open.Children(func() {
 			localModeMark(c, t, p.Mode)
 			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, p.Name).FontSize(fontSizeBody).Bold().Ellipsis("…")
+				ui.Text(c, p.Name).FontSize(fontSizeBody).Bold().SingleLine().Ellipsis("…")
 				// 接入点已经写在分组头上，行里只留目标与方式。
 				ui.Text(c, localModeLabel(p.Mode)+" · "+localTargetLine(p)).FontSize(fontSizeMeta).
-					TextColor(t.TextMuted).Ellipsis("…")
+					TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 			})
 		})
 		if open.Clicked() {
 			a.openLocalAppEditor(p.ID)
 		}
-		ui.Text(c, status).FontSize(fontSizeMeta).TextColor(tone).Ellipsis("…").Tooltip(status)
+		ui.Text(c, status).FontSize(fontSizeMeta).TextColor(tone).SingleLine().Ellipsis("…").Tooltip(status)
 		action := localAppRowAction(p, v, pointState)
 		if action.kind == localActionNone {
 			return
@@ -430,7 +430,7 @@ func (a *app) localAppStatusBlock(c *ui.Context, p model.LocalApp) {
 			if pointName == "" {
 				pointLabel = "接入点已删除"
 			}
-			ui.Text(c, pointLabel).FontSize(fontSizeMeta).TextColor(t.TextMuted).Ellipsis("…")
+			ui.Text(c, pointLabel).FontSize(fontSizeMeta).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
 			ui.Row(c).Grow(1)
 			if v.Running && v.LocalAddress != "" {
 				ui.Text(c, v.LocalAddress).Font("monospace").FontSize(fontSizeMeta)

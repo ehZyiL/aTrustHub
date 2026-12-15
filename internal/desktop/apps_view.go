@@ -126,15 +126,16 @@ func (a *app) gatewayAppsSection(c *ui.Context) {
 			})
 		}
 	}
-	if settled {
-		if !online || noServices {
-			a.appsEmpty(c)
-		} else if page.Total == 0 {
-			if query == "" {
-				ui.Text(c, "没有符合当前筛选的服务，试试其他筛选。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-			} else {
-				ui.Text(c, "没有匹配的服务，试试其他名称或地址。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-			}
+	if settled && (!online || noServices) {
+		a.appsEmpty(c)
+	} else if a.serviceCatalog.index != nil && a.serviceCatalog.pending == nil &&
+		page.Total == 0 && filtering {
+		// 目录不完整/截断时 settled 为 false，但搜索或筛选无结果仍要给出反馈，
+		// 不能只留下顶部警告和一片空白。
+		if query == "" {
+			ui.Text(c, "没有符合当前筛选的服务，试试其他筛选。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+		} else {
+			ui.Text(c, "没有匹配的服务，试试其他名称或地址。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		}
 	}
 	if page.Total > 32 {
@@ -156,12 +157,12 @@ func (a *app) gatewayServiceRow(c *ui.Context, service catalog.Service) {
 		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Label("服务详情 " + service.PointID + "/" + service.ID)
 		open.Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, service.Name).FontSize(fontSizeBody).Bold().Ellipsis("…")
+				ui.Text(c, service.Name).FontSize(fontSizeBody).Bold().SingleLine().Ellipsis("…")
 				state := "已启用"
 				if service.Disabled {
 					state = "已停用"
 				}
-				ui.Text(c, strings.Join(service.Tags, " · ")+" · "+state).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Ellipsis("…")
+				ui.Text(c, strings.Join(service.Tags, " · ")+" · "+state).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
 			})
 		})
 		if open.Clicked() {
@@ -392,7 +393,7 @@ func (a *app) appDetailView(c *ui.Context) {
 			if app.AccessEntry != "" {
 				ui.Field(c, "浏览器打开地址", func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, app.AccessEntry).FontSize(fontSizeMeta).Grow(1).Ellipsis("…")
+						ui.Text(c, app.AccessEntry).FontSize(fontSizeMeta).Grow(1).SingleLine().Ellipsis("…")
 						if ui.Button(c, "打开").FontSize(fontSizeMeta).Clicked() {
 							if err := a.launchWebsite(app.Name, app.AccessEntry, a.detailPointID, "", func() error { return mygo.Shell.OpenExternal(app.AccessEntry) }); err != nil {
 								a.toast = "打不开地址：" + err.Error()

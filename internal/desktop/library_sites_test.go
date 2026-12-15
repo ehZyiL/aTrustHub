@@ -230,3 +230,21 @@ func TestLibraryHeaderActionsAlignRight(t *testing.T) {
 		t.Fatalf("添加网站收藏应在最右侧：add=%+v clear=%+v", add, clear)
 	}
 }
+
+// 长 URL 在常用网站/内网服务行里必须单行省略，不能换行改变行高。
+func TestLibrarySiteRowKeepsLongURLSingleLine(t *testing.T) {
+	a := layoutApp(t)
+	longURL := "http://192.168.132.16:9011/eps73/login/very/long/path/that/must/not/wrap/into/two/lines"
+	if !a.libraryMutation(library.Mutation{Operation: "site.upsert", Name: "长地址网站", URL: longURL, Favorite: true}) {
+		t.Fatal("save long site")
+	}
+	tt := ui.NewTester(func(c *ui.Context) { a.librarySites(c, true) }, 720, 600)
+	tt.Frame()
+	r, ok := tt.Find(longURL)
+	if !ok {
+		t.Fatalf("长 URL 未渲染；texts=%v", tt.Texts())
+	}
+	if r.H > 22 {
+		t.Fatalf("长 URL 换行了：rect=%+v", r)
+	}
+}

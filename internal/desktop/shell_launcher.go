@@ -252,7 +252,7 @@ func (a *app) pointsSummaryBar(c *ui.Context) {
 		Background(t.Surface).Border(1, hairline(t)).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {
 			ui.Row(c).Size(7, 7).Radius(3.5).Background(tone)
-			ui.Text(c, status).FontSize(fontSizeMeta).Bold().Ellipsis("…").Tooltip(status)
+			ui.Text(c, status).FontSize(fontSizeMeta).Bold().SingleLine().Ellipsis("…").Tooltip(status)
 		})
 		if !a.simpleMode() {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {

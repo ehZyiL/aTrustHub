@@ -89,7 +89,7 @@ func (a *app) installedAppsPicker(c *ui.Context) {
 						break
 					}
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, entry.Name).FontSize(fontSizeBody).Grow(1).Ellipsis("…")
+						ui.Text(c, entry.Name).FontSize(fontSizeBody).Grow(1).SingleLine().Ellipsis("…")
 						if ui.Button(c, "选择").Label("选择已安装软件 " + entry.ID).FontSize(fontSizeMeta).Clicked() {
 							a.selectInstalledApp(entry)
 						}

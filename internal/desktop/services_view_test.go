@@ -331,6 +331,37 @@ func TestServicesCatalogStates(t *testing.T) {
 	})
 }
 
+// 目录不完整/截断时，搜索无结果仍要显示「没有匹配」，不能只剩顶部警告。
+func TestServicesSearchNoMatchWhenCatalogIncomplete(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		incomplete bool
+		truncated  bool
+	}{
+		{"incomplete", true, false},
+		{"truncated", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := catalogWebTestApp(t, []vpn.App{{ID: "web", Name: "门户", AccessEntry: "https://portal.test/"}}, &workeripc.ResourceSnapshot{})
+			waitDesktopCatalog(t, a)
+			result := a.serviceCatalog.catalogBuild
+			result.incomplete = tc.incomplete
+			result.truncated = tc.truncated
+			installCatalogBuild(a, result)
+			a.appQuery = "不存在的服务"
+			a.tab = 1
+			tt := ui.NewTester(a.view, 1120, 780)
+			tt.Frame()
+			if !tt.HasText("没有匹配的服务") {
+				t.Fatalf("不完整/截断目录搜索无结果缺少提示；texts=%v", tt.Texts())
+			}
+			if tt.HasText("在其他页") || tt.HasText("该网关没有符合当前筛选的服务") {
+				t.Fatalf("搜索无结果不应显示分组提示；texts=%v", tt.Texts())
+			}
+		})
+	}
+}
+
 func TestGatewayServiceRowPrimaryActionAndMoreMenu(t *testing.T) {
 	a := catalogTestApp(t)
 	cases := []struct {

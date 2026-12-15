@@ -76,7 +76,7 @@ func groupBar(c *ui.Context, collapsed bool, dot ui.Color, name, status, count s
 		if dot != ui.Transparent {
 			ui.Row(c).Size(6, 6).Radius(3).Background(dot)
 		}
-		ui.Text(c, name).FontSize(fontSizeBody).Bold().MinWidth(0).Shrink(1).Ellipsis("…")
+		ui.Text(c, name).FontSize(fontSizeBody).Bold().MinWidth(0).Shrink(1).SingleLine().Ellipsis("…")
 		if status != "" {
 			ui.Text(c, status).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		}

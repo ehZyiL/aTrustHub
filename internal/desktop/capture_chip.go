@@ -24,55 +24,6 @@ func captureChipDotColor(t *ui.Theme, online int) ui.Color {
 	return t.TextMuted
 }
 
-// captureChipSuffix 是芯片的生效后缀。传入的 active 是该档位自己的运行时
-// 标志，pending 是该档位正在切换，ready 是 captureReady 对前置条件的判断：
-// 标志已置但前置不满足时显示「未生效」，而不是把意图说成已经生效。
-func captureChipSuffix(mode string, active, pending, ready bool) string {
-	if mode == captureOff {
-		return ""
-	}
-	switch {
-	case pending:
-		return "切换中…"
-	case active && ready:
-		return "已生效"
-	case active:
-		return "未生效"
-	}
-	return ""
-}
-
-// captureChipText 是芯片文案：当前档位文案 + 生效后缀；「不使用」不显示后缀。
-func captureChipText(mode string, active, pending, ready bool) string {
-	if suffix := captureChipSuffix(mode, active, pending, ready); suffix != "" {
-		return mode + " · " + suffix
-	}
-	return mode
-}
-
-// captureAppCaptureSuffix 只根据控制器的真实生命周期状态给应用接管档位定后缀。
-// resourceTUNActive 包含 Busy/CleanupPending，它表示“占用中”而不是“已成功”：
-// 只有 Running 且没有错误才是已生效；Running 同时带错误说明部分资源接管失败；
-// 正在启动/停止/清理都算切换中；清理失败要明确报「清理未完成」，没在运行则未生效。
-func captureAppCaptureSuffix(running, busy, cleanupPending bool, errText string, switching bool) string {
-	switch {
-	case switching || busy:
-		return "切换中…"
-	case cleanupPending:
-		if errText == "" {
-			return "切换中…"
-		}
-		return "清理未完成"
-	case running:
-		if errText != "" {
-			return "部分生效"
-		}
-		return "已生效"
-	default:
-		return "未生效"
-	}
-}
-
 // captureChipStatus 汇总芯片这一帧要显示的档位与运行时状态。统一走
 // captureRuntimeState：切换中的目标档位、关闭过程与清理失败都和设置页/简单
 // 模式共用同一份生命周期判断。

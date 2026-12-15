@@ -198,3 +198,22 @@ func TestLocalAppRowActionsRenderAndNavigate(t *testing.T) {
 		t.Fatalf("项目行按钮应打开编辑器：open=%v id=%q", a.localEditor.open, a.localEditor.id)
 	}
 }
+
+// 本机项目行长名称/长目标也必须单行省略，不能把行撑高。
+func TestLocalAppRowKeepsLongTextSingleLine(t *testing.T) {
+	a, onlineApp, _, _, _ := localActionTestApp(t)
+	longName := "一个名字特别特别长的本机项目用来验证不会换行撑高行高"
+	longTarget := "db.internal.example.test:3306/very/long/path/that/must/not/wrap"
+	p := onlineApp
+	p.Name = longName
+	p.RemoteAddress = longTarget
+	tt := ui.NewTester(func(c *ui.Context) { a.localAppRowView(c, p, localapps.View{}) }, 720, 160)
+	tt.Frame()
+	nameRect, ok := tt.Find(longName)
+	if !ok || nameRect.H > 24 {
+		t.Fatalf("长项目名应单行省略：found=%v rect=%+v", ok, nameRect)
+	}
+	if target, ok := tt.Find(localModeLabel(p.Mode) + " · " + longTarget); !ok || target.H > 22 {
+		t.Fatalf("长目标应单行省略：found=%v rect=%+v", ok, target)
+	}
+}

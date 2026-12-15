@@ -309,8 +309,8 @@ func (a *app) librarySiteRow(c *ui.Context, item librarySiteItem, manage bool) {
 		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Label("打开网站 " + item.ID)
 		open.Children(func() {
 			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, item.Name).FontSize(fontSizeBody).Bold().Ellipsis("…")
-				ui.Text(c, item.URL).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Ellipsis("…").Tooltip(item.URL)
+				ui.Text(c, item.Name).FontSize(fontSizeBody).Bold().SingleLine().Ellipsis("…")
+				ui.Text(c, item.URL).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…").Tooltip(item.URL)
 			})
 		})
 		if open.Clicked() {

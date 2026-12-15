@@ -47,10 +47,12 @@ func themeBlurb(name string) string {
 // palette 是一套色系在某个明暗下的全部用色。
 type palette struct {
 	background, surface, surfaceHover, surfacePressed ui.Color
-	border, text, textMuted                           ui.Color
-	accent, accentHover, accentPressed, accentText    ui.Color
-	danger, warning, success, selection               ui.Color
-	scrollbar                                         ui.Color
+	// border 是控件描边色（对 surface ≥ 3:1）；borderHairline 是分隔线与面板的
+	// 柔和边框，保留各主题明暗原先的 border 值，不参与控件 3:1 对比度要求。
+	border, borderHairline, text, textMuted        ui.Color
+	accent, accentHover, accentPressed, accentText ui.Color
+	danger, warning, success, selection            ui.Color
+	scrollbar                                      ui.Color
 }
 
 // palettes 返回色系 name 在指定明暗下的用色。
@@ -63,7 +65,8 @@ func palettes(name string, dark bool) palette {
 				surface:        ui.Hex("#1b2422"),
 				surfaceHover:   ui.Hex("#1f2724"),
 				surfacePressed: ui.Hex("#283230"),
-				border:         ui.Hex("#2f3b35"),
+				border:         ui.Hex("#68707d"),
+				borderHairline: ui.Hex("#2f3b35"),
 				text:           ui.Hex("#e7eee9"),
 				textMuted:      ui.Hex("#8f9d95"),
 				// 荧光绿只给「在线、选中、主按钮」：强调色不稀释。
@@ -83,16 +86,17 @@ func palettes(name string, dark bool) palette {
 			surface:        ui.Hex("#ffffff"),
 			surfaceHover:   ui.Hex("#f6f9f7"),
 			surfacePressed: ui.Hex("#e9f0eb"),
-			border:         ui.Hex("#e2eae4"),
+			border:         ui.Hex("#7e8a99"),
+			borderHairline: ui.Hex("#e2eae4"),
 			text:           ui.Hex("#1d2b25"),
-			textMuted:      ui.Hex("#6f7d76"),
+			textMuted:      ui.Hex("#5a6b62"),
 			accent:         ui.Hex("#2f6b4f"),
 			accentHover:    ui.Hex("#275a43"),
 			accentPressed:  ui.Hex("#1f4a37"),
 			accentText:     ui.Hex("#ffffff"),
-			danger:         ui.Hex("#b1594a"),
-			warning:        ui.Hex("#9b7126"),
-			success:        ui.Hex("#2f7c58"),
+			danger:         ui.Hex("#a54c3e"),
+			warning:        ui.Hex("#8a5c0a"),
+			success:        ui.Hex("#277351"),
 			selection:      ui.Hex("#e6f0e9"),
 			scrollbar:      ui.RGBA(0, 0, 0, 0.14),
 		}
@@ -100,10 +104,11 @@ func palettes(name string, dark bool) palette {
 		if dark {
 			return palette{
 				background:     ui.Hex("#23232b"),
-				surface:        ui.Hex("#292931"),
+				surface:        ui.Hex("#26262e"), // 略压暗：控件描边 #68707d 对 surface 需 ≥ 3:1。
 				surfaceHover:   ui.Hex("#2e2d38"),
 				surfacePressed: ui.Hex("#353440"),
-				border:         ui.Hex("#3a3844"),
+				border:         ui.Hex("#68707d"),
+				borderHairline: ui.Hex("#3a3844"),
 				text:           ui.Hex("#e5e2ee"),
 				textMuted:      ui.Hex("#9c99a8"),
 				accent:         ui.Hex("#b0a0ef"),
@@ -122,16 +127,17 @@ func palettes(name string, dark bool) palette {
 			surface:        ui.Hex("#ffffff"),
 			surfaceHover:   ui.Hex("#f5f5fa"),
 			surfacePressed: ui.Hex("#ececf3"),
-			border:         ui.Hex("#e8e8f0"),
+			border:         ui.Hex("#7e8a99"),
+			borderHairline: ui.Hex("#e8e8f0"),
 			text:           ui.Hex("#333440"),
 			textMuted:      ui.Hex("#686a75"),
-			accent:         ui.Hex("#7864da"),
+			accent:         ui.Hex("#725dd4"),
 			accentHover:    ui.Hex("#684fd1"),
 			accentPressed:  ui.Hex("#5b45c0"),
 			accentText:     ui.Hex("#ffffff"),
 			danger:         ui.Hex("#a5525b"),
-			warning:        ui.Hex("#a9762a"),
-			success:        ui.Hex("#3f8a6d"),
+			warning:        ui.Hex("#8a5d14"),
+			success:        ui.Hex("#2f7460"),
 			selection:      ui.Hex("#e8e2fa"),
 			scrollbar:      ui.RGBA(0, 0, 0, 0.16),
 		}
@@ -142,7 +148,8 @@ func palettes(name string, dark bool) palette {
 				surface:        ui.Hex("#18223c"),
 				surfaceHover:   ui.Hex("#1e2a46"),
 				surfacePressed: ui.Hex("#26334f"),
-				border:         ui.Hex("#2b3a56"),
+				border:         ui.Hex("#68707d"),
+				borderHairline: ui.Hex("#2b3a56"),
 				text:           ui.Hex("#e2e8f0"),
 				textMuted:      ui.Hex("#94a3b8"),
 				accent:         ui.Hex("#60a5fa"),
@@ -161,21 +168,26 @@ func palettes(name string, dark bool) palette {
 			surface:        ui.Hex("#ffffff"),
 			surfaceHover:   ui.Hex("#f1f5fb"),
 			surfacePressed: ui.Hex("#e4ebf7"),
-			border:         ui.Hex("#e2e8f2"),
+			border:         ui.Hex("#7e8a99"),
+			borderHairline: ui.Hex("#e2e8f2"),
 			text:           ui.Hex("#1e293b"),
-			textMuted:      ui.Hex("#64748b"),
+			textMuted:      ui.Hex("#5a6675"),
 			accent:         ui.Hex("#2563eb"),
 			accentHover:    ui.Hex("#1d4fd7"),
 			accentPressed:  ui.Hex("#1a44b8"),
 			accentText:     ui.Hex("#ffffff"),
-			danger:         ui.Hex("#b6455b"),
-			warning:        ui.Hex("#a8730f"),
-			success:        ui.Hex("#2f7d5d"),
+			danger:         ui.Hex("#b03a4e"),
+			warning:        ui.Hex("#8a5c0a"),
+			success:        ui.Hex("#1f7a55"),
 			selection:      ui.Hex("#e8efff"),
 			scrollbar:      ui.RGBA(0, 0, 0, 0.15),
 		}
 	}
 }
+
+// themeHairlines 记录每个构建出的主题对应的 borderHairline，
+// 供 hairline 查询；主题实例启动时一次建好，之后只读。
+var themeHairlines = map[*ui.Theme]ui.Color{}
 
 // newAppTheme 把一套用色装进 ui.Theme：布局参数三套统一。
 func newAppTheme(name string, dark bool) *ui.Theme {
@@ -191,7 +203,10 @@ func newAppTheme(name string, dark bool) *ui.Theme {
 	t.Surface = p.surface
 	t.SurfaceHover = p.surfaceHover
 	t.SurfacePressed = p.surfacePressed
+	// t.Border 只用于控件描边（按钮、芯片、输入等），需对 surface ≥ 3:1；
+	// 分隔线与面板边框从 hairline(t) 取更柔和的 borderHairline。
 	t.Border = p.border
+	themeHairlines[t] = p.borderHairline
 	t.Text = p.text
 	t.TextMuted = p.textMuted
 	t.Accent = p.accent
@@ -205,6 +220,19 @@ func newAppTheme(name string, dark bool) *ui.Theme {
 	t.Scrollbar = p.scrollbar
 	t.Focus = p.accent.Alpha(0.32)
 	return t
+}
+
+// hairline 返回该主题的细分隔线与面板边框色。t.Border 是控件描边色，
+// 分隔线与面板使用更柔和的 borderHairline，不参与控件 3:1 对比度要求。
+func hairline(t *ui.Theme) ui.Color {
+	if t == nil {
+		return ui.Hex("#e2e8f2")
+	}
+	if c, ok := themeHairlines[t]; ok {
+		return c
+	}
+	// 未知主题回退到它自己的描边色，至少保持边界可见。
+	return t.Border
 }
 
 // themeKey 是三套 × 深浅六个实例的键。

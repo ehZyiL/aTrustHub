@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ func TestThemeRegistryCoversThreePalettes(t *testing.T) {
 	want := map[string]struct{ light, dark string }{
 		themeBlue:   {"#2563eb", "#60a5fa"},
 		themeGreen:  {"#2f6b4f", "#c4e7a0"},
-		themePurple: {"#7864da", "#b0a0ef"},
+		themePurple: {"#725dd4", "#b0a0ef"},
 	}
 	seen := map[ui.Color]bool{}
 	for name, accents := range want {
@@ -130,5 +131,94 @@ func TestThemeCombinesWithAppearance(t *testing.T) {
 	a.cfg.Settings.Appearance = appearanceSystem
 	if got := a.appearanceTheme(true); got != appTheme(themeGreen, true) {
 		t.Error("跟随系统时应当听系统的")
+	}
+}
+
+// contrastRatio 按 WCAG 相对亮度计算两色的对比度；忽略 alpha（这些角色都是不透明色）。
+func contrastRatio(a, b ui.Color) float64 {
+	luminance := func(c ui.Color) float64 {
+		channel := func(v uint8) float64 {
+			s := float64(v) / 255
+			if s <= 0.04045 {
+				return s / 12.92
+			}
+			return math.Pow((s+0.055)/1.055, 2.4)
+		}
+		return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
+	}
+	la, lb := luminance(a), luminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+// 对比度助手自身：黑白约 21:1，同色为 1:1。
+func TestContrastRatio(t *testing.T) {
+	black := ui.RGB(0, 0, 0)
+	white := ui.RGB(255, 255, 255)
+	if got := contrastRatio(black, white); math.Abs(got-21) > 0.001 {
+		t.Errorf("黑白对比度 = %.4f，想要 21", got)
+	}
+	if got := contrastRatio(white, black); math.Abs(got-21) > 0.001 {
+		t.Errorf("白黑对比度 = %.4f，想要 21", got)
+	}
+	same := ui.Hex("#725dd4")
+	if got := contrastRatio(same, same); math.Abs(got-1) > 1e-9 {
+		t.Errorf("同色对比度 = %.6f，想要 1", got)
+	}
+}
+
+// 六套主题的文本角色对 Surface/Background 均需 ≥ 4.5；控件描边对 Surface ≥ 3.0；
+// hairline 是分隔线与面板色，只要求与控件描边不同，不参与 3:1 断言。
+func TestThemeContrastAndBorders(t *testing.T) {
+	for _, name := range themeNames() {
+		for _, dark := range []bool{false, true} {
+			th := appTheme(name, dark)
+			key := themeKey(name, dark)
+			roles := []struct {
+				name string
+				c    ui.Color
+			}{
+				{"text", th.Text},
+				{"muted", th.TextMuted},
+				{"accent", th.Accent},
+				{"danger", th.Danger},
+				{"warning", th.Warning},
+				{"success", th.Success},
+			}
+			backs := []struct {
+				name string
+				c    ui.Color
+			}{
+				{"Surface", th.Surface},
+				{"Background", th.Background},
+			}
+			for _, role := range roles {
+				for _, back := range backs {
+					if got := contrastRatio(role.c, back.c); got < 4.5 {
+						t.Errorf("%s 的 %s 对 %s 对比度 %.3f < 4.5", key, role.name, back.name, got)
+					}
+				}
+			}
+			if got := contrastRatio(th.Border, th.Surface); got < 3.0 {
+				t.Errorf("%s 的 t.Border 对 Surface 对比度 %.3f < 3.0", key, got)
+			}
+			h := hairline(th)
+			if want := palettes(name, dark).borderHairline; h != want {
+				t.Errorf("%s 的 hairline = %v，想要 borderHairline %v", key, h, want)
+			}
+			if h == th.Border {
+				t.Errorf("%s 的 hairline 与 t.Border 相同，分隔线应与控件描边分开", key)
+			}
+		}
+	}
+}
+
+// 未知主题的 hairline 回退到自身描边色，不 panic。
+func TestHairlineUnknownFallback(t *testing.T) {
+	custom := &ui.Theme{Border: ui.Hex("#123456")}
+	if got := hairline(custom); got != custom.Border {
+		t.Errorf("未知主题 hairline = %v，想要回退到 Border %v", got, custom.Border)
 	}
 }

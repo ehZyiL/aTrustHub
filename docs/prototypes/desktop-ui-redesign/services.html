@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Connect Hub · 内网服务（原型 · 浅色）</title>
+<link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+      <circle cx="12" cy="5" r="2.6"/><circle cx="5" cy="18" r="2.6"/><circle cx="19" cy="18" r="2.6"/>
+      <path d="M12 7.6v3.2M10.4 13.4 6.6 15.8M13.6 13.4l3.8 2.4"/>
+      <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+    </svg>
+    <span class="brand-name">Connect Hub</span>
+  </div>
+
+  <nav class="nav" aria-label="页面导航">
+    <button class="nav-item">接入点</button>
+    <button class="nav-item" aria-current="page">内网服务 <span class="nav-count mono">2</span></button>
+    <button class="nav-item">本机软件</button>
+  </nav>
+
+  <div class="spacer"></div>
+
+  <span class="t-meta mono license">许可至 14:20</span>
+  <button class="icon-btn" aria-label="设置">
+    <svg class="ic ic-20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.11a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.11a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.11a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.11a1.7 1.7 0 0 0-1.56 1z"/></svg>
+  </button>
+  <button class="btn btn-primary">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    接入点
+  </button>
+</header>
+
+<main class="body">
+  <div class="row-head">
+    <span class="t-meta">2 个网站 · 1 个网关发布</span>
+    <div class="spacer"></div>
+    <label class="input" style="width:320px">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input type="search" placeholder="搜索名称或地址" aria-label="搜索网站、服务名称或地址">
+    </label>
+    <div class="filters" role="group" aria-label="筛选">
+      <button class="filter" aria-pressed="true">全部</button>
+      <button class="filter" aria-pressed="false">收藏</button>
+      <button class="filter" aria-pressed="false">最近</button>
+      <button class="filter" aria-pressed="false">已启用</button>
+    </div>
+    <button class="btn btn-ghost">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      添加收藏
+    </button>
+  </div>
+
+  <div class="scroll">
+
+    <div class="notice" role="status">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.4 18a1.7 1.7 0 0 0 1.5 2.5h16.2a1.7 1.7 0 0 0 1.5-2.5L13.7 3.9a1.7 1.7 0 0 0-3 0Z"/></svg>
+      <span class="truncate">网关资源加载不完整，可能少显示部分服务</span>
+      <div class="spacer"></div>
+      <button class="btn btn-ghost" style="height:24px;padding:0 8px;font-size:12px">重新加载</button>
+    </div>
+
+    <section class="panel" aria-label="收藏与最近使用">
+      <div class="group-head">
+        <span class="t-meta">收藏与最近使用</span>
+        <span class="t-meta count mono">2</span>
+      </div>
+
+      <div class="item">
+        <span class="typeicon"><svg class="ic ic-20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span>
+        <span class="item-main">
+          <span class="name truncate">OA 协同审批门户</span>
+          <span class="item-meta t-meta"><span class="mono truncate">https://oa.corp.example/</span></span>
+        </span>
+        <span class="actions">
+          <button class="btn btn-accent" aria-label="用代理浏览器打开 OA 协同审批门户">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></svg>
+            打开
+          </button>
+          <button class="icon-btn" aria-label="OA 协同审批门户的更多操作">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+          </button>
+        </span>
+      </div>
+
+      <div class="item">
+        <span class="typeicon"><svg class="ic ic-20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span>
+        <span class="item-main">
+          <span class="name truncate">内网 GitLab</span>
+          <span class="item-meta t-meta"><span class="mono truncate">https://gitlab.corp.example/</span></span>
+        </span>
+        <span class="actions">
+          <button class="btn btn-accent" aria-label="用代理浏览器打开内网 GitLab">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></svg>
+            打开
+          </button>
+          <button class="icon-btn" aria-label="内网 GitLab 的更多操作">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+          </button>
+        </span>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="网关发布">
+      <div class="group-head">
+        <span class="t-strong">公司主网关</span>
+        <span class="t-meta">网关发布 · 4 个服务</span>
+        <div class="spacer" style="flex:1"></div>
+        <button class="btn btn-ghost" style="height:24px;padding:0 8px;font-size:12px" aria-label="网关管理：网络规则与诊断、批量启用与停用">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          管理
+          <svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </div>
+
+      <div class="item">
+        <span class="typeicon"><svg class="ic ic-20" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2"/></svg></span>
+        <span class="item-main">
+          <span class="name truncate">18F-同步通道（软件公司）</span>
+          <span class="item-meta t-meta truncate">
+            <span>默认分类</span><span class="sep">·</span>
+            <span>隧道模式</span><span class="sep">·</span>
+            <span class="mono">10.18.4.7:8443</span>
+          </span>
+        </span>
+        <span class="actions">
+          <span class="state state-on"><span class="dot"></span>已启用</span>
+          <button class="btn">连接方式</button>
+          <button class="icon-btn" aria-label="18F-同步通道的更多操作">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+          </button>
+        </span>
+      </div>
+
+      <div class="item">
+        <span class="typeicon"><svg class="ic ic-20" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2"/></svg></span>
+        <span class="item-main">
+          <span class="name truncate">报表服务（财务部）</span>
+          <span class="item-meta t-meta truncate">
+            <span>默认分类</span><span class="sep">·</span>
+            <span>TCP 转发</span><span class="sep">·</span>
+            <span class="mono">10.18.9.32:3306</span>
+          </span>
+        </span>
+        <span class="actions">
+          <span class="state state-off"><span class="dot"></span>已停用</span>
+          <button class="btn">连接方式</button>
+          <button class="icon-btn" aria-label="报表服务的更多操作">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+          </button>
+        </span>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<footer class="footer">
+  <div class="spacer"></div>
+  <span>本机项目 <span class="mono">0</span> 个运行中</span>
+</footer>
+
+</body>
+</html>

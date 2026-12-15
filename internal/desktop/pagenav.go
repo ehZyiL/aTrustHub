@@ -62,7 +62,12 @@ func (a *app) pageNav(c *ui.Context) {
 			page := ref.Tab
 			label := ref.Label
 			active := !a.settings.open && a.tab == page
-			seg := ui.Row(c).Padding(5, 9).Radius(6).OnClick(func() { a.goTab(page) })
+			seg := ui.ButtonBase(c).Padding(5, 9).Radius(6).Label(label).Cursor(ui.CursorPointer)
+			if seg.Pressed() {
+				seg = seg.Background(t.SurfacePressed)
+			} else if seg.Hovered() {
+				seg = seg.Background(t.Surface)
+			}
 			if active {
 				seg = seg.Background(t.Selection)
 			}
@@ -73,6 +78,9 @@ func (a *app) pageNav(c *ui.Context) {
 				}
 				ui.Text(c, label).FontSize(12).TextColor(colour)
 			})
+			if seg.Clicked() {
+				a.goTab(page)
+			}
 		}
 	})
 }

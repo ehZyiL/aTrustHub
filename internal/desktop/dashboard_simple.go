@@ -172,14 +172,24 @@ func (a *app) simpleEmpty(c *ui.Context) {
 // simpleHero 复用列表卡片的接入点信息和操作。
 func (a *app) simpleHero(c *ui.Context, v vpn.View) {
 	t := c.Theme()
+	label := "编辑接入点"
+	if strings.TrimSpace(v.Name) != "" {
+		label += " " + v.Name
+	}
 	card := ui.Column(c).Padding(14).Gap(5).Radius(8).Background(t.Surface).
-		Border(1, t.Border).OnClick(func() { a.openEditor(v) })
-	if card.Hovered() {
-		card.Background(t.SurfaceHover)
+		Border(1, t.Border).Focusable().Role(ui.RoleButton).Label(label).
+		Cursor(ui.CursorPointer)
+	if card.Pressed() {
+		card = card.Background(t.SurfacePressed)
+	} else if card.Hovered() {
+		card = card.Background(t.SurfaceHover)
 	}
 	card.Children(func() {
 		a.pointHeading(c, v)
 	})
+	if card.Clicked() {
+		a.openEditor(v)
+	}
 	a.simpleCaptureSelector(c)
 	if mode := a.captureMode(); v.State == vpn.StateOnline && mode != captureOff && !a.tunPending.Load() {
 		ui.Text(c, mode+"生效中").FontSize(11).TextColor(t.Success)
@@ -198,11 +208,13 @@ func (a *app) simpleCaptureSelector(c *ui.Context) {
 			for _, mode := range a.captureModes() {
 				it := mode
 				on := it == cur
-				item := ui.Row(c).Padding(3, 10).Radius(999).AlignItems(ui.Center).
-					OnClick(func() {
-						a.applyCaptureMode(it)
-						a.invalidate()
-					})
+				item := ui.ButtonBase(c).Padding(3, 10).Radius(999).AlignItems(ui.Center).
+					Label(it).Cursor(ui.CursorPointer)
+				if item.Pressed() {
+					item = item.Background(t.SurfacePressed)
+				} else if item.Hovered() {
+					item = item.Background(t.Surface)
+				}
 				if on {
 					item = item.Background(t.Surface).Shadow(0, 1, 3, 0, cardShadow(t))
 				}
@@ -213,6 +225,10 @@ func (a *app) simpleCaptureSelector(c *ui.Context) {
 					}
 					ui.Text(c, it).FontSize(11).TextColor(col)
 				})
+				if item.Clicked() {
+					a.applyCaptureMode(it)
+					a.invalidate()
+				}
 			}
 		})
 	})
@@ -259,17 +275,27 @@ func (a *app) siteTiles(c *ui.Context, v vpn.View) {
 	ui.Row(c).Gap(10).Wrap().Children(func() {
 		for _, tile := range tiles {
 			it := tile
+			label := "打开网站 " + it.Name
+			if strings.TrimSpace(it.Name) == "" {
+				label = "打开网站 " + it.URL
+			}
 			card := ui.Column(c).Width(240).Padding(10, 12).Radius(10).Gap(4).
-				Background(t.SurfaceHover).Border(1, t.Border)
-			card.OnClick(func() {
-				a.openSiteInProxyBrowser(v, it.URL)
-				a.invalidate()
-			})
+				Background(t.SurfaceHover).Border(1, t.Border).
+				Focusable().Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer)
+			if card.Pressed() {
+				card = card.Background(t.SurfacePressed)
+			} else if card.Hovered() {
+				card = card.Background(t.Selection)
+			}
 			card.Children(func() {
 				ui.Text(c, it.Name).FontSize(13).Bold().Ellipsis("…")
 				ui.Text(c, it.URL).Font("monospace").FontSize(10).
 					TextColor(t.TextMuted).Ellipsis("…")
 			})
+			if card.Clicked() {
+				a.openSiteInProxyBrowser(v, it.URL)
+				a.invalidate()
+			}
 		}
 	})
 }

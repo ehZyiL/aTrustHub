@@ -15,10 +15,20 @@ var refreshIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 1024 1024" fill="cur
 // iconButton draws a small clickable glyph, the same shape as the TUN log
 // button, so one-row actions do not take a full button's width.
 func iconButton(c *ui.Context, icon *ui.SVG, tooltip string, onClick func()) {
-	ui.Row(c).Padding(4).Radius(8).AlignItems(ui.Center).
-		OnClick(onClick).Tooltip(tooltip).Children(func() {
-		ui.Icon(c, icon).Size(15, 15)
+	t := c.Theme()
+	btn := ui.ButtonBase(c).Size(32, 32).Radius(8).AlignItems(ui.Center).
+		Label(tooltip).Tooltip(tooltip).Cursor(ui.CursorPointer)
+	if btn.Pressed() {
+		btn = btn.Background(t.SurfacePressed)
+	} else if btn.Hovered() {
+		btn = btn.Background(t.SurfaceHover)
+	}
+	btn.Children(func() {
+		ui.Icon(c, icon).Size(16, 16)
 	})
+	if btn.Clicked() && onClick != nil {
+		onClick()
+	}
 }
 
 var logIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h8"/></svg>`))
@@ -28,11 +38,18 @@ var logIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" strok
 func groupBar(c *ui.Context, collapsed bool, dot ui.Color, name, status, count string, onToggle func(), trailing func()) {
 	t := c.Theme()
 	arrow := "▾"
+	label := "折叠 " + name
 	if collapsed {
 		arrow = "▸"
+		label = "展开 " + name
 	}
-	bar := ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(t.Background)
-	bar.OnClick(onToggle)
+	bar := ui.ButtonBase(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).
+		Background(t.Background).Label(label).Cursor(ui.CursorPointer)
+	if bar.Pressed() {
+		bar = bar.Background(t.SurfacePressed)
+	} else if bar.Hovered() {
+		bar = bar.Background(t.SurfaceHover)
+	}
 	bar.Children(func() {
 		ui.Text(c, arrow).FontSize(11).TextColor(t.TextMuted)
 		if dot != ui.Transparent {
@@ -48,6 +65,9 @@ func groupBar(c *ui.Context, collapsed bool, dot ui.Color, name, status, count s
 			trailing()
 		}
 	})
+	if bar.Clicked() && onToggle != nil {
+		onToggle()
+	}
 }
 
 // appMark 画资源行首的字母色块：浅底 + 细描边 + 同色字母，比实心色块安静。
@@ -99,10 +119,19 @@ func metaCopy(c *ui.Context, t *ui.Theme, key, value, tooltip string, onClick fu
 	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, key).FontSize(11).TextColor(t.TextMuted)
 		ui.Text(c, value).FontSize(11).Font("monospace").TextColor(t.Text)
-		ui.Row(c).Padding(3).Radius(8).AlignItems(ui.Center).
-			OnClick(onClick).Tooltip(tooltip).Children(func() {
+		btn := ui.ButtonBase(c).Padding(3).Radius(8).AlignItems(ui.Center).
+			Label(tooltip).Tooltip(tooltip).Cursor(ui.CursorPointer)
+		if btn.Pressed() {
+			btn = btn.Background(t.SurfacePressed)
+		} else if btn.Hovered() {
+			btn = btn.Background(t.SurfaceHover)
+		}
+		btn.Children(func() {
 			ui.Icon(c, copyIcon).Size(13, 13)
 		})
+		if btn.Clicked() && onClick != nil {
+			onClick()
+		}
 	})
 }
 

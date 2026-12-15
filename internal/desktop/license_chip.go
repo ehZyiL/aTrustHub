@@ -95,14 +95,21 @@ func (a *app) licenseChip(c *ui.Context) {
 	case "bad":
 		dot = t.Danger
 	}
-	chip := ui.Row(c).Padding(5, 9).Radius(6).Background(t.Surface).
+	chip := ui.ButtonBase(c).Padding(5, 9).Radius(6).Background(t.Surface).
 		Border(1, t.Border).AlignItems(ui.Center).Gap(6).
-		Tooltip(hint).
-		OnClick(func() { a.openSettingsAt(settingGeneral) })
+		Label(label).Tooltip(hint).Cursor(ui.CursorPointer)
+	if chip.Pressed() {
+		chip = chip.Background(t.SurfacePressed)
+	} else if chip.Hovered() {
+		chip = chip.Background(t.SurfaceHover)
+	}
 	chip.Children(func() {
 		ui.Row(c).Size(6, 6).Radius(3).Background(dot)
 		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
 	})
+	if chip.Clicked() {
+		a.openSettingsAt(settingGeneral)
+	}
 }
 
 // hintOr 保证芯片总有可读的说明：状态文案可能是空的（刚启动、刚退出授权）。

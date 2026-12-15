@@ -115,13 +115,15 @@ func (a *app) themeCards(c *ui.Context) {
 		for _, name := range themeNames() {
 			option := name
 			active := d.theme == option
+			label := themeLabel(option) + " " + themeBlurb(option)
 			card := ui.Column(c).Width(186).Padding(10, 12).Radius(12).Gap(4).
 				Background(t.Surface).Border(1, t.Border).
-				OnClick(func() {
-					d.theme = option
-					a.applySettingsIfChanged()
-					a.invalidate()
-				})
+				Focusable().Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer)
+			if card.Pressed() {
+				card = card.Background(t.SurfacePressed)
+			} else if card.Hovered() {
+				card = card.Background(t.SurfaceHover)
+			}
 			if active {
 				card = card.Border(2, t.Accent)
 			}
@@ -138,6 +140,11 @@ func (a *app) themeCards(c *ui.Context) {
 				})
 				ui.Text(c, themeBlurb(option)).FontSize(10).TextColor(t.TextMuted).Wrap()
 			})
+			if card.Clicked() {
+				d.theme = option
+				a.applySettingsIfChanged()
+				a.invalidate()
+			}
 		}
 	})
 }

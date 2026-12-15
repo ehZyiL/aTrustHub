@@ -9,15 +9,19 @@ package desktop
 //   3. 日志与诊断入口不能消失（失败列表和设置页的日志分区都还在）。
 
 import (
+	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/store"
 	"github.com/ehzyil/connect-hub/internal/vpn"
+	"github.com/ehzyil/connect-hub/internal/workeripc"
 )
 
 // onePointApp 造一个只有一个接入点的应用：简单模式的前提。
@@ -461,6 +465,109 @@ func TestSimpleFallbackLogEntry(t *testing.T) {
 	if !a.settings.open || a.settings.section != settingLogs {
 		t.Errorf("日志入口应当落到设置页的日志分区，实际 open=%v section=%d",
 			a.settings.open, a.settings.section)
+	}
+}
+
+type dialSuccessSession struct {
+	stubSession
+}
+
+func (s dialSuccessSession) Info() vpn.SessionInfo {
+	info := s.stubSession.Info()
+	info.Resources = &workeripc.ResourceSnapshot{
+		IPRules: []workeripc.IPRule{{Min: "10.20.0.1", Max: "10.20.0.1", PortMin: 443, PortMax: 443, Protocol: "tcp"}},
+	}
+	return info
+}
+
+func (s dialSuccessSession) DialVPN(context.Context, string, string) (net.Conn, error) {
+	// 确保拨号延迟落在可展示的毫秒级。
+	time.Sleep(2 * time.Millisecond)
+	client, server := net.Pipe()
+	_ = server.Close()
+	return client, nil
+}
+
+// 简单模式多接入点在线时：行内证据与连接详情都隐藏代理地址，
+// 但打开代理浏览器所用的 proxyFor 能力仍保留。
+func TestSimpleModeMultiPointHidesPointProxyBeforeAndInDetail(t *testing.T) {
+	a := twoPointApp(t)
+	a.setSimpleMode(true)
+	ports := freePorts(t, 3)
+	if _, err := a.store.Update(func(cfg *model.Config) error {
+		cfg.Settings.AggregatePort = ports[0]
+		cfg.Points[0].SocksPort = ports[1]
+		cfg.Points[1].SocksPort = ports[2]
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.cfg = a.store.Config()
+	a.mgr = vpn.NewManager(
+		func(ctx context.Context, p model.AccessPoint, creds vpn.Credentials) (vpn.Session, error) {
+			return dialSuccessSession{stubSession: stubSession{ip: "10.10.1.23", apps: demoApps()}}, nil
+		},
+		a.credentials,
+		a.bus,
+		a.invalidate,
+	)
+	t.Cleanup(a.mgr.Close)
+	a.mgr.Apply(a.cfg)
+	if err := a.store.SetPassword("P1", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	a.mgr.Start()
+	a.mgr.Connect("P1")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if online, _, _ := a.mgr.Counts(); online >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if online, _, _ := a.mgr.Counts(); online != 1 {
+		t.Fatal("测试前提失败：P1 未上线")
+	}
+	agg := a.mgr.Aggregate()
+	if !agg.Running || agg.Addr == "" {
+		t.Fatalf("测试前提失败：统一入口未启动：%+v", agg)
+	}
+	conn, err := a.mgr.Dial(context.Background(), "tcp", "10.20.0.1:443")
+	if err != nil {
+		t.Fatalf("测试前提失败：拨号失败：%v", err)
+	}
+	conn.Close()
+	v, ok := a.mgr.View("P1")
+	if !ok || v.Latency < time.Millisecond {
+		t.Fatalf("测试前提失败：P1 缺少可展示的拨号延迟：%+v", v)
+	}
+	proxy := a.proxyFor("P1")
+	if proxy == "" {
+		t.Fatal("简单模式仍应保留 proxyFor 取得代理地址的能力")
+	}
+
+	texts, tt := frames(t, a, 1120, 780)
+	if strings.Contains(texts, agg.Addr) || strings.Contains(texts, proxy) {
+		t.Errorf("简单模式在线接入点不应露出聚合/代理地址；texts = %s", texts)
+	}
+	if tt.HasText("接入点代理") {
+		t.Errorf("简单模式在线接入点不应显示「接入点代理」；texts = %s", texts)
+	}
+	if err := tt.Click("打开连接详情 公司主网关"); err != nil {
+		t.Fatalf("点击打开连接详情：%v", err)
+	}
+	t.Frame()
+	modalTexts := strings.Join(tt.Texts(), "|")
+	if strings.Contains(modalTexts, agg.Addr) || strings.Contains(modalTexts, proxy) {
+		t.Errorf("简单模式连接详情不应露出聚合/代理地址；texts = %s", modalTexts)
+	}
+	if strings.Contains(modalTexts, "代理地址") {
+		t.Errorf("简单模式连接详情不应显示「代理地址」；texts = %s", modalTexts)
+	}
+	for _, want := range []string{"隧道 IP", "10.10.1.23", "拨号延迟"} {
+		if !strings.Contains(modalTexts, want) {
+			t.Errorf("简单模式连接详情缺少 %q；texts = %s", want, modalTexts)
+		}
 	}
 }
 

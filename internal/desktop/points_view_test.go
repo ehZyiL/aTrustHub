@@ -240,6 +240,14 @@ func TestFailureTargetPointUsesStructuredRoute(t *testing.T) {
 		{"Actual", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{Actual: "P2"})}, "P2"},
 		{"Planned", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{Planned: "P1"})}, "P1"},
 		{"RuleID", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{RuleID: "unknown/rule; P1/resource-rule"})}, "P1"},
+		{"Planned 与 RuleID 去重后唯一", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{Planned: "P1", RuleID: "P1/resource-rule"})}, "P1"},
+		{"只看最后一条：最后一条无 Route", []vpn.LogEntry{
+			fail("较早的路由失败", &vpn.RouteEvent{Actual: "P2"}),
+			fail("本地端口被占用", nil),
+		}, ""},
+		{"Planned 多个候选歧义", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{Planned: "P1,P2"})}, ""},
+		{"RuleID 多个候选歧义", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{RuleID: "P1/rule; P2/rule"})}, ""},
+		{"Actual 优先", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{Actual: "P2", Planned: "P1,P2", RuleID: "P1/rule"})}, "P2"},
 		{"名称相似无结构化证据", []vpn.LogEntry{fail("公司主网关 连接失败", nil)}, ""},
 		{"Route 指向名称而非 ID", []vpn.LogEntry{fail("连接失败", &vpn.RouteEvent{Actual: "公司主网关"})}, ""},
 		{"Route 不匹配任何接入点", []vpn.LogEntry{fail("公司主网关 连接失败", &vpn.RouteEvent{Actual: "ghost", Planned: "原网络", RuleID: "未命中受管规则"})}, ""},
@@ -330,6 +338,37 @@ func TestFailureSummaryLocatesStructuredRouteAndIgnoresNameOnly(t *testing.T) {
 	tt.Frame()
 	if !a.settings.open || a.settings.section != settingLogs || a.logCategory != logCategoryAccess {
 		t.Fatalf("无结构化证据时应进入访问日志：open=%v section=%d category=%d", a.settings.open, a.settings.section, a.logCategory)
+	}
+
+	// 多条失败时只认最新一条：较早记录带 Route，最新记录是本地端口占用，
+	// 摘要原因与点击落点都必须跟随最新记录，不能跳回更早的接入点。
+	a.settings.open = false
+	a.tab = 0
+	a.revealPointID = ""
+	a.bus.ClearMatching(func(e vpn.LogEntry) bool { return e.Source == vpn.AccessFail })
+	_, _ = a.mgr.DialCaptured(ctx, "tcp", "10.20.0.1:443")
+	const localReason = "生产报表数据库 127.0.0.1:3306 本地端口被占用"
+	a.bus.Add(vpn.AccessFail, localReason)
+	fails = a.failureEntries()
+	if len(fails) != 2 || fails[0].Route == nil || fails[1].Route != nil {
+		t.Fatalf("测试前提失败：应为较早带 Route、最新无 Route 的两条失败：%+v", fails)
+	}
+	if got := a.failureTargetPoint(a.mgr.Views(), fails); got != "" {
+		t.Fatalf("最新失败无 Route 时不应定位到较早接入点，实际 %q", got)
+	}
+	tt.Frame()
+	if !tt.HasText(localReason) {
+		t.Fatalf("摘要应显示最新失败原因 %q；texts = %v", localReason, tt.Texts())
+	}
+	if err := tt.Click("最近 2 条访问失败"); err != nil {
+		t.Fatalf("点击失败汇总：%v", err)
+	}
+	tt.Frame()
+	if !a.settings.open || a.settings.section != settingLogs || a.logCategory != logCategoryAccess {
+		t.Fatalf("最新失败无归属时应进入访问日志：open=%v section=%d category=%d", a.settings.open, a.settings.section, a.logCategory)
+	}
+	if a.revealPointID != "" {
+		t.Fatalf("最新失败无归属时不应定位到接入点，实际 reveal=%q", a.revealPointID)
 	}
 }
 

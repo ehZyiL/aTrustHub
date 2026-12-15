@@ -82,6 +82,12 @@ func (a *app) failureTargetPoint(views []vpn.View, fails []vpn.LogEntry) string 
 	if len(fails) == 0 {
 		return ""
 	}
+	// 摘要展示的是最新一条失败，归属也只能从这一条取证；往前翻会把
+	// 「本地端口占用」错算到更早一次公司网关失败头上。
+	r := fails[len(fails)-1].Route
+	if r == nil {
+		return ""
+	}
 	ids := make(map[string]bool, len(views))
 	for _, v := range views {
 		if v.ID != "" {
@@ -95,26 +101,29 @@ func (a *app) failureTargetPoint(views []vpn.View, fails []vpn.LogEntry) string 
 		}
 		return ""
 	}
-	for i := len(fails) - 1; i >= 0; i-- {
-		r := fails[i].Route
-		if r == nil {
+	if id := match(r.Actual); id != "" {
+		return id
+	}
+	candidates := make(map[string]bool)
+	add := func(id string) {
+		if id = match(id); id != "" {
+			candidates[id] = true
+		}
+	}
+	for _, owner := range strings.Split(r.Planned, ",") {
+		add(owner)
+	}
+	for _, part := range strings.Split(r.RuleID, ";") {
+		part = strings.TrimSpace(part)
+		id, _, ok := strings.Cut(part, "/")
+		if !ok {
 			continue
 		}
-		if id := match(r.Actual); id != "" {
+		add(id)
+	}
+	if len(candidates) == 1 {
+		for id := range candidates {
 			return id
-		}
-		if id := match(r.Planned); id != "" {
-			return id
-		}
-		for _, part := range strings.Split(r.RuleID, ";") {
-			part = strings.TrimSpace(part)
-			id, _, ok := strings.Cut(part, "/")
-			if !ok {
-				continue
-			}
-			if id = match(id); id != "" {
-				return id
-			}
 		}
 	}
 	return ""
@@ -265,7 +274,9 @@ func (a *app) pointDetailModal(c *ui.Context) {
 					meta(c, t, "地址", addrOf(v))
 					meta(c, t, "状态", state)
 					meta(c, t, "协议", protocolLabel(v.Protocol))
-					meta(c, t, "代理地址", proxy)
+					if !a.simpleMode() {
+						meta(c, t, "代理地址", proxy)
+					}
 					if v.Username != "" {
 						meta(c, t, "账号", v.Username)
 					}
@@ -390,13 +401,15 @@ func (a *app) pointEvidence(c *ui.Context, v vpn.View) {
 	if tunnel == "" {
 		tunnel = "—"
 	}
-	proxy := a.pointProxy(v)
-	if proxy == "" {
-		proxy = "—"
-	}
 	ui.Row(c).GapX(16).GapY(4).Wrap().Padding(2, 0).Children(func() {
 		meta(c, t, "隧道地址", tunnel)
-		meta(c, t, "接入点代理", proxy)
+		if !a.simpleMode() {
+			proxy := a.pointProxy(v)
+			if proxy == "" {
+				proxy = "—"
+			}
+			meta(c, t, "接入点代理", proxy)
+		}
 		meta(c, t, "拨号延迟", pointLatencyLabel(v))
 	})
 }

@@ -110,13 +110,13 @@ func (a *app) appearanceTheme(systemDark bool) *ui.Theme {
 func (a *app) themeCards(c *ui.Context) {
 	t := c.Theme()
 	d := &a.settings
-	ui.Text(c, "主题配色").FontSize(11).TextColor(t.TextMuted)
+	ui.Text(c, "主题配色").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 	ui.Row(c).Gap(8).Wrap().Children(func() {
 		for _, name := range themeNames() {
 			option := name
 			active := d.theme == option
 			label := themeLabel(option) + " " + themeBlurb(option)
-			card := ui.Column(c).Width(186).Padding(10, 12).Radius(12).Gap(4).
+			card := ui.Column(c).Width(186).Padding(12).Radius(radiusCard).Gap(4).
 				Background(t.Surface).Border(1, t.Border).
 				Focusable().Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer)
 			if card.Pressed() {
@@ -130,15 +130,15 @@ func (a *app) themeCards(c *ui.Context) {
 			card.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					// 小圆点用该色系自己的强调色，卡片本身就是预览。
-					ui.Row(c).Size(9, 9).Radius(5).
+					ui.Row(c).Size(9, 9).Radius(4.5).
 						Background(appTheme(option, t.Dark).Accent)
-					ui.Text(c, themeLabel(option)).FontSize(12).Bold()
+					ui.Text(c, themeLabel(option)).FontSize(fontSizeMeta).Bold()
 					ui.Row(c).Grow(1)
 					if active {
-						ui.Text(c, "✓").FontSize(11).TextColor(t.Accent)
+						ui.Icon(c, checkIcon).Size(16, 16).TextColor(t.Accent)
 					}
 				})
-				ui.Text(c, themeBlurb(option)).FontSize(10).TextColor(t.TextMuted).Wrap()
+				ui.Text(c, themeBlurb(option)).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 			})
 			if card.Clicked() {
 				d.theme = option
@@ -151,7 +151,7 @@ func (a *app) themeCards(c *ui.Context) {
 
 // ---- 界面缩放 ----
 //
-// 各面板的字号是写死的（11px 占一半以上），缩放是用户唯一的整体放大手段：
+// 各面板的字号使用固定档位（见 style.go），缩放是用户唯一的整体放大手段：
 // 高分屏、视力不佳、系统字号调大时都得靠它。持久化在 Settings.ZoomPercent
 // 里，设置页打开时先用草稿值预览，改完立刻能看到效果。
 

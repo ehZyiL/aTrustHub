@@ -37,19 +37,19 @@ func (a *app) statusBanner(c *ui.Context, views []vpn.View) {
 		tone = t.Success
 	}
 	ui.Column(c).Gap(8).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(6, 10).Radius(8).
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 12).Radius(radiusCard).
 			Background(t.Surface).Border(1, hairline(t)).Children(func() {
 			ui.Row(c).Size(7, 7).Radius(3.5).Background(tone)
-			ui.Text(c, fmt.Sprintf("%d 个接入点在线", online)).FontSize(13).Bold()
+			ui.Text(c, fmt.Sprintf("%d 个接入点在线", online)).FontSize(fontSizeBody).Bold()
 			if connecting > 0 {
-				ui.Text(c, fmt.Sprintf("%d 个正在连接", connecting)).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, fmt.Sprintf("%d 个正在连接", connecting)).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 			}
 			if attention > 0 {
-				ui.Text(c, fmt.Sprintf("%d 个需要处理", attention)).FontSize(12).TextColor(t.Warning)
+				ui.Text(c, fmt.Sprintf("%d 个需要处理", attention)).FontSize(fontSizeMeta).TextColor(t.Warning)
 			}
 			ui.Row(c).Grow(1)
 			if a.sysProxyOn.Load() {
-				ui.Text(c, "分流策略").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, "分流策略").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 				// 绑 app 字段而不是局部变量：局部变量每帧新地址，控件的展开
 				// 状态与选中项都挂在这个指针上。真实配置变了（别处改过分流）
 				// 就对齐回来；用户点选后 setRouting 同步落盘，下一帧会一致。
@@ -105,8 +105,8 @@ func (a *app) failureSummaryRow(c *ui.Context, fails []vpn.LogEntry, onOpen func
 		reason = "查看访问日志了解详情"
 	}
 	title := fmt.Sprintf("需要处理 %d 项", len(fails))
-	row := ui.ButtonBase(c).Padding(8, 12).Radius(8).Background(t.Surface).
-		Border(1, hairline(t)).AlignItems(ui.Center).Gap(10).
+	row := ui.ButtonBase(c).Padding(8, 12).Radius(radiusCard).Background(t.Surface).
+		Border(1, hairline(t)).AlignItems(ui.Center).Gap(8).
 		Label(title + "：" + reason + "，查看并处理").Cursor(ui.CursorPointer)
 	if row.Pressed() {
 		row = row.Background(t.SurfacePressed)
@@ -115,11 +115,11 @@ func (a *app) failureSummaryRow(c *ui.Context, fails []vpn.LogEntry, onOpen func
 	}
 	row.Children(func() {
 		ui.Row(c).Size(7, 7).Radius(3.5).Background(t.Warning)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13).Bold()
-			ui.Text(c, reason).FontSize(12).TextColor(t.TextMuted).Ellipsis("…").Tooltip(reason)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.Text(c, title).FontSize(fontSizeBody).Bold()
+			ui.Text(c, reason).FontSize(fontSizeMeta).TextColor(t.TextMuted).Ellipsis("…").Tooltip(reason)
 		})
-		ui.Text(c, "查看并处理").FontSize(12).TextColor(t.Accent)
+		ui.Text(c, "查看并处理").FontSize(fontSizeMeta).TextColor(t.Accent)
 	})
 	if row.Clicked() {
 		onOpen()
@@ -156,29 +156,29 @@ func (a *app) recentFailuresFor(c *ui.Context, onOpen func()) {
 
 func (a *app) emptyState(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Padding(32).Gap(10).Center().Radius(12).
-		Border(1, t.Border).Background(t.Surface).Children(func() {
-		ui.Text(c, "还没有接入点").FontSize(15).Bold()
-		ui.Text(c, "添加 EasyConnect / aTrust 服务器地址、用户名和密码，连接后启动代理浏览器。").FontSize(13).
+	ui.Column(c).Padding(32).Gap(12).Center().Radius(radiusCard).
+		Border(1, hairline(t)).Background(t.Surface).Children(func() {
+		ui.Text(c, "还没有接入点").FontSize(fontSizeTitle).Bold()
+		ui.Text(c, "添加 EasyConnect / aTrust 服务器地址、用户名和密码，连接后启动代理浏览器。").FontSize(fontSizeBody).
 			TextColor(t.TextMuted).Wrap().MaxWidth(460)
 		ui.Text(c, "多个接入点可以填同一账号的不同网关，也可以填不同账号。").
-			FontSize(13).TextColor(t.TextMuted).Wrap().MaxWidth(460)
+			FontSize(fontSizeBody).TextColor(t.TextMuted).Wrap().MaxWidth(460)
 		joinHint := a.relayJoinLicenseHint()
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.PrimaryButton(c, "添加第一个接入点").Clicked() {
 				a.openNewEditor()
 			}
-			if ui.Button(c, "导入同事分享").FontSize(11).Disabled(joinHint != "").Clicked() {
+			if ui.Button(c, "导入同事分享").FontSize(fontSizeMeta).Disabled(joinHint != "").Clicked() {
 				a.openRelayImport()
 			}
 			// 首次使用的人一定停在这个空状态：使用说明的入口放这里，一步就能点到，
 			// 不用先去设置页找，也不用启动时抢焦点弹浏览器。
-			if ui.Button(c, "使用说明").FontSize(11).Clicked() {
+			if ui.Button(c, "使用说明").FontSize(fontSizeMeta).Clicked() {
 				a.openQuickstart()
 			}
 		})
 		if joinHint != "" {
-			ui.Text(c, joinHint).FontSize(11).TextColor(t.Warning).Wrap().MaxWidth(460)
+			ui.Text(c, joinHint).FontSize(fontSizeMeta).TextColor(t.Warning).Wrap().MaxWidth(460)
 		}
 	})
 }
@@ -229,15 +229,15 @@ func (a *app) pointDetailModal(c *ui.Context) {
 	if tunnel == "" {
 		tunnel = "—"
 	}
-	ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+	ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 		dialogHeader(c, "连接详情", v.Name)
 		ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).ScrollbarInsets(6, 2, 6, 0).Children(func() {
 			ui.Column(c).Gap(8).Children(func() {
 				if v.Error != "" {
-					ui.Text(c, v.Error).FontSize(12).TextColor(t.Danger).Wrap()
+					ui.Text(c, v.Error).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 				}
 				pointAlerts(c, v)
-				ui.Row(c).GapX(18).GapY(6).Wrap().Children(func() {
+				ui.Row(c).GapX(16).GapY(4).Wrap().Children(func() {
 					meta(c, t, "名称", v.Name)
 					meta(c, t, "地址", addrOf(v))
 					meta(c, t, "状态", state)
@@ -254,7 +254,7 @@ func (a *app) pointDetailModal(c *ui.Context) {
 		})
 		dialogFooter(c, func() {
 			ui.Row(c).Grow(1)
-			if ui.Button(c, "关闭").Label("关闭连接详情").FontSize(11).Clicked() {
+			if ui.Button(c, "关闭").Label("关闭连接详情").FontSize(fontSizeMeta).Clicked() {
 				a.pointDetailOpen = false
 			}
 		})
@@ -286,7 +286,7 @@ func pointLatencyLabel(v vpn.View) string {
 
 func (a *app) pointCard(c *ui.Context, v vpn.View) {
 	t := c.Theme()
-	card := ui.Column(c).Key("point:"+v.ID).Padding(10, 14).Gap(5).Radius(8)
+	card := ui.Column(c).Key("point:"+v.ID).Padding(12, 16).Gap(4).Radius(radiusCard)
 	if v.State == vpn.StateOnline {
 		// 当前会话用 3px 左侧内描边标出，保持克制。
 		card = card.BorderWidth(0, 0, 0, 3).BorderColor(t.Success)
@@ -313,7 +313,7 @@ func (a *app) pointCardRow(c *ui.Context, v vpn.View) {
 		}
 	}
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Padding(4, 6).Radius(8).
+		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Padding(4, 8).Radius(radiusControl).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).
 			Label("打开连接详情 " + v.Name).Tooltip("连接详情")
 		if open.Pressed() {
@@ -322,9 +322,9 @@ func (a *app) pointCardRow(c *ui.Context, v vpn.View) {
 			open = open.Background(t.SurfaceHover)
 		}
 		open.Children(func() {
-			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, v.Name).FontSize(14).Bold().Ellipsis("…").Tooltip(v.Name)
-				ui.Text(c, addr).Font("monospace").FontSize(12).
+			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+				ui.Text(c, v.Name).FontSize(fontSizeSection).Bold().Ellipsis("…").Tooltip(v.Name)
+				ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).
 					TextColor(t.TextMuted).Ellipsis("…").Tooltip(addr)
 			})
 		})
@@ -360,7 +360,7 @@ func (a *app) pointMoreMenu(c *ui.Context, v vpn.View) {
 		if m.Item("复制地址").Chosen() {
 			a.copyText(addr)
 		}
-	}).Label("更多操作 " + v.Name).Tooltip("更多操作").FontSize(12)
+	}).Label("更多操作 " + v.Name).Tooltip("更多操作").FontSize(fontSizeMeta)
 }
 
 func (a *app) pointEvidence(c *ui.Context, v vpn.View) {
@@ -373,7 +373,7 @@ func (a *app) pointEvidence(c *ui.Context, v vpn.View) {
 	if proxy == "" {
 		proxy = "—"
 	}
-	ui.Row(c).GapX(14).GapY(4).Wrap().Padding(2, 0).Children(func() {
+	ui.Row(c).GapX(16).GapY(4).Wrap().Padding(2, 0).Children(func() {
 		meta(c, t, "隧道地址", tunnel)
 		meta(c, t, "接入点代理", proxy)
 		meta(c, t, "拨号延迟", pointLatencyLabel(v))
@@ -383,7 +383,7 @@ func (a *app) pointEvidence(c *ui.Context, v vpn.View) {
 func (a *app) pointCardNotice(c *ui.Context, v vpn.View) {
 	t := c.Theme()
 	if v.State == vpn.StateError && v.Error != "" {
-		ui.Text(c, v.Error).FontSize(12).TextColor(t.Danger).Ellipsis("…").Tooltip(v.Error)
+		ui.Text(c, v.Error).FontSize(fontSizeMeta).TextColor(t.Danger).Ellipsis("…").Tooltip(v.Error)
 	} else if v.State == vpn.StateOnline {
 		switch {
 		case v.MonitorOn && v.Alive == "无法确认":
@@ -391,9 +391,9 @@ func (a *app) pointCardNotice(c *ui.Context, v vpn.View) {
 			if v.AliveErr != "" {
 				message += " · " + v.AliveErr
 			}
-			ui.Text(c, message).FontSize(12).TextColor(t.Warning).Ellipsis("…").Tooltip(message)
+			ui.Text(c, message).FontSize(fontSizeMeta).TextColor(t.Warning).Ellipsis("…").Tooltip(message)
 		case pointNeedsAttention(v):
-			ui.Text(c, "连接异常 · 打开连接详情").FontSize(12).TextColor(t.Warning)
+			ui.Text(c, "连接异常 · 打开连接详情").FontSize(fontSizeMeta).TextColor(t.Warning)
 		}
 	}
 }
@@ -407,9 +407,9 @@ func (a *app) pointHeading(c *ui.Context, v vpn.View) {
 		}
 	}
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, v.Name).FontSize(14).Bold().Ellipsis("…").Tooltip(v.Name)
-			ui.Text(c, addr).Font("monospace").FontSize(12).
+		ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+			ui.Text(c, v.Name).FontSize(fontSizeSection).Bold().Ellipsis("…").Tooltip(v.Name)
+			ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).
 				TextColor(t.TextMuted).Ellipsis("…").Tooltip(addr)
 		})
 		if v.RetryPending {
@@ -420,7 +420,7 @@ func (a *app) pointHeading(c *ui.Context, v vpn.View) {
 		a.pointAction(c, v)
 	})
 	if v.State == vpn.StateError && v.Error != "" {
-		ui.Text(c, v.Error).FontSize(12).TextColor(t.Danger).Ellipsis("…").Tooltip(v.Error)
+		ui.Text(c, v.Error).FontSize(fontSizeMeta).TextColor(t.Danger).Ellipsis("…").Tooltip(v.Error)
 	} else if v.State == vpn.StateOnline {
 		switch {
 		case v.MonitorOn && v.Alive == "无法确认":
@@ -428,9 +428,9 @@ func (a *app) pointHeading(c *ui.Context, v vpn.View) {
 			if v.AliveErr != "" {
 				message += " · " + v.AliveErr
 			}
-			ui.Text(c, message).FontSize(12).TextColor(t.Warning).Ellipsis("…").Tooltip(message)
+			ui.Text(c, message).FontSize(fontSizeMeta).TextColor(t.Warning).Ellipsis("…").Tooltip(message)
 		case pointNeedsAttention(v):
-			ui.Text(c, "连接异常 · 点击卡片查看详情").FontSize(12).TextColor(t.Warning)
+			ui.Text(c, "连接异常 · 点击卡片查看详情").FontSize(fontSizeMeta).TextColor(t.Warning)
 		}
 	}
 }
@@ -456,19 +456,19 @@ func pointAlerts(c *ui.Context, v vpn.View) {
 		if v.TunnelErr != "" {
 			text += "：" + v.TunnelErr
 		}
-		ui.Text(c, text).FontSize(13).TextColor(colour).Wrap()
+		ui.Text(c, text).FontSize(fontSizeBody).TextColor(colour).Wrap()
 	}
 	if v.DNSProbe.State == "failed" {
-		ui.Text(c, healthProbeText("DNS", v.DNSProbe)).FontSize(12).TextColor(t.Warning).Wrap()
+		ui.Text(c, healthProbeText("DNS", v.DNSProbe)).FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 	}
 	if v.TCPProbe.State == "failed" {
-		ui.Text(c, healthProbeText("TCP", v.TCPProbe)).FontSize(12).TextColor(t.Warning).Wrap()
+		ui.Text(c, healthProbeText("TCP", v.TCPProbe)).FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 	}
 }
 
 func (a *app) pointFacts(c *ui.Context, v vpn.View) {
 	t := c.Theme()
-	ui.Row(c).GapX(14).GapY(4).Wrap().Children(func() {
+	ui.Row(c).GapX(16).GapY(4).Wrap().Children(func() {
 		if v.ClientIP != "" {
 			meta(c, t, "隧道 IP", v.ClientIP)
 		}
@@ -501,20 +501,20 @@ func (a *app) pointFacts(c *ui.Context, v vpn.View) {
 			case "无法确认":
 				tone = t.Warning
 			}
-			ui.Text(c, "会话监测："+state).FontSize(12).TextColor(tone).Tooltip(v.AliveErr)
+			ui.Text(c, "会话监测："+state).FontSize(fontSizeMeta).TextColor(tone).Tooltip(v.AliveErr)
 		}
 		for _, probe := range []struct {
 			kind   string
 			result vpn.ProbeResult
 		}{{"DNS", v.DNSProbe}, {"TCP", v.TCPProbe}} {
 			if probe.result.State != "failed" {
-				ui.Text(c, healthProbeText(probe.kind, probe.result)).FontSize(12).TextColor(t.TextMuted).Wrap()
+				ui.Text(c, healthProbeText(probe.kind, probe.result)).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 			}
 		}
 	})
 	if summary := vpn.NodeSummary(v); len(summary) > 0 {
 		line := "节点组 " + strings.Join(summary, " · ")
-		ui.Text(c, line).FontSize(12).TextColor(t.TextMuted).Ellipsis("…").Tooltip(line)
+		ui.Text(c, line).FontSize(fontSizeMeta).TextColor(t.TextMuted).Ellipsis("…").Tooltip(line)
 	}
 }
 
@@ -534,30 +534,30 @@ func (a *app) disconnectPoint(id string) {
 func (a *app) pointAction(c *ui.Context, v vpn.View) {
 	switch v.State {
 	case vpn.StateOnline:
-		if ui.PrimaryButton(c, "代理浏览器").Label("代理浏览器 " + v.Name).FontSize(12).Clicked() {
+		if ui.PrimaryButton(c, "代理浏览器").Label("代理浏览器 " + v.Name).FontSize(fontSizeMeta).Clicked() {
 			if err := openProxyBrowser(a.proxyFor(v.ID), "about:blank"); err != nil {
 				a.setToast(err.Error())
 			}
 		}
-		if ui.Button(c, "断开").Label("断开 " + v.Name).FontSize(12).Clicked() {
+		if ui.Button(c, "断开").Label("断开 " + v.Name).FontSize(fontSizeMeta).Clicked() {
 			a.disconnectPoint(v.ID)
 		}
 	case vpn.StateConnecting:
-		if ui.Button(c, "取消").Label("取消 " + v.Name).FontSize(12).Clicked() {
+		if ui.Button(c, "取消").Label("取消 " + v.Name).FontSize(fontSizeMeta).Clicked() {
 			go func() { _ = a.mgr.DisconnectAt(v.ID, v.Generation) }()
 		}
 	default:
 		label := "登录"
 		if v.RetryPending {
 			label = "立即重连"
-			if ui.Button(c, "取消重连").Label("取消重连 " + v.Name).FontSize(12).Clicked() {
+			if ui.Button(c, "取消重连").Label("取消重连 " + v.Name).FontSize(fontSizeMeta).Clicked() {
 				go func() { _ = a.mgr.DisconnectAt(v.ID, v.Generation) }()
 			}
 		}
 		// One button, and the configured auth mode decides what it does:
 		// password logs in by itself, WeCom opens the QR popup, single
 		// sign-on needs the browser.
-		if ui.PrimaryButton(c, label).Label(label + " " + v.Name).FontSize(12).Clicked() {
+		if ui.PrimaryButton(c, label).Label(label + " " + v.Name).FontSize(fontSizeMeta).Clicked() {
 			a.appLogf("登录点击：%s（%s）", v.Name, v.ID)
 			_ = a.mgr.ConnectAt(v.ID, v.Generation)
 		}

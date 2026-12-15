@@ -6,8 +6,8 @@ import "github.com/egoist/mygo/ui"
 // （经典蓝白 / 极客森绿 / 柔和紫灰）。每套色系各带浅色与深色两版，
 // 组合在启动时一次建好，运行时只换指针，不重建主题。
 //
-// 布局参数与色系无关，三套一致：圆角 8（色块、芯片）与 12（面板、卡片），
-// 间距 4–12，字号 11–15（详见 view.go 的样式基准）。
+// 布局参数与色系无关，三套一致：圆角 8（控件与色块）与 12（面板与卡片）、
+// 999 胶囊，间距 4/8/12/16，字号 6 档 12–20（详见 view.go 的样式基准）。
 
 const (
 	themeBlue   = "blue"
@@ -196,7 +196,7 @@ func newAppTheme(name string, dark bool) *ui.Theme {
 		t = ui.DarkTheme()
 	}
 	p := palettes(name, dark)
-	t.Radius = 14
+	t.Radius = radiusControl
 	t.Spacing = 4
 	t.FontSize = 13
 	t.Background = p.background

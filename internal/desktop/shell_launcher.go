@@ -100,9 +100,9 @@ func quickLaunch(c *ui.Context, tiles []quickTile) {
 		return
 	}
 	t := c.Theme()
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Text(c, "常用入口").FontSize(13).Bold().TextColor(t.Text)
-		ui.Row(c).GapX(8).GapY(6).Wrap().Children(func() {
+	ui.Column(c).Gap(8).Children(func() {
+		ui.Text(c, "常用入口").FontSize(fontSizeBody).Bold().TextColor(t.Text)
+		ui.Row(c).GapX(8).GapY(8).Wrap().Children(func() {
 			for _, tile := range tiles {
 				quickEntry(c, tile)
 			}
@@ -112,18 +112,18 @@ func quickLaunch(c *ui.Context, tiles []quickTile) {
 
 func quickEntry(c *ui.Context, tile quickTile) {
 	t := c.Theme()
-	ui.Row(c).Width(248).Radius(8).Background(t.Surface).Border(1, t.Border).
+	ui.Row(c).Width(248).Radius(radiusCard).Background(t.Surface).Border(1, hairline(t)).
 		AlignItems(ui.Center).Children(func() {
-		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Padding(8, 10).Gap(8).
-			Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Padding(8, 12).Gap(8).
+			Radius(radiusControl).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 			Label("打开常用入口 " + tile.label).Tooltip(tile.label)
 		if open.Hovered() || open.Pressed() {
 			open.Background(t.SurfaceHover)
 		}
 		open.Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, tile.label).FontSize(13).Bold().Ellipsis("…")
-				ui.Text(c, tile.hint).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
+			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+				ui.Text(c, tile.label).FontSize(fontSizeBody).Bold().Ellipsis("…")
+				ui.Text(c, tile.hint).FontSize(fontSizeMeta).TextColor(t.TextMuted).Ellipsis("…")
 			})
 			color := t.TextMuted
 			if tile.status == vpn.StateOnline.Label() || tile.status == "运行中" {
@@ -136,7 +136,7 @@ func quickEntry(c *ui.Context, tile quickTile) {
 		}
 		if action := tile.action; action.run != nil {
 			ui.Row(c).Padding(0, 8, 0, 0).Children(func() {
-				if ui.Button(c, action.label).Label("常用入口：" + action.label + " " + tile.label).FontSize(12).Clicked() {
+				if ui.Button(c, action.label).Label("常用入口：" + action.label + " " + tile.label).FontSize(fontSizeMeta).Clicked() {
 					action.run()
 				}
 			})
@@ -161,11 +161,11 @@ func useProtocolGroups(views []vpn.View) bool {
 // pointsPanel 是一块发丝分隔的列表面板。
 func (a *app) pointsPanel(c *ui.Context, views []vpn.View) {
 	t := c.Theme()
-	panel := ui.Column(c).Radius(8).Background(t.Surface).Border(1, t.Border)
+	panel := ui.Column(c).Radius(radiusCard).Background(t.Surface).Border(1, hairline(t))
 	panel.Children(func() {
 		for i, v := range views {
 			if i > 0 {
-				ui.Divider(c)
+				divider(c)
 			}
 			a.pointCard(c, v)
 		}
@@ -181,7 +181,7 @@ func (a *app) groupedPoints(c *ui.Context, views []vpn.View) {
 		count++
 	}
 	if count > 0 {
-		ui.Text(c, "已置顶").FontSize(12).Bold().TextColor(c.Theme().TextMuted)
+		ui.Text(c, "已置顶").FontSize(fontSizeMeta).Bold().TextColor(c.Theme().TextMuted)
 		a.pointsPanel(c, views[:count])
 		views = views[count:]
 		if len(views) == 0 {
@@ -209,8 +209,8 @@ func (a *app) groupedPoints(c *ui.Context, views []vpn.View) {
 			label = protocolLabel(proto)
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 2).Children(func() {
-			ui.Text(c, label).FontSize(12).Bold().TextColor(t.TextMuted)
-			ui.Text(c, fmt.Sprintf("%d 个", len(group))).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, label).FontSize(fontSizeMeta).Bold().TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("%d 个", len(group))).FontSize(fontSizeMeta).Font("monospace").TextColor(t.TextMuted)
 		})
 		a.pointsPanel(c, group)
 	}
@@ -226,10 +226,10 @@ func (a *app) envStrip(c *ui.Context) {
 			running++
 		}
 	}
-	ui.Divider(c)
-	ui.Row(c).AlignItems(ui.Center).Gap(14).Padding(2, 4).Children(func() {
+	divider(c)
+	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(2, 4).Children(func() {
 		ui.Row(c).Grow(1)
-		ui.Text(c, fmt.Sprintf("本机项目 %d 个运行中", running)).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, fmt.Sprintf("本机项目 %d 个运行中", running)).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 	})
 }
 
@@ -261,30 +261,30 @@ func (a *app) pointsSummaryBar(c *ui.Context) {
 	}
 	agg := a.mgr.Aggregate()
 	listening := agg.Running && agg.Addr != ""
-	ui.Row(c).AlignItems(ui.Center).Gap(10).Padding(8, 12).Radius(8).
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(8, 12).Radius(radiusCard).
 		Background(t.Surface).Border(1, hairline(t)).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {
 			ui.Row(c).Size(7, 7).Radius(3.5).Background(tone)
-			ui.Text(c, status).FontSize(12).Bold().Ellipsis("…").Tooltip(status)
+			ui.Text(c, status).FontSize(fontSizeMeta).Bold().Ellipsis("…").Tooltip(status)
 		})
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, "统一入口").FontSize(12).Bold()
+			ui.Text(c, "统一入口").FontSize(fontSizeMeta).Bold()
 			switch {
 			case listening:
 				addr := "socks5://" + displayAddr(agg.Addr)
-				ui.Text(c, addr).Font("monospace").FontSize(12).TextColor(t.TextMuted).
+				ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted).
 					Ellipsis("…").Tooltip(addr)
 				iconButton(c, copyIcon, "复制统一入口地址", func() { a.copyText(addr) })
 			case !a.cfg.Settings.AggregateEnabled:
-				ui.Text(c, "已关闭").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, "已关闭").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 			case agg.Error != "":
-				ui.Text(c, "监听失败").FontSize(12).TextColor(t.Danger).Tooltip(agg.Error)
+				ui.Text(c, "监听失败").FontSize(fontSizeMeta).TextColor(t.Danger).Tooltip(agg.Error)
 			default:
-				ui.Text(c, "未启动").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, "未启动").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 			}
 		})
 		ui.Row(c).Grow(1)
-		ui.Text(c, "接管方式").FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, "接管方式").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		a.captureChip(c)
 	})
 }
@@ -327,13 +327,13 @@ func (a *app) launcherBody(c *ui.Context) {
 			a.pointsSummaryBar(c)
 			pageBar(c, "", fmt.Sprintf("%d 个", len(views)), func() {
 				if len(views) > 0 {
-					if ui.Button(c, "全部登录").Label("全部接入点重新登录").FontSize(12).Clicked() {
+					if ui.Button(c, "全部登录").Label("全部接入点重新登录").FontSize(fontSizeMeta).Clicked() {
 						a.mgr.ConnectAll(false)
 					}
 				}
 			})
 			ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
-				ui.Column(c).Padding(0, 10, 0, 4).Gap(10).Children(func() {
+				ui.Column(c).Padding(0, 12, 0, 4).Gap(12).Children(func() {
 					a.libraryNotice(c)
 					quickLaunch(c, a.quickTiles())
 					if len(views) == 0 {

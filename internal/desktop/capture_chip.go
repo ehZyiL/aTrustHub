@@ -80,7 +80,7 @@ func (a *app) captureChip(c *ui.Context) {
 	t := c.Theme()
 	// 下拉里每一行都用这一个样式：选项和底部入口是同类，入口不是按钮。
 	row := func(label string, onClick func(), children func()) {
-		item := ui.ButtonBase(c).Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).Label(label)
+		item := ui.ButtonBase(c).Padding(4, 8).Radius(radiusControl).Gap(8).AlignItems(ui.Center).Label(label)
 		if item.Hovered() {
 			item = item.Background(t.SurfaceHover)
 		}
@@ -95,7 +95,7 @@ func (a *app) captureChip(c *ui.Context) {
 	online, _, _ := a.mgr.Counts()
 	dot := captureChipDotColor(t, online)
 	mode, chipText := a.captureChipStatus()
-	chip := ui.ButtonBase(c).Padding(5, 9).Radius(6).Background(t.Surface).
+	chip := ui.ButtonBase(c).Padding(4, 8).Radius(radiusControl).Background(t.Surface).
 		Border(1, t.Border).AlignItems(ui.Center).Gap(6).
 		Tooltip("切换接管方式").
 		Label("切换接管方式，当前：" + chipText)
@@ -107,8 +107,8 @@ func (a *app) captureChip(c *ui.Context) {
 	}
 	chip.Children(func() {
 		ui.Row(c).Size(6, 6).Radius(3).Background(dot)
-		ui.Text(c, chipText).FontSize(12).TextColor(t.Text)
-		ui.Text(c, "▾").FontSize(10).TextColor(t.TextMuted)
+		ui.Text(c, chipText).FontSize(fontSizeMeta).TextColor(t.Text)
+		ui.Icon(c, chevronDownIcon).Size(16, 16).TextColor(t.TextMuted)
 	})
 	if chip.Clicked() {
 		a.captureMenuOpen = !a.captureMenuOpen
@@ -119,8 +119,8 @@ func (a *app) captureChip(c *ui.Context) {
 		a.invalidate()
 	}
 	ui.Popover(c, chip, &a.captureMenuOpen, func() {
-		panel := ui.Column(c).Width(200).Padding(5).Gap(1).Radius(12).
-			Background(t.Surface).Border(1, t.Border).
+		panel := ui.Column(c).Width(200).Padding(4).Gap(4).Radius(radiusCard).
+			Background(t.Surface).Border(1, hairline(t)).
 			Shadow(0, 8, 24, 0, cardShadow(t))
 		panel.Children(func() {
 			for _, label := range a.captureModes() {
@@ -131,21 +131,21 @@ func (a *app) captureChip(c *ui.Context) {
 					a.invalidate()
 				}, func() {
 					if option == mode {
-						ui.Text(c, "✓").FontSize(11).TextColor(t.Accent)
+						ui.Icon(c, checkIcon).Size(16, 16).TextColor(t.Accent)
 					} else {
-						ui.Row(c).Width(11)
+						ui.Row(c).Width(16)
 					}
-					ui.Text(c, captureChipLabel(option)).FontSize(11)
+					ui.Text(c, captureChipLabel(option)).FontSize(fontSizeMeta)
 				})
 			}
-			ui.Divider(c)
+			divider(c)
 			row(captureSettingsEntry, func() {
 				a.captureMenuOpen = false
 				a.openSettingsAt(settingNetwork)
 			}, func() {
 				// 左边留出与勾选列同宽的空位，文字才能与上面几行对齐。
-				ui.Row(c).Width(11)
-				ui.Text(c, captureSettingsEntry).FontSize(11)
+				ui.Row(c).Width(16)
+				ui.Text(c, captureSettingsEntry).FontSize(fontSizeMeta)
 			})
 		})
 	})

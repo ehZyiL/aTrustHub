@@ -4,19 +4,28 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// logIcon is a small document-with-lines glyph for the TUN log button.
-// copyIcon is two overlapping sheets, for "copy this address".
-var copyIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>`))
-
-// refreshIcon is the two-arrow refresh glyph used by aTrust's own console, for
-// "check this session again".
-var refreshIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 1024 1024" fill="currentColor"><path d="M168 504.2c1-43.7 10-86.1 26.9-126 17.3-41 42.1-77.7 73.7-109.4S337 212.3 378 195c42.4-17.9 87.4-27 133.9-27s91.5 9.1 133.8 27c40.9 17.3 77.7 42.1 109.3 73.8 9.9 9.9 19.2 20.4 27.8 31.4l-60.2 47c-5.3 4.1-3.5 12.5 3 14.1l175.7 43c5 1.2 9.9-2.6 9.9-7.7l0.8-180.9c0-6.7-7.7-10.5-12.9-6.3l-56.4 44.1C765.8 155.1 646.2 92 511.8 92 282.7 92 96.3 275.6 92 503.8c-0.1 4.5 3.5 8.2 8 8.2h60c4.4 0 7.9-3.5 8-7.8z m756 7.8h-60c-4.4 0-7.9 3.5-8 7.8-1 43.7-10 86.1-26.9 126-17.3 41-42.1 77.8-73.7 109.4S687 811.7 646 829c-42.4 17.9-87.4 27-133.9 27s-91.5-9.1-133.9-27c-40.9-17.3-77.7-42.1-109.3-73.8-9.9-9.9-19.2-20.4-27.8-31.4l60.2-47c5.3-4.1 3.5-12.5-3-14.1l-175.7-43c-5-1.2-9.9 2.6-9.9 7.7l-0.7 181c0 6.7 7.7 10.5 12.9 6.3l56.4-44.1C258.2 868.9 377.8 932 512.2 932c229.2 0 415.5-183.7 419.8-411.8 0.1-4.5-3.5-8.2-8-8.2z"/></svg>`))
+// 图标统一为线性风格：24×24 viewBox、无填充、currentColor 描边、1.5 线宽、
+// 圆角线帽与拐角。所有图标集中在这里维护，视图不再各自写 SVG 或文本字形。
+var (
+	// copyIcon is two overlapping sheets, for "copy this address".
+	copyIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>`))
+	// refreshIcon is the two-arrow refresh glyph for "check this session again".
+	refreshIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></svg>`))
+	// logIcon is a small document-with-lines glyph for the TUN log button.
+	logIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h8"/></svg>`))
+	// gearIcon 是设置入口的齿轮。
+	gearIcon         = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.11a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.11a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.11a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.11a1.7 1.7 0 0 0-1.56 1z"/></svg>`))
+	chevronDownIcon  = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`))
+	chevronRightIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>`))
+	checkIcon        = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>`))
+	plusIcon         = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>`))
+)
 
 // iconButton draws a small clickable glyph, the same shape as the TUN log
 // button, so one-row actions do not take a full button's width.
 func iconButton(c *ui.Context, icon *ui.SVG, tooltip string, onClick func()) {
 	t := c.Theme()
-	btn := ui.ButtonBase(c).Size(32, 32).Radius(8).AlignItems(ui.Center).
+	btn := ui.ButtonBase(c).Size(32, 32).Radius(radiusControl).AlignItems(ui.Center).
 		Label(tooltip).Tooltip(tooltip).Cursor(ui.CursorPointer)
 	if btn.Pressed() {
 		btn = btn.Background(t.SurfacePressed)
@@ -31,16 +40,12 @@ func iconButton(c *ui.Context, icon *ui.SVG, tooltip string, onClick func()) {
 	}
 }
 
-var logIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h8"/></svg>`))
-
 // groupBar 画分组头共用的那一行：折叠箭头、可选状态灯、名称、可选状态文字、
 // 计数和右侧动作。资源分组与本机项目分组都用它，两处形状不会走样。
 func groupBar(c *ui.Context, collapsed bool, dot ui.Color, name, status, count string, onToggle func(), trailing func()) {
 	t := c.Theme()
-	arrow := "▾"
 	label := "折叠 " + name
 	if collapsed {
-		arrow = "▸"
 		label = "展开 " + name
 	}
 	bar := ui.ButtonBase(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).
@@ -51,16 +56,20 @@ func groupBar(c *ui.Context, collapsed bool, dot ui.Color, name, status, count s
 		bar = bar.Background(t.SurfaceHover)
 	}
 	bar.Children(func() {
-		ui.Text(c, arrow).FontSize(11).TextColor(t.TextMuted)
+		if collapsed {
+			ui.Icon(c, chevronRightIcon).Size(16, 16).TextColor(t.TextMuted)
+		} else {
+			ui.Icon(c, chevronDownIcon).Size(16, 16).TextColor(t.TextMuted)
+		}
 		if dot != ui.Transparent {
 			ui.Row(c).Size(6, 6).Radius(3).Background(dot)
 		}
-		ui.Text(c, name).FontSize(13).Bold().MinWidth(0).Shrink(1).Ellipsis("…")
+		ui.Text(c, name).FontSize(fontSizeBody).Bold().MinWidth(0).Shrink(1).Ellipsis("…")
 		if status != "" {
-			ui.Text(c, status).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, status).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		}
 		ui.Row(c).Grow(1)
-		ui.Text(c, count).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, count).FontSize(fontSizeMeta).Font("monospace").TextColor(t.TextMuted)
 		if trailing != nil {
 			trailing()
 		}
@@ -72,9 +81,9 @@ func groupBar(c *ui.Context, collapsed bool, dot ui.Color, name, status, count s
 
 // appMark 画资源行首的字母色块：浅底 + 细描边 + 同色字母，比实心色块安静。
 func appMark(c *ui.Context, t *ui.Theme, name string) {
-	ui.Row(c).Size(28, 28).Radius(9).Background(t.Surface).Border(1, t.Border).
+	ui.Row(c).Size(28, 28).Radius(radiusControl).Background(t.Surface).Border(1, hairline(t)).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Text(c, firstRune(name)).FontSize(13).Bold().
+		ui.Text(c, firstRune(name)).FontSize(fontSizeBody).Bold().
 			TextColor(glyphColor(t, name))
 	})
 }
@@ -90,12 +99,12 @@ func firstRune(s string) string {
 // 与主操作。四个页面都用它，操作位置因此一致。
 func pageBar(c *ui.Context, title, count string, trailing func()) {
 	t := c.Theme()
-	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 		if title != "" {
-			ui.Text(c, title).FontSize(17).Bold()
+			ui.Text(c, title).FontSize(fontSizeLead).Bold()
 		}
 		if count != "" {
-			ui.Text(c, count).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, count).FontSize(fontSizeMeta).Font("monospace").TextColor(t.TextMuted)
 		}
 		ui.Row(c).Grow(1)
 		if trailing != nil {
@@ -109,9 +118,9 @@ func pageBar(c *ui.Context, title, count string, trailing func()) {
 func noResults(c *ui.Context, title, hint string) {
 	t := c.Theme()
 	ui.Column(c).Padding(24).Gap(4).Center().Children(func() {
-		ui.Text(c, title).FontSize(13).Bold()
+		ui.Text(c, title).FontSize(fontSizeBody).Bold()
 		if hint != "" {
-			ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted).
+			ui.Text(c, hint).FontSize(fontSizeMeta).TextColor(t.TextMuted).
 				Wrap().MaxWidth(460)
 		}
 	})
@@ -120,10 +129,10 @@ func noResults(c *ui.Context, title, hint string) {
 // metaCopy draws "key value" with the copy glyph right next to the value: a
 // loose row gap left the icon floating far from what it copies.
 func metaCopy(c *ui.Context, t *ui.Theme, key, value, tooltip string, onClick func()) {
-	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, key).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, value).FontSize(11).Font("monospace").TextColor(t.Text)
-		btn := ui.ButtonBase(c).Padding(3).Radius(8).AlignItems(ui.Center).
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, key).FontSize(fontSizeMeta).TextColor(t.TextMuted)
+		ui.Text(c, value).FontSize(fontSizeMeta).Font("monospace").TextColor(t.Text)
+		btn := ui.ButtonBase(c).Padding(4).Radius(radiusControl).AlignItems(ui.Center).
 			Label(tooltip).Tooltip(tooltip).Cursor(ui.CursorPointer)
 		if btn.Pressed() {
 			btn = btn.Background(t.SurfacePressed)
@@ -131,7 +140,7 @@ func metaCopy(c *ui.Context, t *ui.Theme, key, value, tooltip string, onClick fu
 			btn = btn.Background(t.SurfaceHover)
 		}
 		btn.Children(func() {
-			ui.Icon(c, copyIcon).Size(13, 13)
+			ui.Icon(c, copyIcon).Size(16, 16)
 		})
 		if btn.Clicked() && onClick != nil {
 			onClick()
@@ -140,9 +149,9 @@ func metaCopy(c *ui.Context, t *ui.Theme, key, value, tooltip string, onClick fu
 }
 
 func meta(c *ui.Context, t *ui.Theme, key, value string) {
-	ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, key).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, value).FontSize(11).Font("monospace").TextColor(t.Text)
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, key).FontSize(fontSizeMeta).TextColor(t.TextMuted)
+		ui.Text(c, value).FontSize(fontSizeMeta).Font("monospace").TextColor(t.Text)
 	})
 }
 
@@ -159,19 +168,19 @@ const (
 // 所有弹窗都从这里开始，字号、间距和分隔线才不会各写一套。
 func dialogHeader(c *ui.Context, title, subtitle string) {
 	t := c.Theme()
-	ui.Column(c).Gap(3).Children(func() {
-		ui.Text(c, title).FontSize(15).Bold()
+	ui.Column(c).Gap(4).Children(func() {
+		ui.Text(c, title).FontSize(fontSizeTitle).Bold()
 		if subtitle != "" {
-			ui.Text(c, subtitle).FontSize(11).TextColor(t.TextMuted).Wrap()
+			ui.Text(c, subtitle).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		}
 	})
-	ui.Divider(c)
+	divider(c)
 }
 
 // dialogFooter 是弹窗底部动作区：分隔线 + 一行按钮，左侧留给删除之类的
 // 次要动作，右侧放取消与确认。
 func dialogFooter(c *ui.Context, fn func()) {
-	ui.Divider(c)
+	divider(c)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(fn)
 }
 

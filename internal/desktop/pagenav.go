@@ -55,14 +55,14 @@ func (a *app) pageNav(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	track := ui.Row(c).Padding(3).Radius(8).Background(t.SurfaceHover).
-		Border(1, t.Border).Gap(2).Label("页面导航")
+	track := ui.Row(c).Padding(4).Radius(radiusControl).Background(t.SurfaceHover).
+		Border(1, t.Border).Gap(4).Label("页面导航")
 	track.Children(func() {
 		for _, ref := range pages {
 			page := ref.Tab
 			label := ref.Label
 			active := !a.settings.open && a.tab == page
-			seg := ui.ButtonBase(c).Padding(5, 9).Radius(6).Label(label).Cursor(ui.CursorPointer)
+			seg := ui.ButtonBase(c).Padding(4, 8).Radius(radiusControl).Label(label).Cursor(ui.CursorPointer)
 			if seg.Pressed() {
 				seg = seg.Background(t.SurfacePressed)
 			} else if seg.Hovered() {
@@ -76,7 +76,7 @@ func (a *app) pageNav(c *ui.Context) {
 				if active {
 					colour = t.Text
 				}
-				ui.Text(c, label).FontSize(12).TextColor(colour)
+				ui.Text(c, label).FontSize(fontSizeMeta).TextColor(colour)
 			})
 			if seg.Clicked() {
 				a.goTab(page)

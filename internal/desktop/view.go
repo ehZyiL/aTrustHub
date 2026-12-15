@@ -21,13 +21,13 @@ func (a *app) describeProgress() string {
 // the access points and their log.
 // ---- 样式基准 ----
 //
-// 字号：11 是列表与元信息的默认档（用得最多），12 是说明文字，13 是正文与
-// 关键值，14 分组标题，15 弹窗标题与区块标题，17 页面标题；18/22 仅用于品牌名
-// 和个别强调。档位没有抽成常量，改动时按这层意思选，不要随手加新档。
-// 圆角只有四档：3/4 圆点、8 色块与芯片、12 面板与卡片、999 胶囊。
-// 按钮：列表、卡片、弹窗内的动作 11；页面工具栏 13。
-// 边框：面板一律 1px t.Border，面板内部靠 ui.Divider 分隔，不叠两层边框。
-// 间距：窗口内边距 16；页面块间 10~12；卡片 14；列表行 10×12；弹窗内容 10。
+// 字号只有 6 档（style.go 常量）：12 元信息/计数/辅助说明，13 正文与关键值，
+// 14 分组/小节标题，15 区块与弹窗标题/品牌名，18 强调数字与页面标题，20 页面主标题。
+// 圆角四档：8 控件与色块、12 卡片与面板、999 胶囊、圆点用尺寸的一半。
+// 边框：t.Border 只给控件描边（按钮、芯片、输入框、可选中控件）；面板、卡片、
+// 空态容器与装饰色块用 hairline(t)；面板内部与区块分隔用 divider(c) 发丝线。
+// 间距：主尺度 4/8/12/16（图标与文字之间可留 6 作光学微调，2 仅用于极小内边距）；
+// 窗口内边距 16，页面块间 12，卡片 12×16，弹窗内容 12。
 // 滚动区：ScrollbarInsets(8,6,8,4)（弹窗正文用 6）；滑块 8 DIP、悬停才显示。
 // 弹窗：dialogHeader + dialogFooter + 三档宽度（dialogWidth 按窗口收窄），
 // 正文高度用 dialogBodyMaxHeight 兜底。
@@ -57,7 +57,7 @@ func (a *app) view(c *ui.Context) {
 		a.quitView(c)
 		return
 	}
-	root := ui.Column(c).Fill().Padding(16).Gap(10).Background(t.Background)
+	root := ui.Column(c).Fill().Padding(16).Gap(12).Background(t.Background)
 	a.cleanupRecoveryView(c)
 	if b := root.Bounds(); b.H > 0 {
 		a.windowH = b.H
@@ -77,11 +77,11 @@ func (a *app) view(c *ui.Context) {
 	}
 	root.Children(func() {
 		if a.desktopAuth != nil && a.desktopAuth.view.Load().pendingSave {
-			ui.Text(c, desktopCredentialWarning).FontSize(12).TextColor(t.TextMuted).Wrap()
+			ui.Text(c, desktopCredentialWarning).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		}
 		a.toolbar(c)
 		// 操作栏与内容之间一条发丝线。
-		ui.Divider(c)
+		divider(c)
 		if !a.settings.open {
 			a.lanShareStrip(c)
 		}
@@ -102,14 +102,14 @@ func (a *app) view(c *ui.Context) {
 	a.routesView(c)
 	if a.routeDetailOpen {
 		ui.Modal(c, &a.routeDetailOpen, func() {
-			ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(10).Children(func() {
+			ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(12).Children(func() {
 				dialogHeader(c, "连接路由详情", "这一条请求为什么选了这个出口")
 				ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).ScrollbarInsets(6, 2, 6, 0).Children(func() {
-					ui.Text(c, a.routeDetail).FontSize(13).Wrap()
+					ui.Text(c, a.routeDetail).FontSize(fontSizeBody).Wrap()
 				})
 				dialogFooter(c, func() {
 					ui.Row(c).Grow(1)
-					if ui.Button(c, "关闭详情").FontSize(11).Clicked() {
+					if ui.Button(c, "关闭详情").FontSize(fontSizeMeta).Clicked() {
 						a.routeDetailOpen = false
 					}
 				})
@@ -141,29 +141,31 @@ func (a *app) view(c *ui.Context) {
 
 func appTabLabel(n int) string {
 	if n > 0 {
-		return fmt.Sprintf("内网服务 %d", n)
+		return fmt.Sprintf("内网服务 %d 个", n)
 	}
 	return "内网服务"
 }
 
-// gearIcon 是设置入口的齿轮。
-var gearIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.11a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.11a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.11a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.11a1.7 1.7 0 0 0-1.56 1z"/></svg>`))
-
 // toolbar 是窗口顶部唯一的操作栏：品牌、页面导航、许可、设置与主操作全在一行。
 // 接管方式芯片移到了接入点页的状态摘要栏，顶栏不再重复同一个入口。
 func (a *app) toolbar(c *ui.Context) {
-	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 		if a.icon != nil {
 			ui.Image(c, a.icon).Size(24, 24)
 		}
 		// 顶栏一行要放品牌、三段导航、许可、设置与主按钮。窗口收到最小
 		// 宽度时，让品牌名先缩短，别把右侧按钮挤出可视区。
-		ui.Text(c, appName).FontSize(15).Bold().MinWidth(0).Shrink(1).Ellipsis("…")
+		ui.Text(c, appName).FontSize(fontSizeTitle).Bold().MinWidth(0).Shrink(1).Ellipsis("…")
 		ui.Row(c).Grow(1)
 		a.pageNav(c)
 		a.licenseChip(c)
 		iconButton(c, gearIcon, "设置", func() { a.openSettingsAt(a.settings.section) })
-		if ui.PrimaryButton(c, "＋ 接入点").Label("＋ 添加接入点").FontSize(12).Clicked() {
+		add := ui.PrimaryButton(c, "").Label("添加接入点").FontSize(fontSizeMeta).Gap(6)
+		add.Children(func() {
+			ui.Icon(c, plusIcon).Size(16, 16).TextColor(c.Theme().AccentText)
+			ui.Text(c, "接入点").FontSize(fontSizeMeta).TextColor(c.Theme().AccentText)
+		})
+		if add.Clicked() {
 			a.openNewEditor()
 		}
 	})

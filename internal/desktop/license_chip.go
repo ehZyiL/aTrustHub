@@ -95,7 +95,7 @@ func (a *app) licenseChip(c *ui.Context) {
 	case "bad":
 		dot = t.Danger
 	}
-	chip := ui.ButtonBase(c).Padding(5, 9).Radius(6).Background(t.Surface).
+	chip := ui.ButtonBase(c).Padding(4, 8).Radius(radiusControl).Background(t.Surface).
 		Border(1, t.Border).AlignItems(ui.Center).Gap(6).
 		Label(label).Tooltip(hint).Cursor(ui.CursorPointer)
 	if chip.Pressed() {
@@ -105,7 +105,7 @@ func (a *app) licenseChip(c *ui.Context) {
 	}
 	chip.Children(func() {
 		ui.Row(c).Size(6, 6).Radius(3).Background(dot)
-		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, label).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 	})
 	if chip.Clicked() {
 		a.openSettingsAt(settingGeneral)

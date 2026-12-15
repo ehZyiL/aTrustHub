@@ -30,7 +30,7 @@ func TestThemeRegistryCoversThreePalettes(t *testing.T) {
 			t.Errorf("%s 的深浅标记不对：light.Dark=%v dark.Dark=%v", name, light.Dark, dark.Dark)
 		}
 		// 布局参数与色系无关，三套必须一致。
-		if light.Radius != 14 || dark.Radius != 14 || light.Spacing != 4 || light.FontSize != 13 {
+		if light.Radius != radiusControl || dark.Radius != radiusControl || light.Spacing != 4 || light.FontSize != 13 {
 			t.Errorf("%s 的布局参数漂了：radius=%v spacing=%v font=%v",
 				name, light.Radius, light.Spacing, light.FontSize)
 		}

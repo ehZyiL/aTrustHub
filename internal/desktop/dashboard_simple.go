@@ -141,11 +141,11 @@ func (a *app) simpleHome(c *ui.Context, v vpn.View) {
 	t := c.Theme()
 	ui.Column(c).Grow(1).MinHeight(0).Gap(12).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "连接").FontSize(15).Bold()
-			ui.Text(c, "1 个接入点").FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, "连接").FontSize(fontSizeTitle).Bold()
+			ui.Text(c, "1 个接入点").FontSize(fontSizeMeta).Font("monospace").TextColor(t.TextMuted)
 		})
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
-			ui.Column(c).Padding(0, 10, 0, 0).Gap(14).Children(func() {
+			ui.Column(c).Padding(0, 12, 0, 0).Gap(12).Children(func() {
 				a.libraryNotice(c)
 				a.simpleHero(c, v)
 				a.simpleSites(c, v)
@@ -159,7 +159,7 @@ func (a *app) simpleHome(c *ui.Context, v vpn.View) {
 func (a *app) simpleEmpty(c *ui.Context) {
 	ui.Column(c).Grow(1).MinHeight(0).Gap(12).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "连接").FontSize(15).Bold()
+			ui.Text(c, "连接").FontSize(fontSizeTitle).Bold()
 		})
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(8, 6, 8, 4).Children(func() {
 			a.emptyState(c)
@@ -176,7 +176,7 @@ func (a *app) simpleHero(c *ui.Context, v vpn.View) {
 	if strings.TrimSpace(v.Name) != "" {
 		label += " " + v.Name
 	}
-	card := ui.Column(c).Padding(14).Gap(5).Radius(8).Background(t.Surface).
+	card := ui.Column(c).Padding(16).Gap(4).Radius(radiusCard).Background(t.Surface).
 		Border(1, t.Border).Focusable().Role(ui.RoleButton).Label(label).
 		Cursor(ui.CursorPointer)
 	if card.Pressed() {
@@ -192,7 +192,7 @@ func (a *app) simpleHero(c *ui.Context, v vpn.View) {
 	}
 	a.simpleCaptureSelector(c)
 	if mode := a.captureMode(); v.State == vpn.StateOnline && mode != captureOff && !a.tunPending.Load() {
-		ui.Text(c, mode+"生效中").FontSize(11).TextColor(t.Success)
+		ui.Text(c, mode+"生效中").FontSize(fontSizeMeta).TextColor(t.Success)
 	}
 }
 
@@ -201,14 +201,14 @@ func (a *app) simpleCaptureSelector(c *ui.Context) {
 	t := c.Theme()
 	cur := a.captureMode()
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(c, "网络接管").FontSize(11).Bold().TextColor(t.TextMuted)
-		seg := ui.Row(c).Padding(2).Radius(999).Background(t.SurfaceHover).
-			Border(1, t.Border).Gap(2)
+		ui.Text(c, "网络接管").FontSize(fontSizeMeta).Bold().TextColor(t.TextMuted)
+		seg := ui.Row(c).Padding(2).Radius(radiusPill).Background(t.SurfaceHover).
+			Border(1, t.Border).Gap(4)
 		seg.Children(func() {
 			for _, mode := range a.captureModes() {
 				it := mode
 				on := it == cur
-				item := ui.ButtonBase(c).Padding(3, 10).Radius(999).AlignItems(ui.Center).
+				item := ui.ButtonBase(c).Padding(4, 8).Radius(radiusPill).AlignItems(ui.Center).
 					Label(it).Cursor(ui.CursorPointer)
 				if item.Pressed() {
 					item = item.Background(t.SurfacePressed)
@@ -223,7 +223,7 @@ func (a *app) simpleCaptureSelector(c *ui.Context) {
 					if on {
 						col = t.Text
 					}
-					ui.Text(c, it).FontSize(11).TextColor(col)
+					ui.Text(c, it).FontSize(fontSizeMeta).TextColor(col)
 				})
 				if item.Clicked() {
 					a.applyCaptureMode(it)
@@ -239,25 +239,25 @@ func (a *app) simpleCaptureSelector(c *ui.Context) {
 func siteHeading(c *ui.Context, name string) {
 	t := c.Theme()
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, "打开内网网站").FontSize(14).Bold()
+		ui.Text(c, "打开内网网站").FontSize(fontSizeSection).Bold()
 		if name != "" {
-			ui.Text(c, name).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, name).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		}
-		ui.Text(c, "填个网址，用代理浏览器打开").FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, "填个网址，用代理浏览器打开").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 	})
 }
 
 // siteAddressField 是那个「填个网址」的输入框与按钮。它全程只有一份：
 // 输入框绑定 a.siteURL，多接入点时共用，不能每个接入点各画一个。
 func (a *app) siteAddressField(c *ui.Context, open func()) {
-	ui.Row(c).Gap(10).AlignItems(ui.End).Children(func() {
+	ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
 		ui.Field(c, "内网地址", func() {
 			e := ui.TextInput(c, &a.siteURL).Placeholder("oa.corp.example 或 10.x.x.x").Width(340)
 			if e.Submitted() {
 				open()
 			}
 		})
-		if ui.PrimaryButton(c, "用代理浏览器打开").FontSize(12).Clicked() {
+		if ui.PrimaryButton(c, "用代理浏览器打开").FontSize(fontSizeMeta).Clicked() {
 			open()
 		}
 	})
@@ -268,18 +268,18 @@ func (a *app) siteTiles(c *ui.Context, v vpn.View) {
 	t := c.Theme()
 	tiles := a.simpleSiteTiles(v)
 	if len(tiles) == 0 {
-		ui.Text(c, "登录之后，网关上能直接打开的内网网站会出现在这里。").FontSize(11).
+		ui.Text(c, "登录之后，网关上能直接打开的内网网站会出现在这里。").FontSize(fontSizeMeta).
 			TextColor(t.TextMuted)
 		return
 	}
-	ui.Row(c).Gap(10).Wrap().Children(func() {
+	ui.Row(c).Gap(12).Wrap().Children(func() {
 		for _, tile := range tiles {
 			it := tile
 			label := "打开网站 " + it.Name
 			if strings.TrimSpace(it.Name) == "" {
 				label = "打开网站 " + it.URL
 			}
-			card := ui.Column(c).Width(240).Padding(10, 12).Radius(10).Gap(4).
+			card := ui.Column(c).Width(240).Padding(12).Radius(radiusCard).Gap(4).
 				Background(t.SurfaceHover).Border(1, t.Border).
 				Focusable().Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer)
 			if card.Pressed() {
@@ -288,8 +288,8 @@ func (a *app) siteTiles(c *ui.Context, v vpn.View) {
 				card = card.Background(t.Selection)
 			}
 			card.Children(func() {
-				ui.Text(c, it.Name).FontSize(13).Bold().Ellipsis("…")
-				ui.Text(c, it.URL).Font("monospace").FontSize(10).
+				ui.Text(c, it.Name).FontSize(fontSizeBody).Bold().Ellipsis("…")
+				ui.Text(c, it.URL).Font("monospace").FontSize(fontSizeMeta).
 					TextColor(t.TextMuted).Ellipsis("…")
 			})
 			if card.Clicked() {
@@ -308,8 +308,8 @@ func (a *app) simpleSites(c *ui.Context, v vpn.View) {
 	curCapture := a.captureMode()
 	isIntercepted := curCapture != captureOff
 
-	card := ui.Column(c).Padding(16).Gap(12).Radius(14).Background(t.Surface).
-		Border(1, t.Border)
+	card := ui.Column(c).Padding(16).Gap(12).Radius(radiusCard).Background(t.Surface).
+		Border(1, hairline(t))
 	card.Children(func() {
 		if !isIntercepted {
 			siteHeading(c, "")
@@ -335,14 +335,14 @@ func (a *app) sitesPage(c *ui.Context) {
 	views := a.mgr.Views()
 	ui.Column(c).Grow(1).MinHeight(0).Gap(12).Children(func() {
 		pageBar(c, "内网网站", fmt.Sprintf("%d 个接入点", len(views)), func() {
-			if ui.Button(c, "高级设置").FontSize(11).Clicked() {
+			if ui.Button(c, "高级设置").FontSize(fontSizeMeta).Clicked() {
 				a.openSettingsAt(settingGeneral)
 			}
 		})
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
-			ui.Column(c).Padding(0, 10, 0, 0).Gap(12).Children(func() {
+			ui.Column(c).Padding(0, 12, 0, 0).Gap(12).Children(func() {
 				if len(views) == 0 {
-					ui.Text(c, "还没有接入点，先到「连接」页添加一个。").FontSize(13).
+					ui.Text(c, "还没有接入点，先到「连接」页添加一个。").FontSize(fontSizeBody).
 						TextColor(t.TextMuted)
 					return
 				}
@@ -353,14 +353,14 @@ func (a *app) sitesPage(c *ui.Context) {
 				} else {
 					for _, v := range views {
 						point := v
-						ui.Column(c).Gap(6).Children(func() {
+						ui.Column(c).Gap(8).Children(func() {
 							siteHeading(c, point.Name)
 							a.siteTiles(c, point)
 						})
 					}
 				}
 				ui.Text(c, "需要端口转发或接管某个软件？在设置里关掉简单模式，"+
-					"「本机软件」页就回来了。").FontSize(11).TextColor(t.TextMuted).
+					"「本机软件」页就回来了。").FontSize(fontSizeMeta).TextColor(t.TextMuted).
 					Wrap().MaxWidth(560)
 			})
 		})

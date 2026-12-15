@@ -185,7 +185,7 @@ func (a *app) generalSection(c *ui.Context) {
 
 const (
 	unifiedEntryHint = "统一入口是本机上的 SOCKS5/HTTP 代理入口，把应用代理指向它即可经已连接接入点访问内网。"
-	appCaptureHint   = "应用接管只接管选定软件的流量，仅覆盖在线接入点授权的网段和域名。"
+	appCaptureHint   = "应用接管按接入点授权的网段和域名接管内网流量，不修改公网默认路由；仅需接管指定软件时请使用「本机软件」。"
 )
 
 func settingsGroup(c *ui.Context, title string, content func()) {
@@ -371,7 +371,7 @@ func (a *app) captureSettings(c *ui.Context) {
 	case captureGlobalTUN:
 		description = "使用 aTrust 会话接管整机 IPv4 TCP 流量。"
 	case captureAppCapture:
-		description = "只接管选定软件的 IPv4 TCP 流量，仅覆盖在线接入点授权的网段和域名，公网默认路由保持原样；UDP 为试验功能。"
+		description = "根据接入点授权的网段和域名接管内网流量，不修改公网默认路由。支持 IPv4 TCP 和 DNS，UDP 为试验功能。仅需接管指定软件时，请使用「本机软件」。"
 	}
 	ui.Text(c, description).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 	if supportsResourceTUN() {

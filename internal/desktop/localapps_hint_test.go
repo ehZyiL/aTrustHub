@@ -89,4 +89,12 @@ func TestSettingsExplainsInternalTerms(t *testing.T) {
 	if !network.HasText(appCaptureHint) {
 		t.Fatalf("应用接管开关缺少术语 Tooltip %q；texts = %v", appCaptureHint, network.Texts())
 	}
+	for _, want := range []string{"网段", "域名", "本机软件"} {
+		if !strings.Contains(appCaptureHint, want) {
+			t.Fatalf("应用接管说明缺少 %q：%q", want, appCaptureHint)
+		}
+	}
+	if strings.Contains(appCaptureHint, "选定软件") {
+		t.Fatalf("应用接管说明不应再提「选定软件」：%q", appCaptureHint)
+	}
 }

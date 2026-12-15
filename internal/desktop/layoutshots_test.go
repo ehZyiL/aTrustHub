@@ -5,6 +5,11 @@ package desktop
 //
 //	EASYCONNECT_SHOTS=1 go test -run TestLayoutShots ./internal/desktop
 //
+// 注意：默认输出 build/shots 会覆盖仓库里的截图基线。渲染新版截图前先设置
+// EASYCONNECT_SHOTS_DIR 指向另一个输出目录（绝对或相对路径均可），避免覆盖基线：
+//
+//	EASYCONNECT_SHOTS=1 EASYCONNECT_SHOTS_DIR=build/shots-new go test -run TestLayoutShots ./internal/desktop
+//
 // 与普通单元测试分开：它写文件、只适合人工看，不适合 CI。
 
 import (
@@ -26,7 +31,10 @@ func TestLayoutShots(t *testing.T) {
 	a.bus.Add(vpn.AccessFail, "生产报表数据库 127.0.0.1:3306 本地端口被占用")
 	a.bus.Add(vpn.AccessFail, "IntelliJ IDEA 接管失败：出口接入点已失效")
 
-	out := filepath.Join(desktopRepoRoot(t), "build", "shots")
+	out := os.Getenv("EASYCONNECT_SHOTS_DIR")
+	if out == "" {
+		out = filepath.Join(desktopRepoRoot(t), "build", "shots")
+	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}

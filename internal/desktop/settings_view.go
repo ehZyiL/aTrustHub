@@ -89,12 +89,12 @@ func settingsTabs() []settingsTab {
 func (a *app) settingsPage(c *ui.Context) {
 	t := c.Theme()
 	d := &a.settings
-	ui.Column(c).Grow(1).MinHeight(0).Gap(10).Children(func() {
+	ui.Column(c).Grow(1).MinHeight(0).Gap(8).Children(func() {
 		pageBar(c, "", "", func() {
 			if d.section == settingGeneral || d.section == settingNetwork {
-				ui.Text(c, "改动即时生效").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, "改动即时生效").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 			}
-			if ui.Button(c, "返回").Label("关闭设置").FontSize(12).Clicked() {
+			if ui.Button(c, "返回").Label("关闭设置").FontSize(fontSizeMeta).Clicked() {
 				d.open = false
 			}
 		})
@@ -109,13 +109,13 @@ func (a *app) settingsPage(c *ui.Context) {
 				}
 			}
 			d.tab = index
-			ui.Segmented(c, &d.tab, labels...).Label("设置分类").Background(t.SurfaceHover).Radius(8)
+			ui.Segmented(c, &d.tab, labels...).Label("设置分类").Background(t.SurfaceHover).Radius(radiusControl)
 			// 用户点了标签：把下标翻译回分区 id，别让两者错位。
 			if d.tab >= 0 && d.tab < len(tabs) {
 				d.section = tabs[d.tab].id
 			}
 		})
-		ui.Divider(c)
+		divider(c)
 		if d.section == settingLogs {
 			a.logsSection(c)
 			// 日志页自己也可能是失败动作的发起处（清空、复制），错误不能
@@ -124,7 +124,7 @@ func (a *app) settingsPage(c *ui.Context) {
 			return
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
-			ui.Column(c).Padding(0, 12, 0, 0).Gap(10).Children(func() {
+			ui.Column(c).Padding(0, 12, 0, 0).Gap(8).Children(func() {
 				switch d.section {
 				case settingNetwork:
 					a.captureSection(c)
@@ -149,7 +149,7 @@ func settingsError(c *ui.Context, d *settingsDraft) {
 	if d.err == "" {
 		return
 	}
-	ui.Text(c, d.err).FontSize(11).TextColor(c.Theme().Danger)
+	ui.Text(c, d.err).FontSize(fontSizeMeta).TextColor(c.Theme().Danger)
 }
 
 // generalSection 是原来的设置弹窗内容，按整页排版重新分好组。
@@ -158,11 +158,11 @@ func (a *app) generalSection(c *ui.Context) {
 	if a.desktopAuth != nil {
 		settingsGroup(c, "桌面授权", func() {
 			view := *a.desktopAuth.view.Load()
-			ui.Text(c, view.message).FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+			ui.Text(c, view.message).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
 			if run := a.desktopAuth.live.Load(); run != nil {
 				licenseView := run.View()
 				if licenseView.State == license.DesktopRunActive {
-					ui.Text(c, desktopOptionalFeatures(licenseView, supportsCleanup())).FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+					ui.Text(c, desktopOptionalFeatures(licenseView, supportsCleanup())).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
 				}
 			}
 			a.desktopAuthActions(c, view)
@@ -190,9 +190,9 @@ const (
 
 func settingsGroup(c *ui.Context, title string, content func()) {
 	t := c.Theme()
-	ui.Column(c).Padding(12, 14).Gap(10).Radius(8).Border(1, t.Border).
+	ui.Column(c).Padding(12, 12).Gap(8).Radius(radiusCard).Border(1, hairline(t)).
 		Background(t.Surface).Children(func() {
-		ui.Text(c, title).FontSize(14).Bold()
+		ui.Text(c, title).FontSize(fontSizeSection).Bold()
 		content()
 	})
 }
@@ -232,7 +232,7 @@ func (a *app) proxySettings(c *ui.Context) {
 	})
 	if a.desktopAuth != nil {
 		ui.Text(c, "普通 SOCKS/HTTP 代理仅供本机使用。局域网访问请使用「局域网分享」。").
-			FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 		return
 	}
 	if !model.IsLoopbackHost(strings.TrimSpace(d.host)) {
@@ -249,22 +249,22 @@ func (a *app) proxySettings(c *ui.Context) {
 					a.applySettingsIfChanged()
 				}
 			})
-			if ui.Button(c, "重新生成").FontSize(11).Clicked() {
+			if ui.Button(c, "重新生成").FontSize(fontSizeMeta).Clicked() {
 				d.proxyUser = model.ProxyUsernameDefault
 				d.proxyPass = model.NewProxyPassword()
 				a.saveSettings()
 			}
-			if ui.Button(c, "复制密码").FontSize(11).Clicked() {
+			if ui.Button(c, "复制密码").FontSize(fontSizeMeta).Clicked() {
 				a.copyText(strings.TrimSpace(d.proxyPass))
 			}
 		})
 		ui.Text(c, "局域网访问需要认证：SOCKS5 用这组用户名/密码，HTTP 代理也要同一组；"+
 			"SOCKS4 在需要认证时不可用；密码存在配置文件（仅本用户可读），不进系统凭据库。").
-			FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 	}
 	ui.Text(c, "监听 127.0.0.1 只有本机能用，不需要密码；要让局域网里的设备用，"+
 		"改成 0.0.0.0（或本机的内网地址），此时必须设置代理密码。").
-		FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+		FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 }
 
 // simpleModeField 是简单模式的开关与出口。开了之后专业设置收起，
@@ -272,12 +272,12 @@ func (a *app) proxySettings(c *ui.Context) {
 func (a *app) simpleModeField(c *ui.Context) {
 	t := c.Theme()
 	d := &a.settings
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 		if ui.Checkbox(c, &d.simpleMode, "简单模式").Changed() {
 			a.setSimpleMode(d.simpleMode)
 		}
 		if a.simpleMode() {
-			if ui.Button(c, "显示全部设置").FontSize(11).Clicked() {
+			if ui.Button(c, "显示全部设置").FontSize(fontSizeMeta).Clicked() {
 				d.simpleMode = false
 				a.setSimpleMode(false)
 			}
@@ -285,7 +285,7 @@ func (a *app) simpleModeField(c *ui.Context) {
 	})
 	ui.Text(c, "简单模式把首屏收成一张卡和一个网址输入框（接入点多于一个时仍列成清单）；"+
 		"专业设置按默认值跑，要看或改它们用「显示全部设置」。").
-		FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+		FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 }
 
 // appearanceFields 是颜色模式与主题配色：任何模式下都要能改。
@@ -304,9 +304,9 @@ func (a *app) appearanceFields(c *ui.Context) {
 	})
 	a.themeCards(c)
 	ui.Text(c, "跟随系统时，窗口外观跟着操作系统的深浅设置变；浅色与深色会把外观固定下来。").
-		FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+		FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 	ui.Text(c, "界面缩放会把整个窗口的内容一起放大或缩小，高分屏或系统字号调大时用它。").
-		FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+		FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 }
 
 // commonSwitches 是几个日常开关。「开启统一入口 SOCKS5」只在完整模式下出现：
@@ -331,10 +331,10 @@ func (a *app) commonSwitches(c *ui.Context) {
 		a.quitOnCloseSwitch(c)
 	})
 	if !a.simpleMode() {
-		ui.Text(c, unifiedEntryHint).FontSize(11).TextColor(c.Theme().TextMuted).Wrap().MaxWidth(560)
+		ui.Text(c, unifiedEntryHint).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap().MaxWidth(560)
 	}
 	if a.quitOnCloseSupported() {
-		ui.Text(c, quitOnCloseHint()).FontSize(11).TextColor(c.Theme().TextMuted).Wrap().MaxWidth(560)
+		ui.Text(c, quitOnCloseHint()).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap().MaxWidth(560)
 	}
 }
 
@@ -355,7 +355,7 @@ func (a *app) captureSettings(c *ui.Context) {
 		ui.Select(c, &d.mode, a.captureModes()).Label("选择接管方式").Width(180).Disabled(true)
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Spinner(c)
-			ui.Text(c, "正在切换到「"+pending+"」…").FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, "正在切换到「"+pending+"」…").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		})
 	} else {
 		// 下拉反映真实状态；用户改选时由 applyCaptureMode 负责先关掉其他方式。
@@ -373,7 +373,7 @@ func (a *app) captureSettings(c *ui.Context) {
 	case captureAppCapture:
 		description = "只接管选定软件的 IPv4 TCP 流量，仅覆盖在线接入点授权的网段和域名，公网默认路由保持原样；UDP 为试验功能。"
 	}
-	ui.Text(c, description).FontSize(12).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+	ui.Text(c, description).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 	if supportsResourceTUN() {
 		if ok, reason := autoCaptureSupportedFn(); ok {
 			if ui.Checkbox(c, &d.autoRestoreAppCapture,
@@ -385,13 +385,13 @@ func (a *app) captureSettings(c *ui.Context) {
 				}
 			}
 			ui.Text(c, "网络助手就绪且有在线接入点（网关）时自动恢复。手动切换或取消接管会关闭此选项；取消勾选只影响下次恢复。").
-				FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(620)
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(620)
 			// 上次用的是应用接管、本次却没有自动接管：把原因写在用户看得见的地方，
 			// 而不是让人对着一个「不使用」猜。
 			if a.cfg.Settings.CaptureMode == model.CaptureModeApp &&
 				!a.cfg.Settings.AutoRestoreAppCapture && a.captureMode() == captureOff {
 				ui.Text(c, "上次使用的是「应用接管」，本次未自动接管；勾选上面的选项后，下次启动或登录时会自动接管。").
-					FontSize(11).TextColor(t.Warning).Wrap().MaxWidth(620)
+					FontSize(fontSizeMeta).TextColor(t.Warning).Wrap().MaxWidth(620)
 			}
 			if line := a.autoCaptureStatusLine(); line != "" {
 				color := t.TextMuted
@@ -399,26 +399,26 @@ func (a *app) captureSettings(c *ui.Context) {
 					color = t.Warning
 				}
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, line).FontSize(11).TextColor(color).Wrap().MaxWidth(560)
-					if a.autoCapturePaused() && ui.Button(c, "重试").FontSize(11).Clicked() {
+					ui.Text(c, line).FontSize(fontSizeMeta).TextColor(color).Wrap().MaxWidth(560)
+					if a.autoCapturePaused() && ui.Button(c, "重试").FontSize(fontSizeMeta).Clicked() {
 						a.retryAutoCapture()
 					}
 				})
 			}
 		} else {
 			ui.Text(c, "自动恢复不可用："+reason).
-				FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(620)
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(620)
 			// 说清实际后果：没有这个开关时，重启就是会回到「不使用」。
 			ui.Text(c, "重启后接管方式会回到「不使用」，需要时在下拉里重新选一次。").
-				FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(620)
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(620)
 		}
 	}
 }
 
 func (a *app) captureStatusGroup(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(c, "当前接管："+a.captureMode()).FontSize(12).TextColor(t.TextMuted)
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Text(c, "当前接管："+a.captureMode()).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		if a.simpleMode() {
 			return
 		}
@@ -426,12 +426,12 @@ func (a *app) captureStatusGroup(c *ui.Context) {
 		ui.Row(c).Grow(1)
 		if agg.Running {
 			addr := "socks5://" + displayAddr(agg.Addr)
-			ui.Text(c, addr).Font("monospace").FontSize(11).TextColor(t.TextMuted)
-			if ui.Button(c, "复制入口").Label("复制统一入口地址").FontSize(11).Clicked() {
+			ui.Text(c, addr).Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+			if ui.Button(c, "复制入口").Label("复制统一入口地址").FontSize(fontSizeMeta).Clicked() {
 				a.copyText(addr)
 			}
 		} else {
-			ui.Text(c, "统一入口未监听").FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, "统一入口未监听").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		}
 	})
 	a.captureStatus(c)
@@ -442,7 +442,7 @@ func (a *app) aboutSection(c *ui.Context) {
 	t := c.Theme()
 	d := &a.settings
 	settingsGroup(c, "版本与链接", func() {
-		ui.Text(c, appName+" "+appBuild).FontSize(13).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, appName+" "+appBuild).FontSize(fontSizeBody).TextColor(t.TextMuted).Wrap()
 		ui.Column(c).Gap(4).Children(func() {
 			if ui.Checkbox(c, &d.autoCheckUpdate, "自动检查更新（启动时及之后每天检查一次，发现新版本时在状态栏提示）").Changed() {
 				a.applySettingsIfChanged()
@@ -453,22 +453,22 @@ func (a *app) aboutSection(c *ui.Context) {
 			if a.updateChecking.Load() {
 				checkLabel = "正在检查…"
 			}
-			if ui.Button(c, checkLabel).FontSize(12).Clicked() {
+			if ui.Button(c, checkLabel).FontSize(fontSizeMeta).Clicked() {
 				go a.checkForUpdate(true)
 			}
-			if ui.Button(c, "使用说明").FontSize(12).Clicked() {
+			if ui.Button(c, "使用说明").FontSize(fontSizeMeta).Clicked() {
 				a.openQuickstart()
 			}
 			// 授权构建不再把人带去 GitHub：项目可能已经闭源，那里只会装错包。
 			// 换成同一个域名下的历史版本页，下载不再要求登录。
 			if a.projectPageVisible() {
-				if ui.Button(c, "项目主页").FontSize(12).Clicked() {
+				if ui.Button(c, "项目主页").FontSize(fontSizeMeta).Clicked() {
 					a.openProject()
 				}
-			} else if ui.Button(c, "历史版本").FontSize(12).Clicked() {
+			} else if ui.Button(c, "历史版本").FontSize(fontSizeMeta).Clicked() {
 				a.openReleases()
 			}
-			if ui.Button(c, "打开数据目录").FontSize(12).Clicked() {
+			if ui.Button(c, "打开数据目录").FontSize(fontSizeMeta).Clicked() {
 				if err := mygo.Shell.OpenPath(a.dir); err != nil {
 					a.toast = "打不开数据目录：" + err.Error()
 				}
@@ -477,10 +477,10 @@ func (a *app) aboutSection(c *ui.Context) {
 		a.updateControls(c)
 	})
 	settingsGroup(c, "退出应用", func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "彻底退出程序，托盘图标也会关闭。").
-				FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).Wrap()
-			if ui.Button(c, "退出 "+appName).FontSize(12).Shrink(0).Clicked() {
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Grow(1).MinWidth(0).Wrap()
+			if ui.Button(c, "退出 "+appName).FontSize(fontSizeMeta).Shrink(0).Clicked() {
 				a.quitAsk = true
 			}
 		})

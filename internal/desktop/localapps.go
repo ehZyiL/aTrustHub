@@ -52,18 +52,18 @@ func (a *app) pointChoice(p model.AccessPoint) string {
 }
 
 func (a *app) localAppsSection(c *ui.Context) {
-	ui.Column(c).Grow(1).MinHeight(0).Gap(10).Children(func() {
+	ui.Column(c).Grow(1).MinHeight(0).Gap(8).Children(func() {
 		pageBar(c, "", fmt.Sprintf("%d 个", len(a.cfg.LocalApps)), func() {
-			if ui.PrimaryButton(c, "＋ 添加项目").FontSize(12).Clicked() {
+			if ui.PrimaryButton(c, "添加项目").FontSize(fontSizeMeta).Clicked() {
 				a.openLocalAppEditor("")
 			}
 		})
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.SearchField(c, &a.localQuery).Placeholder("搜索名称、地址或接入点").
 				Label("搜索本机项目").Grow(1).MinWidth(0)
-			ui.Text(c, "点击项目编辑").FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(c, "点击项目编辑").FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted)
 		})
-		ui.Text(c, localAppsHint()).FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+		ui.Text(c, localAppsHint()).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
 		if captureExperimentEnabled() {
 			a.captureSetupView(c)
 		}
@@ -91,10 +91,10 @@ func localAppsHint() string {
 
 func (a *app) localAppsEmpty(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Padding(32).Gap(10).Center().Radius(12).Border(1, t.Border).
+	ui.Column(c).Padding(32).Gap(8).Center().Radius(radiusCard).Border(1, hairline(t)).
 		Background(t.Surface).Children(func() {
-		ui.Text(c, "保存常用入口，下次一键启动").FontSize(15).Bold()
-		ui.Text(c, "连接接入点后从这里启动；浏览器可记住起始网址，数据库转发会提供 127.0.0.1 的本地地址。").FontSize(13).TextColor(t.TextMuted).Wrap().MaxWidth(460)
+		ui.Text(c, "保存常用入口，下次一键启动").FontSize(fontSizeTitle).Bold()
+		ui.Text(c, "连接接入点后从这里启动；浏览器可记住起始网址，数据库转发会提供 127.0.0.1 的本地地址。").FontSize(fontSizeBody).TextColor(t.TextMuted).Wrap().MaxWidth(460)
 		if ui.PrimaryButton(c, "添加本机项目").Clicked() {
 			a.openLocalAppEditor("")
 		}
@@ -149,9 +149,9 @@ func (a *app) localAppList(c *ui.Context) {
 		return
 	}
 	ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(6, 2, 6, 0).Children(func() {
-		ui.Column(c).Padding(0, 12, 0, 0).Gap(10).Children(func() {
+		ui.Column(c).Padding(0, 12, 0, 0).Gap(8).Children(func() {
 			for _, g := range groups {
-				ui.Column(c).Radius(8).Border(1, t.Border).Background(t.Surface).Children(func() {
+				ui.Column(c).Radius(radiusCard).Border(1, hairline(t)).Background(t.Surface).Children(func() {
 					// 搜索时全部展开，不然命中的项目还被折在组里。
 					collapsed := a.localCollapsed[g.id] && query == ""
 					a.localGroupHeader(c, g, collapsed)
@@ -159,7 +159,7 @@ func (a *app) localAppList(c *ui.Context) {
 						return
 					}
 					for _, p := range g.items {
-						ui.Divider(c)
+						divider(c)
 						a.localAppRow(c, p)
 					}
 				})
@@ -282,26 +282,26 @@ func (a *app) localAppRow(c *ui.Context, p model.LocalApp) {
 	v := a.localView(p.ID)
 	pointState, _ := a.localPointState(p)
 	status, tone := localStatusText(t, p, v, pointState)
-	row := ui.Row(c).Padding(10, 14).Gap(10).AlignItems(ui.Center).Radius(8)
+	row := ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(radiusControl)
 	row.Children(func() {
-		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).
-			Radius(8).Cursor(ui.CursorPointer).Label("编辑项目 " + p.Name)
+		open := ui.ButtonBase(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).
+			Radius(radiusControl).Cursor(ui.CursorPointer).Label("编辑项目 " + p.Name)
 		if open.Hovered() || open.Pressed() {
 			open.Background(t.SurfaceHover)
 		}
 		open.Children(func() {
 			localModeMark(c, t, p.Mode, p.Name)
-			ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, p.Name).FontSize(13).Bold().Ellipsis("…")
+			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
+				ui.Text(c, p.Name).FontSize(fontSizeBody).Bold().Ellipsis("…")
 				// 接入点已经写在分组头上，行里只留目标与方式。
-				ui.Text(c, localModeLabel(p.Mode)+" · "+localTargetLine(p)).FontSize(12).
+				ui.Text(c, localModeLabel(p.Mode)+" · "+localTargetLine(p)).FontSize(fontSizeMeta).
 					TextColor(t.TextMuted).Ellipsis("…")
 			})
 		})
 		if open.Clicked() {
 			a.openLocalAppEditor(p.ID)
 		}
-		ui.Text(c, status).FontSize(12).TextColor(tone).Ellipsis("…").Tooltip(status)
+		ui.Text(c, status).FontSize(fontSizeMeta).TextColor(tone).Ellipsis("…").Tooltip(status)
 		action := localAppRowAction(p, v, pointState)
 		if action.kind == localActionNone {
 			return
@@ -310,9 +310,9 @@ func (a *app) localAppRow(c *ui.Context, p model.LocalApp) {
 		var clicked bool
 		switch action.kind {
 		case localActionStart, localActionConnectPoint, localActionRetry:
-			clicked = ui.PrimaryButton(c, action.label).Label(buttonLabel).FontSize(12).Clicked()
+			clicked = ui.PrimaryButton(c, action.label).Label(buttonLabel).FontSize(fontSizeMeta).Clicked()
 		default:
-			clicked = ui.Button(c, action.label).Label(buttonLabel).FontSize(12).Clicked()
+			clicked = ui.Button(c, action.label).Label(buttonLabel).FontSize(fontSizeMeta).Clicked()
 		}
 		if !clicked {
 			return
@@ -409,9 +409,9 @@ func localModeMark(c *ui.Context, t *ui.Theme, mode, name string) {
 	case model.LocalAppCapture:
 		tint = t.Warning
 	}
-	ui.Row(c).Size(28, 28).Radius(9).Background(t.Surface).Border(1, t.Border).
+	ui.Row(c).Size(28, 28).Radius(radiusControl).Background(t.Surface).Border(1, hairline(t)).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Text(c, firstRune(name)).FontSize(13).Bold().TextColor(tint)
+		ui.Text(c, firstRune(name)).FontSize(fontSizeBody).Bold().TextColor(tint)
 	})
 }
 
@@ -422,20 +422,20 @@ func (a *app) localAppStatusBlock(c *ui.Context, p model.LocalApp) {
 	v := a.localView(p.ID)
 	pointState, pointName := a.localPointState(p)
 	status, tone := localStatusText(t, p, v, pointState)
-	box := ui.Column(c).Padding(10, 12).Gap(6).Radius(12).
-		Border(1, t.Border).Background(t.Surface)
+	box := ui.Column(c).Padding(8, 12).Gap(8).Radius(radiusCard).
+		Border(1, hairline(t)).Background(t.Surface)
 	box.Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, status).FontSize(11).TextColor(tone)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, status).FontSize(fontSizeMeta).TextColor(tone)
 			pointLabel := "接入点 " + pointName
 			if pointName == "" {
 				pointLabel = "接入点已删除"
 			}
-			ui.Text(c, pointLabel).FontSize(11).TextColor(t.TextMuted).Ellipsis("…")
+			ui.Text(c, pointLabel).FontSize(fontSizeMeta).TextColor(t.TextMuted).Ellipsis("…")
 			ui.Row(c).Grow(1)
 			if v.Running && v.LocalAddress != "" {
-				ui.Text(c, v.LocalAddress).Font("monospace").FontSize(11)
-				if ui.Button(c, "复制地址").Label("复制转发地址 " + p.ID).FontSize(11).Clicked() {
+				ui.Text(c, v.LocalAddress).Font("monospace").FontSize(fontSizeMeta)
+				if ui.Button(c, "复制地址").Label("复制转发地址 " + p.ID).FontSize(fontSizeMeta).Clicked() {
 					a.copyText(v.LocalAddress)
 				}
 			}
@@ -445,17 +445,17 @@ func (a *app) localAppStatusBlock(c *ui.Context, p model.LocalApp) {
 			ui.Text(c, fmt.Sprintf("TCP 连接：%d 活跃 · %d 连接中 · %d 成功 · %d 失败 · 发送 %s · 接收 %s",
 				s.Active, s.Connecting, s.Opened, s.Failed,
 				trafficBytes(s.Sent), trafficBytes(s.Received))).
-				FontSize(11).TextColor(t.TextMuted).Wrap()
+				Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		}
 		if p.Mode == model.LocalAppCapture && v.Running {
 			dnsText := "网关未提供内网域名后缀，DNS 使用当前系统配置。"
 			if v.DNSDomains > 0 {
 				dnsText = fmt.Sprintf("已启用 %d 个内网 DNS 后缀；这些域名的系统解析由其他软件共享。", v.DNSDomains)
 			}
-			ui.Text(c, dnsText).FontSize(11).TextColor(t.TextMuted).Wrap()
+			ui.Text(c, dnsText).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		}
 		if v.Error != "" {
-			ui.Text(c, v.Error).FontSize(11).TextColor(t.Danger).Wrap()
+			ui.Text(c, v.Error).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 		}
 	})
 }
@@ -491,7 +491,7 @@ func (a *app) localAppEditorView(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(8).Children(func() {
 			title := "添加本机项目"
 			if d.id != "" {
 				title = "编辑本机项目"
@@ -499,7 +499,7 @@ func (a *app) localAppEditorView(c *ui.Context) {
 			dialogHeader(c, title, "点列表里的项目就能回到这里；改动配置前请先停止项目或关闭浏览器窗口。")
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).MinHeight(0).
 				ScrollbarInsets(4, 2, 4, 0).Children(func() {
-				ui.Column(c).Padding(0, 14, 8, 0).Gap(10).Children(func() {
+				ui.Column(c).Padding(0, 12, 8, 0).Gap(8).Children(func() {
 					if d.id != "" {
 						if p := a.cfg.FindLocalApp(d.id); p != nil {
 							a.localAppStatusBlock(c, *p)
@@ -529,7 +529,7 @@ func (a *app) localAppEditorView(c *ui.Context) {
 						ui.Field(c, "浏览器可执行文件", func() {
 							ui.Row(c).Gap(8).Children(func() {
 								ui.TextInput(c, &d.executable).Placeholder("留空自动查找 Chrome / Edge / Chromium").Grow(1)
-								if ui.Button(c, "浏览…").FontSize(11).Clicked() {
+								if ui.Button(c, "浏览…").FontSize(fontSizeMeta).Clicked() {
 									paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Title: "选择 Chromium 浏览器可执行文件"})
 									if err != nil {
 										d.err = err.Error()
@@ -539,13 +539,13 @@ func (a *app) localAppEditorView(c *ui.Context) {
 								}
 							})
 						})
-						ui.Text(c, "使用独立浏览器配置；当前支持 Chromium 系列。已打开的普通浏览器不受此项目控制。").FontSize(11).TextColor(t.TextMuted).Wrap()
+						ui.Text(c, "使用独立浏览器配置；当前支持 Chromium 系列。已打开的普通浏览器不受此项目控制。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 					} else if d.mode == localModeLabel(model.LocalAppCapture) {
 						a.installedAppsPicker(c)
 						ui.Field(c, "软件可执行文件", func() {
 							ui.Row(c).Gap(8).Children(func() {
 								ui.TextInput(c, &d.executable).Placeholder("选择 IDEA、数据库工具等程序").Grow(1)
-								if ui.Button(c, "浏览…").FontSize(11).Clicked() {
+								if ui.Button(c, "浏览…").FontSize(fontSizeMeta).Clicked() {
 									paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Title: "选择软件可执行文件"})
 									if err != nil {
 										d.err = err.Error()
@@ -560,30 +560,30 @@ func (a *app) localAppEditorView(c *ui.Context) {
 					} else {
 						ui.Field(c, "数据库远端地址", func() { ui.TextInput(c, &d.remote).Placeholder("db.internal:5432 或 10.0.0.10:3306") })
 						ui.Field(c, "本地端口", func() { ui.TextInput(c, &d.port).Placeholder("0 表示自动分配") })
-						ui.Text(c, "启动后将显示本地连接地址，填入数据库工具即可。只转发这一个 TCP 目标；无需提供数据库密码。").FontSize(11).TextColor(t.TextMuted).Wrap()
+						ui.Text(c, "启动后将显示本地连接地址，填入数据库工具即可。只转发这一个 TCP 目标；无需提供数据库密码。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 					}
 					if d.mode == localModeLabel(model.LocalAppCapture) {
 						note := "请先保存工作并关闭已有实例。启动前检查同一可执行文件的运行实例；脚本包装器、已有后台服务和 D-Bus 启动仍需自行确认。实验接管 IPv4 TCP，内网 UDP/IPv6 与 Flatpak 暂不支持。"
 						if runtime.GOOS == "windows" {
 							note = "请先保存工作并退出已有实例。接管所选 .exe 和新建的常规子进程，已有后台服务及需要管理员权限的软件暂不支持。停止接管会保留软件进程。仅支持 IPv4 TCP；首次使用需要实机验证。"
 						}
-						ui.Text(c, note).FontSize(11).TextColor(t.Warning).Wrap()
+						ui.Text(c, note).FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 					}
 					if d.err != "" {
-						ui.Text(c, d.err).FontSize(11).TextColor(t.Danger).Wrap()
+						ui.Text(c, d.err).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 					}
 				})
 			})
 			dialogFooter(c, func() {
-				if d.id != "" && ui.Button(c, "删除项目").FontSize(11).Clicked() {
+				if d.id != "" && ui.Button(c, "删除项目").FontSize(fontSizeMeta).Clicked() {
 					a.localDelete = d.id
 					d.open = false
 				}
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "取消").Label("取消本机项目").FontSize(11).Clicked() {
+				if ui.Button(c, "取消").Label("取消本机项目").FontSize(fontSizeMeta).Clicked() {
 					d.open = false
 				}
-				if ui.PrimaryButton(c, "保存").Label("保存本机项目").FontSize(11).Clicked() {
+				if ui.PrimaryButton(c, "保存").Label("保存本机项目").FontSize(fontSizeMeta).Clicked() {
 					a.saveLocalApp()
 				}
 			})
@@ -660,14 +660,14 @@ func (a *app) localAppDeleteView(c *ui.Context) {
 	}
 	open := true
 	ui.Modal(c, &open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogNarrow)).Gap(8).Children(func() {
 			dialogHeader(c, "删除这个本机项目？", "只删配置，不影响已经打开的程序；需要的话之后可以重新添加。")
 			dialogFooter(c, func() {
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "取消").FontSize(11).Clicked() {
+				if ui.Button(c, "取消").FontSize(fontSizeMeta).Clicked() {
 					a.localDelete = ""
 				}
-				if ui.Button(c, "确认删除").FontSize(11).Clicked() {
+				if ui.Button(c, "确认删除").FontSize(fontSizeMeta).Clicked() {
 					id := a.localDelete
 					_, err := a.commitConfig(func(cfg *model.Config) error {
 						if a.local != nil && localProjectBusy(a.local.View(id)) {

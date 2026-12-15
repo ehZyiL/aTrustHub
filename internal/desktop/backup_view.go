@@ -244,14 +244,14 @@ func (a *app) backupSection(c *ui.Context) {
 			if view.testing {
 				label = "正在测试连接…"
 			}
-			if ui.Button(c, label).FontSize(12).Clicked() {
+			if ui.Button(c, label).FontSize(fontSizeMeta).Clicked() {
 				a.verifyAndSaveBackup()
 			}
 			ui.Text(c, "先连上、写得进、读得回，才保存这份远端配置。").
-				FontSize(11).TextColor(t.TextMuted).Wrap()
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		})
 		ui.Text(c, "地址、账号、密码只存在本机，不进备份包；坚果云一类服务要用应用专用密码。").
-			FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 	})
 
 	settingsGroup(c, "备份口令", func() {
@@ -273,25 +273,25 @@ func (a *app) backupSection(c *ui.Context) {
 			})
 		})
 		ui.Text(c, "备份包整包加密，口令丢了就解不开，请自己记牢；口令只参与派生密钥，不会上传。").
-			FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 	})
 
 	settingsGroup(c, "操作", func() {
 		ui.Row(c).Gap(8).Wrap().Children(func() {
-			if ui.Button(c, "立即本地备份").FontSize(12).Clicked() {
+			if ui.Button(c, "立即本地备份").FontSize(fontSizeMeta).Clicked() {
 				a.backupLocalAction()
 			}
 			syncLabel := "同步到云端"
 			if view.busy {
 				syncLabel = "处理中…"
 			}
-			if ui.Button(c, syncLabel).FontSize(12).Clicked() {
+			if ui.Button(c, syncLabel).FontSize(fontSizeMeta).Clicked() {
 				a.backupSyncAction(false)
 			}
-			if ui.Button(c, "从云端恢复").FontSize(12).Clicked() {
+			if ui.Button(c, "从云端恢复").FontSize(fontSizeMeta).Clicked() {
 				a.backupPreviewRemoteAction()
 			}
-			if ui.Button(c, "刷新状态").FontSize(12).Clicked() {
+			if ui.Button(c, "刷新状态").FontSize(fontSizeMeta).Clicked() {
 				a.backupRefreshAction()
 			}
 		})
@@ -300,12 +300,12 @@ func (a *app) backupSection(c *ui.Context) {
 				a.applyBackupSettings()
 			}
 		})
-		ui.Text(c, a.backupStatusLine(view)).FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+		ui.Text(c, a.backupStatusLine(view)).Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 		if view.message != "" {
-			ui.Text(c, view.message).FontSize(12)
+			ui.Text(c, view.message).FontSize(fontSizeMeta)
 		}
 		if view.failure != "" {
-			ui.Text(c, view.failure).FontSize(12).TextColor(t.Danger).Wrap()
+			ui.Text(c, view.failure).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 		}
 	})
 
@@ -322,14 +322,14 @@ func (a *app) backupSection(c *ui.Context) {
 				row := item
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, fmt.Sprintf("%s · %s", row.ModTime.Format("2006-01-02 15:04"), humanSize(row.Size))).
-						FontSize(11).TextColor(t.TextMuted).Grow(1).MinWidth(0).Wrap()
-					if ui.Button(c, "恢复").FontSize(11).Clicked() {
+						Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted).Grow(1).MinWidth(0).Wrap()
+					if ui.Button(c, "恢复").FontSize(fontSizeMeta).Clicked() {
 						a.backupPreviewSnapshotAction(row.Name)
 					}
 				})
 			}
 			ui.Text(c, "保留最近 10 份，另外每天留一份最多 30 天。").
-				FontSize(11).TextColor(t.TextMuted).Wrap().MaxWidth(560)
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 		})
 	}
 }
@@ -362,30 +362,30 @@ func (a *app) backupPlanSection(c *ui.Context, view backupView) {
 	t := c.Theme()
 	plan := view.plan
 	settingsGroup(c, "恢复预览", func() {
-		ui.Text(c, plan.Source).FontSize(11).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, plan.Source).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		if plan.DeviceName != "" {
-			ui.Text(c, "来自 "+plan.DeviceName).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, "来自 "+plan.DeviceName).FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		}
 		ui.Text(c, fmt.Sprintf("新增 %d · 删除 %d · 修改 %d · 设置变更 %v · 密码变更 %d",
 			len(plan.Added), len(plan.Removed), len(plan.Changed), plan.SettingsChanged, plan.SecretsChanged)).
-			FontSize(11).TextColor(t.TextMuted).Wrap()
+			Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		for _, item := range plan.Added {
-			ui.Text(c, "＋ "+item.Name).FontSize(11)
+			ui.Text(c, "新增 "+item.Name).FontSize(fontSizeMeta)
 		}
 		for _, item := range plan.Removed {
-			ui.Text(c, "－ "+item.Name).FontSize(11).TextColor(t.Danger)
+			ui.Text(c, "删除 "+item.Name).FontSize(fontSizeMeta).TextColor(t.Danger)
 		}
 		for _, item := range plan.Changed {
-			ui.Text(c, "～ "+item.Name).FontSize(11)
+			ui.Text(c, "修改 "+item.Name).FontSize(fontSizeMeta)
 		}
 		for _, conflict := range plan.Conflicts {
-			ui.Text(c, "冲突："+conflict.Detail).FontSize(11).TextColor(t.TextMuted).Wrap()
+			ui.Text(c, "冲突："+conflict.Detail).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		}
 		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, "确认恢复").FontSize(12).Clicked() {
+			if ui.Button(c, "确认恢复").FontSize(fontSizeMeta).Clicked() {
 				a.backupApplyAction()
 			}
-			if ui.Button(c, "取消").FontSize(12).Clicked() {
+			if ui.Button(c, "取消").FontSize(fontSizeMeta).Clicked() {
 				a.backupCancelPlan()
 			}
 		})

@@ -28,50 +28,50 @@ func (a *app) lanShareDiscoveryView(c *ui.Context, view relay.View) {
 	}
 
 	label, color := discoveryStatusText(t, view, status)
-	ui.Column(c).Gap(5).Children(func() {
+	ui.Column(c).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "局域网发现").FontSize(12).TextColor(t.TextMuted).Width(110)
-			ui.Text(c, label).FontSize(12).TextColor(color).Wrap()
+			ui.Text(c, "局域网发现").FontSize(fontSizeMeta).TextColor(t.TextMuted).Width(110)
+			ui.Text(c, label).FontSize(fontSizeMeta).TextColor(color).Wrap()
 			ui.Row(c).Grow(1)
 			button := "允许被发现"
 			if view.DiscoveryEnabled {
 				button = "停止被发现"
 			}
-			if ui.Button(c, button).FontSize(11).Disabled(d.discoveryBusy || !view.Enabled).Clicked() {
+			if ui.Button(c, button).FontSize(fontSizeMeta).Disabled(d.discoveryBusy || !view.Enabled).Clicked() {
 				a.toggleLANDiscovery(!view.DiscoveryEnabled)
 			}
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "公开名称").FontSize(12).TextColor(t.TextMuted).Width(110)
+			ui.Text(c, "公开名称").FontSize(fontSizeMeta).TextColor(t.TextMuted).Width(110)
 			if d.discoveryEditing {
 				ui.TextInput(c, &d.discoveryName).Width(240)
-				if ui.Button(c, "保存名称").FontSize(11).Disabled(d.discoveryBusy).Clicked() {
+				if ui.Button(c, "保存名称").FontSize(fontSizeMeta).Disabled(d.discoveryBusy).Clicked() {
 					a.saveLANDiscoveryName(d.discoveryName)
 				}
-				if ui.Button(c, "取消").FontSize(11).Clicked() {
+				if ui.Button(c, "取消").FontSize(fontSizeMeta).Clicked() {
 					d.discoveryEditing = false
 					d.discoveryName = view.DiscoveryName
 				}
 			} else {
-				ui.Text(c, name).FontSize(12).Wrap()
+				ui.Text(c, name).FontSize(fontSizeMeta).Wrap()
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "改名").FontSize(11).Disabled(d.discoveryBusy || !view.Enabled).Clicked() {
+				if ui.Button(c, "改名").FontSize(fontSizeMeta).Disabled(d.discoveryBusy || !view.Enabled).Clicked() {
 					d.discoveryEditing = true
 					d.discoveryName = view.DiscoveryName
 				}
 			}
 		})
 		ui.Text(c, "同一网络的其他设备可以看到该名称和连接地址；新设备可用限时邀请码申请，旧版本仍需完整分享口令。发现本身不授予信任。").
-			FontSize(11).TextColor(t.TextMuted).Wrap()
+			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		ui.Text(c, "同事收不到时：确认双方在同一网段，且系统防火墙允许本程序接收 5353/UDP 组播"+
 			"（Windows：专用网络并开启「网络发现」）。").
-			FontSize(11).TextColor(t.TextMuted).Wrap()
+			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		if d.discoverySavePending {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "发现已停止，但偏好没有保存成功：重启后可能恢复。").
-					FontSize(11).TextColor(t.Warning).Wrap()
+					FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "重试保存").FontSize(11).Disabled(d.discoveryBusy).Clicked() {
+				if ui.Button(c, "重试保存").FontSize(fontSizeMeta).Disabled(d.discoveryBusy).Clicked() {
 					a.retryLANDiscoverySave()
 				}
 			})
@@ -79,9 +79,9 @@ func (a *app) lanShareDiscoveryView(c *ui.Context, view relay.View) {
 		if status.State == discovery.StatusFailed {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "发现不可用："+status.Message+"（分享仍在运行，可以使用口令）").
-					FontSize(11).TextColor(t.Warning).Wrap()
+					FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "重试发现").FontSize(11).Clicked() {
+				if ui.Button(c, "重试发现").FontSize(fontSizeMeta).Clicked() {
 					a.kickLANDiscovery()
 				}
 			})
@@ -166,11 +166,11 @@ func (a *app) relayDiscoveryBody(c *ui.Context, d *relayImportDraft) {
 	t := c.Theme()
 	disc := a.lanDisc
 	if disc == nil {
-		ui.Text(c, "发现未启用，请粘贴分享口令加入。").FontSize(12).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, "发现未启用，请粘贴分享口令加入。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		return
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "使用网络").FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, "使用网络").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		labels, byLabel := a.discoveryInterfaceChoices()
 		current := "自动选择"
 		for label, name := range byLabel {
@@ -184,55 +184,55 @@ func (a *app) relayDiscoveryBody(c *ui.Context, d *relayImportDraft) {
 			a.setLANDiscoveryInterface(byLabel[next])
 		}
 		ui.Row(c).Grow(1)
-		if ui.Button(c, "刷新").FontSize(11).Disabled(disc.ui.starting).Clicked() {
+		if ui.Button(c, "刷新").FontSize(fontSizeMeta).Disabled(disc.ui.starting).Clicked() {
 			a.refreshLANDiscovery()
 		}
 	})
 	ui.Text(c, "只浏览当前网卡；发现不会发起连接，也不会读取已保存的凭据。").
-		FontSize(11).TextColor(t.TextMuted).Wrap()
+		FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 
 	if disc.ui.err != "" {
-		ui.Column(c).Gap(3).Children(func() {
-			ui.Text(c, disc.ui.err).FontSize(11).TextColor(t.Warning).Wrap()
+		ui.Column(c).Gap(4).Children(func() {
+			ui.Text(c, disc.ui.err).FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 			ui.Text(c, "仍然可以粘贴分享口令加入。").
-				FontSize(11).TextColor(t.TextMuted).Wrap()
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		})
 	}
 	if len(disc.ui.cands) == 0 {
 		// The first seconds must not claim "nothing there": multicast answers
 		// take a moment, and a premature empty state reads as "it is broken".
 		if disc.ui.searching {
-			ui.Text(c, "正在查找局域网分享…").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, "正在查找局域网分享…").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		} else {
 			ui.Text(c, "暂未发现分享。请确认主机已开启共享并允许被发现；也可以粘贴分享口令。").
-				FontSize(11).TextColor(t.TextMuted).Wrap()
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 			// Discovery is bidirectional: the query goes out and the answer has
 			// to come back in, so an inbound block looks exactly like an empty
 			// network. Naming the check is the only way the user can tell them
 			// apart without a packet capture.
 			ui.Text(c, "若一直为空：确认双方在同一网段，且系统防火墙允许本程序接收 5353/UDP 组播"+
 				"（Windows：专用网络并开启「网络发现」）。").
-				FontSize(11).TextColor(t.TextMuted).Wrap()
+				FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		}
 		return
 	}
 	for _, cand := range disc.ui.cands {
 		cand := cand
-		ui.Column(c).Key("disc:"+cand.Key()).Padding(8, 10).Gap(3).Radius(8).
-			Border(1, t.Border).Children(func() {
+		ui.Column(c).Key("disc:"+cand.Key()).Padding(8, 8).Gap(4).Radius(radiusCard).
+			Border(1, hairline(t)).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				name := cand.Name
 				if name == "" {
 					name = "未命名分享"
 				}
-				ui.Text(c, name).FontSize(13).Bold().Wrap()
+				ui.Text(c, name).FontSize(fontSizeBody).Bold().Wrap()
 				ui.Row(c).Grow(1)
 				a.relayDiscoveryAction(c, d, cand)
 			})
 			ui.Text(c, cand.Address+":"+strconv.Itoa(cand.Port)+" · "+cand.Interface).
-				FontSize(11).TextColor(t.TextMuted)
+				Font("monospace").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 			if !cand.Compatible() {
-				ui.Text(c, "分享协议暂不兼容，请核对双方版本。").FontSize(11).TextColor(t.Warning)
+				ui.Text(c, "分享协议暂不兼容，请核对双方版本。").FontSize(fontSizeMeta).TextColor(t.Warning)
 			}
 		})
 	}
@@ -243,14 +243,14 @@ func (a *app) relayDiscoveryAction(c *ui.Context, d *relayImportDraft, cand disc
 	t := c.Theme()
 	if existing, sameEndpoint := a.findRelayPointByShareID(cand); existing != nil {
 		if sameEndpoint {
-			ui.Text(c, "已导入，待验证").FontSize(11).TextColor(t.TextMuted)
-			if ui.Button(c, "连接").FontSize(11).Clicked() {
+			ui.Text(c, "已导入，待验证").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+			if ui.Button(c, "连接").FontSize(fontSizeMeta).Clicked() {
 				a.closeRelayImport()
 				go a.mgr.Connect(existing.ID)
 				a.toast = "正在连接「" + existing.Name + "」"
 			}
 			if cand.Pairing && existing.Relay.PairingUnconfirmed {
-				if ui.Button(c, "重新配对").FontSize(11).Clicked() {
+				if ui.Button(c, "重新配对").FontSize(fontSizeMeta).Clicked() {
 					a.stopPairImport()
 					d.pinned = cand
 					d.pinnedKey = cand.Key()
@@ -265,10 +265,10 @@ func (a *app) relayDiscoveryAction(c *ui.Context, d *relayImportDraft, cand disc
 			}
 			return
 		}
-		ui.Text(c, "地址不同，需新口令核对").FontSize(11).TextColor(t.Warning)
+		ui.Text(c, "地址不同，需新口令核对").FontSize(fontSizeMeta).TextColor(t.Warning)
 		return
 	}
-	if ui.Button(c, "加入").FontSize(11).Disabled(!cand.Compatible()).Clicked() {
+	if ui.Button(c, "加入").FontSize(fontSizeMeta).Disabled(!cand.Compatible()).Clicked() {
 		d.pinned = cand
 		d.pinnedKey = cand.Key()
 		d.tab = 1

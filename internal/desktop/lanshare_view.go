@@ -41,10 +41,10 @@ func (a *app) lanShareStrip(c *ui.Context) {
 		text = "局域网分享：正在开启…"
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "●").FontSize(10).TextColor(color)
-		ui.Text(c, text).FontSize(12).TextColor(color)
+		ui.Row(c).Size(8, 8).Radius(4).Background(color)
+		ui.Text(c, text).FontSize(fontSizeMeta).TextColor(color)
 		ui.Row(c).Grow(1)
-		if ui.Button(c, "管理").Label("管理局域网分享").FontSize(11).Clicked() {
+		if ui.Button(c, "管理").Label("管理局域网分享").FontSize(fontSizeMeta).Clicked() {
 			a.openLANShare()
 		}
 	})
@@ -56,19 +56,19 @@ func (a *app) lanShareSection(c *ui.Context) {
 	t := c.Theme()
 	settingsGroup(c, "局域网分享", func() {
 		if a.lanShare == nil {
-			ui.Text(c, "局域网分享尚未初始化").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, "局域网分享尚未初始化").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 			return
 		}
 		view := a.lanShare.View()
-		ui.Text(c, lanShareStateText(view)).FontSize(12).TextColor(lanShareStateColor(t, view)).Wrap()
+		ui.Text(c, lanShareStateText(view)).FontSize(fontSizeMeta).TextColor(lanShareStateColor(t, view)).Wrap()
 		ui.Text(c, "把整个接入点的已授权资源分享给同一局域网的同事；未受管的公网目标使用同事自己的网络。").
-			FontSize(11).TextColor(t.TextMuted).Wrap()
+			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		if view.Enabled {
 			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, "管理共享").FontSize(11).Clicked() {
+				if ui.Button(c, "管理共享").FontSize(fontSizeMeta).Clicked() {
 					a.openLANShare()
 				}
-				if ui.Button(c, "关闭共享").FontSize(11).Clicked() {
+				if ui.Button(c, "关闭共享").FontSize(fontSizeMeta).Clicked() {
 					a.openLANShare()
 					a.lanShareUI.confirmClose = view.Clients > 0
 					if !a.lanShareUI.confirmClose {
@@ -93,15 +93,15 @@ func (a *app) lanShareSection(c *ui.Context) {
 			if bothDenied {
 				share = ui.Button
 			}
-			if share(c, "开启共享…").FontSize(11).Disabled(shareHint != "").Clicked() {
+			if share(c, "开启共享…").FontSize(fontSizeMeta).Disabled(shareHint != "").Clicked() {
 				a.openLANShare()
 			}
-			if ui.Button(c, "导入同事分享…").FontSize(11).Disabled(joinHint != "").Clicked() {
+			if ui.Button(c, "导入同事分享…").FontSize(fontSizeMeta).Disabled(joinHint != "").Clicked() {
 				a.openRelayImport()
 			}
 		})
 		if pairHint != "" {
-			ui.Text(c, pairHint).FontSize(11).TextColor(t.Warning).Wrap()
+			ui.Text(c, pairHint).FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 		}
 	})
 }
@@ -164,7 +164,7 @@ func (a *app) lanShareView(c *ui.Context) {
 		view = a.lanShare.View()
 	}
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(8).Children(func() {
 			dialogHeader(c, "局域网分享", lanShareStateText(view))
 			if a.lanShare == nil || a.lanShare.Component().Availability != components.Ready {
 				ui.Text(c, "分享组件不可用，请检查安装包；基础 VPN 连接仍可使用。").Wrap()
@@ -175,11 +175,11 @@ func (a *app) lanShareView(c *ui.Context) {
 			}
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()).MinHeight(0).
 				ScrollbarInsets(4, 2, 4, 0).Children(func() {
-				ui.Column(c).Padding(0, 14, 8, 0).Gap(10).Children(func() {
+				ui.Column(c).Padding(0, 12, 8, 0).Gap(8).Children(func() {
 					ui.Text(c, "共享整个接入点，访问权限沿用该接入点；未受管公网使用同事自己的网络。").
-						FontSize(12).TextColor(t.TextMuted).Wrap()
+						FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 					ui.Text(c, "开启后记住状态，应用重启自动恢复；接入点未连接时等待。点击关闭共享后不再恢复。").
-						FontSize(11).TextColor(t.TextMuted).Wrap()
+						FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 
 					if !view.Enabled {
 						a.lanShareEnableForm(c, d)
@@ -187,19 +187,19 @@ func (a *app) lanShareView(c *ui.Context) {
 						a.lanShareManageBody(c, d, view)
 					}
 					if d.notice != "" {
-						ui.Text(c, d.notice).FontSize(11).TextColor(t.TextMuted).Wrap()
+						ui.Text(c, d.notice).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 					}
 					if d.err != "" {
-						ui.Text(c, d.err).FontSize(11).TextColor(t.Danger).Wrap()
+						ui.Text(c, d.err).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 					}
 					if d.confirmClose {
 						ui.Text(c, fmt.Sprintf("将中断 %d 个活跃客户端的资源访问，当前口令立即失效，下次启动不再恢复。", view.Clients)).
-							FontSize(12).TextColor(t.Danger).Wrap()
+							FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 					}
 				})
 			})
 			dialogFooter(c, func() {
-				if ui.Button(c, "关闭面板").FontSize(11).Clicked() {
+				if ui.Button(c, "关闭面板").FontSize(fontSizeMeta).Clicked() {
 					d.open = false
 				}
 				ui.Row(c).Grow(1)
@@ -207,32 +207,32 @@ func (a *app) lanShareView(c *ui.Context) {
 					if d.busy {
 						ui.Spinner(c)
 					}
-					if ui.PrimaryButton(c, "开启共享").FontSize(11).
+					if ui.PrimaryButton(c, "开启共享").FontSize(fontSizeMeta).
 						Disabled(d.busy || d.pointID == "").Clicked() {
 						a.enableLANShare()
 					}
 					return
 				}
-				if ui.Button(c, "复制分享口令").FontSize(11).
+				if ui.Button(c, "复制分享口令").FontSize(fontSizeMeta).
 					Disabled(view.State != relay.StateRunning).Clicked() {
 					a.copyLANShareCode()
 				}
-				if ui.Button(c, "重试恢复").FontSize(11).Disabled(d.busy).Clicked() {
+				if ui.Button(c, "重试恢复").FontSize(fontSizeMeta).Disabled(d.busy).Clicked() {
 					a.retryLANShare()
 				}
 				if view.FailureCode == "persist" && !view.Enabled {
-					if ui.Button(c, "重试保存关闭状态").FontSize(11).Disabled(d.busy).Clicked() {
+					if ui.Button(c, "重试保存关闭状态").FontSize(fontSizeMeta).Disabled(d.busy).Clicked() {
 						a.retryPersistLANShareDisable()
 					}
 				}
 				if d.confirmClose {
-					if ui.PrimaryButton(c, "确认关闭共享").FontSize(11).Background(t.Danger).
+					if ui.PrimaryButton(c, "确认关闭共享").FontSize(fontSizeMeta).Background(t.Danger).
 						TextColor(t.AccentText).Disabled(d.busy).Clicked() {
 						a.disableLANShare()
 					}
 					return
 				}
-				if ui.Button(c, "关闭共享").FontSize(11).Disabled(d.busy).Clicked() {
+				if ui.Button(c, "关闭共享").FontSize(fontSizeMeta).Disabled(d.busy).Clicked() {
 					if view.Clients > 0 {
 						d.confirmClose = true
 						a.invalidate()
@@ -275,7 +275,7 @@ func (a *app) lanShareEnableForm(c *ui.Context, d *lanShareDraft) {
 	}
 	ui.Field(c, "共享接入点", func() {
 		if len(labels) == 0 {
-			ui.Text(c, "还没有可分享的 VPN 接入点").FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(c, "还没有可分享的 VPN 接入点").FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted)
 			return
 		}
 		next := selected
@@ -306,19 +306,19 @@ func (a *app) lanShareEnableForm(c *ui.Context, d *lanShareDraft) {
 		})
 	} else {
 		ui.Text(c, "没有可用的局域网地址（需要已连接的 Wi-Fi 或有线网络）").
-			FontSize(12).TextColor(c.Theme().Warning).Wrap()
+			FontSize(fontSizeMeta).TextColor(c.Theme().Warning).Wrap()
 	}
 	ui.Column(c).Gap(4).Children(func() {
 		ui.Checkbox(c, &d.discovery, "允许同一网络的同事发现")
 		ui.Text(c, "同一网络的其他设备可以看到公开名称和连接地址；加入仍需邀请码配对或完整分享口令。").
-			FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+			FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
 		if d.discovery {
 			ui.Field(c, "公开名称", func() {
 				ui.TextInput(c, &d.discoveryName).
 					Placeholder(a.discoveryNamePlaceholder()).
 					Width(320).Changed()
 				ui.Text(c, "留空使用默认名称；不会使用 VPN 名称、账号或计算机名。").
-					FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+					FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
 			})
 		}
 	})
@@ -351,31 +351,35 @@ func (a *app) lanShareManageBody(c *ui.Context, d *lanShareDraft, view relay.Vie
 	}
 	if subnet != "" {
 		ui.Text(c, "同事需要和本机在同一网段（"+subnet+"）内，并且没有被 Wi-Fi 访客网络或 AP 隔离挡住。").
-			FontSize(11).TextColor(t.TextMuted).Wrap()
+			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 	}
 	for _, row := range rows {
 		ui.Row(c).Gap(8).Children(func() {
-			ui.Text(c, row[0]).FontSize(12).TextColor(t.TextMuted).Width(110)
-			ui.Text(c, row[1]).FontSize(12).Wrap()
+			ui.Text(c, row[0]).FontSize(fontSizeMeta).TextColor(t.TextMuted).Width(110)
+			value := ui.Text(c, row[1]).FontSize(fontSizeMeta).Wrap()
+			switch row[0] {
+			case "监听地址", "所在网段", "端口", "证书有效期至":
+				value.Font("monospace")
+			}
 		})
 	}
 	if d.showCode {
 		if code, err := a.lanShareCode(); err == nil {
-			ui.Text(c, "分享口令（含访问权限，请通过可信渠道发送）：").FontSize(11).TextColor(t.TextMuted)
-			ui.Text(c, code).Font("monospace").FontSize(10).Wrap()
+			ui.Text(c, "分享口令（含访问权限，请通过可信渠道发送）：").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+			ui.Text(c, code).Font("monospace").FontSize(fontSizeMeta).Wrap()
 		} else {
-			ui.Text(c, "共享尚未运行，暂时没有可用的分享口令").FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, "共享尚未运行，暂时没有可用的分享口令").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		}
 	}
 	ui.Row(c).Gap(8).Children(func() {
-		if ui.Button(c, "显示分享口令").FontSize(11).Disabled(view.State != relay.StateRunning).Clicked() {
+		if ui.Button(c, "显示分享口令").FontSize(fontSizeMeta).Disabled(view.State != relay.StateRunning).Clicked() {
 			d.showCode = !d.showCode
 		}
-		if ui.Button(c, "更换口令").Label("更换口令并断开现有连接").FontSize(11).Disabled(true).Clicked() {
+		if ui.Button(c, "更换口令").Label("更换口令并断开现有连接").FontSize(fontSizeMeta).Disabled(true).Clicked() {
 		}
 	})
 	if view.State == relay.StateBlocked && view.Failure != "" {
-		ui.Text(c, "原因："+view.Failure).FontSize(12).TextColor(t.Danger).Wrap()
+		ui.Text(c, "原因："+view.Failure).FontSize(fontSizeMeta).TextColor(t.Danger).Wrap()
 	}
 	a.lanShareDiscoveryView(c, view)
 	if view.Pairing {
@@ -383,18 +387,18 @@ func (a *app) lanShareManageBody(c *ui.Context, d *lanShareDraft, view relay.Vie
 	}
 	if view.State == relay.StateRunning {
 		info := relayfirewall.FirewallInfo()
-		ui.Column(c).Gap(3).Children(func() {
+		ui.Column(c).Gap(4).Children(func() {
 			for _, line := range info.Lines {
-				ui.Text(c, line).FontSize(11).TextColor(t.TextMuted).Wrap()
+				ui.Text(c, line).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 			}
 			if info.Automatic {
 				ui.Text(c, "本程序只在点击「允许局域网连接」并完成系统授权后修改防火墙，不会在开启共享时静默改规则。").
-					FontSize(11).TextColor(t.TextMuted).Wrap()
+					FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 			}
 		})
 		a.lanShareFirewallView(c, view)
 		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, "连接诊断").Label("分享状态检查").FontSize(11).Clicked() {
+			if ui.Button(c, "连接诊断").Label("分享状态检查").FontSize(fontSizeMeta).Clicked() {
 				a.openLANShareDiagnose()
 			}
 		})

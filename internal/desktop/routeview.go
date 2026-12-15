@@ -161,36 +161,36 @@ func (a *app) routesView(c *ui.Context) {
 		return
 	}
 	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(10).Children(func() {
+		ui.Column(c).Width(a.dialogWidth(dialogWide)).Gap(8).Children(func() {
 			dialogHeader(c, "网络授权与路由", "只读预览：不查询 DNS、不连业务端口、不分配映射地址")
 			// 弹窗内的分段也用与主界面一致的胶囊导航。
 			ui.Segmented(c, &d.tab, "路由预览", "授权资源", "用户策略").Label("授权视图")
 			ui.Scroll(c).MaxHeight(a.dialogBodyMaxHeight()-40).MinHeight(0).
 				ScrollbarInsets(4, 2, 4, 0).Children(func() {
-				ui.Column(c).Padding(0, 14, 8, 0).Gap(10).Children(func() {
+				ui.Column(c).Padding(0, 12, 8, 0).Gap(8).Children(func() {
 					switch d.tab {
 					case 0:
-						ui.Text(c, "预览只读取当前规则，不查询 DNS、不连接业务端口，也不分配映射地址。").FontSize(13).Wrap()
+						ui.Text(c, "预览只读取当前规则，不查询 DNS、不连接业务端口，也不分配映射地址。").FontSize(fontSizeBody).Wrap()
 						ui.Field(c, "目标（主机:端口）", func() { ui.TextInput(c, &d.target).Placeholder("db.corp.example:443") })
 						ui.Field(c, "协议", func() { ui.Select(c, &d.network, []string{"tcp", "udp", "tcp6", "udp6"}) })
 						ui.Field(c, "入口绑定", func() { ui.Select(c, &d.binding, a.routeChoices("自动归属")) })
-						if ui.PrimaryButton(c, "预览路由").FontSize(11).Clicked() {
+						if ui.PrimaryButton(c, "预览路由").FontSize(fontSizeMeta).Clicked() {
 							a.previewRoute()
 						}
-						ui.Text(c, d.result).FontSize(13).Wrap()
+						ui.Text(c, d.result).FontSize(fontSizeBody).Wrap()
 					case 1:
 						a.routeResources(c)
 					case 2:
 						a.routePolicies(c)
 					}
 					if d.err != "" {
-						ui.Text(c, d.err).FontSize(11).TextColor(c.Theme().Danger).Wrap()
+						ui.Text(c, d.err).FontSize(fontSizeMeta).TextColor(c.Theme().Danger).Wrap()
 					}
 				})
 			})
 			dialogFooter(c, func() {
 				ui.Row(c).Grow(1)
-				if ui.Button(c, "关闭").FontSize(11).Clicked() {
+				if ui.Button(c, "关闭").FontSize(fontSizeMeta).Clicked() {
 					d.open = false
 				}
 			})
@@ -200,7 +200,7 @@ func (a *app) routesView(c *ui.Context) {
 
 func (a *app) routeResources(c *ui.Context) {
 	d := &a.routes
-	ui.Text(c, "网关授权只读；DNS 声明用于归属解析，不授予业务端口权限。离线记录仅用于防止错误回退。").FontSize(13).Wrap()
+	ui.Text(c, "网关授权只读；DNS 声明用于归属解析，不授予业务端口权限。离线记录仅用于防止错误回退。").FontSize(fontSizeBody).Wrap()
 	ui.Select(c, &d.filter, a.routeChoices("所有网关"))
 	ui.SearchField(c, &d.query).Placeholder("搜索域名、地址或网关")
 	query := strings.ToLower(strings.TrimSpace(d.query))
@@ -236,25 +236,25 @@ func (a *app) routeResources(c *ui.Context) {
 				continue
 			}
 			if count >= 150 {
-				ui.Text(c, "仅显示前 150 条，请缩小搜索范围。").FontSize(11)
+				ui.Text(c, "仅显示前 150 条，请缩小搜索范围。").FontSize(fontSizeMeta)
 				return
 			}
 			count++
-			ui.Column(c).Padding(6).Gap(3).Children(func() {
-				ui.Text(c, line).FontSize(13).Wrap()
-				ui.Text(c, fmt.Sprintf("来源 %s · %s · 会话 %d · 资源 %s", g.Name, state, g.Generation, g.Version)).FontSize(11).TextColor(c.Theme().TextMuted).Wrap()
+			ui.Column(c).Padding(8).Gap(4).Children(func() {
+				ui.Text(c, line).FontSize(fontSizeBody).Wrap()
+				ui.Text(c, fmt.Sprintf("来源 %s · %s · 会话 %d · 资源 %s", g.Name, state, g.Generation, g.Version)).FontSize(fontSizeMeta).TextColor(c.Theme().TextMuted).Wrap()
 			})
 		}
 	}
 	if count == 0 {
-		ui.Text(c, "没有匹配的网络授权记录").FontSize(13)
+		ui.Text(c, "没有匹配的网络授权记录").FontSize(fontSizeBody)
 	}
-	ui.Text(c, "使用路由预览检查具体端口的归属冲突；最近实际出口可在访问日志的详情中查看。").FontSize(11).Wrap()
+	ui.Text(c, "使用路由预览检查具体端口的归属冲突；最近实际出口可在访问日志的详情中查看。").FontSize(fontSizeMeta).Wrap()
 }
 
 func (a *app) routePolicies(c *ui.Context) {
 	d := &a.routes
-	ui.Text(c, "用户策略按列表顺序首次匹配生效。指定网关仍须通过授权；同业务出口只有明确添加后才能相互重试。").FontSize(13).Wrap()
+	ui.Text(c, "用户策略按列表顺序首次匹配生效。指定网关仍须通过授权；同业务出口只有明确添加后才能相互重试。").FontSize(fontSizeBody).Wrap()
 	ui.Field(c, "域名 / IP / CIDR", func() { ui.TextInput(c, &d.pattern).Placeholder("git.corp.example 或 10.20.0.0/24") })
 	ui.Field(c, "协议", func() { ui.Select(c, &d.protocol, []string{"tcp", "udp", "all"}) })
 	ui.Field(c, "端口范围", func() { ui.TextInput(c, &d.ports).Placeholder("443 或 1-65535") })
@@ -262,19 +262,19 @@ func (a *app) routePolicies(c *ui.Context) {
 	if d.action == "指定网关" {
 		ui.Select(c, &d.gateway, a.routeChoices("请选择网关"))
 	}
-	if ui.Button(c, "添加策略").FontSize(11).Clicked() {
+	if ui.Button(c, "添加策略").FontSize(fontSizeMeta).Clicked() {
 		a.addRoutePolicy(false)
 	}
 	for i, p := range a.cfg.Settings.RoutePolicies {
-		ui.Row(c).Gap(6).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d. %s · %s:%d–%d · %s %s", i+1, p.Pattern, p.Protocol, p.PortMin, p.PortMax, map[string]string{"auto": "自动", "gateway": "指定网关", "direct": "原网络", "block": "阻止"}[p.Action], p.GatewayID)).FontSize(11).Grow(1).Wrap()
-			if ui.Button(c, "上移").Label("上移策略 " + p.ID).FontSize(11).Disabled(i == 0).Clicked() {
+		ui.Row(c).Gap(8).Children(func() {
+			ui.Text(c, fmt.Sprintf("%d. %s · %s:%d–%d · %s %s", i+1, p.Pattern, p.Protocol, p.PortMin, p.PortMax, map[string]string{"auto": "自动", "gateway": "指定网关", "direct": "原网络", "block": "阻止"}[p.Action], p.GatewayID)).FontSize(fontSizeMeta).Grow(1).Wrap()
+			if ui.Button(c, "上移").Label("上移策略 " + p.ID).FontSize(fontSizeMeta).Disabled(i == 0).Clicked() {
 				a.updateRoutes(func(s *model.Settings) error {
 					s.RoutePolicies[i-1], s.RoutePolicies[i] = s.RoutePolicies[i], s.RoutePolicies[i-1]
 					return nil
 				})
 			}
-			if ui.Button(c, "删除").Label("删除策略 " + p.ID).FontSize(11).Clicked() {
+			if ui.Button(c, "删除").Label("删除策略 " + p.ID).FontSize(fontSizeMeta).Clicked() {
 				a.updateRoutes(func(s *model.Settings) error {
 					s.RoutePolicies = append(s.RoutePolicies[:i], s.RoutePolicies[i+1:]...)
 					return nil
@@ -282,10 +282,10 @@ func (a *app) routePolicies(c *ui.Context) {
 			}
 		})
 	}
-	ui.Divider(c)
-	ui.Text(c, "同业务备用出口（沿用上方目标、协议和端口）").FontSize(13).Bold()
+	divider(c)
+	ui.Text(c, "同业务备用出口（沿用上方目标、协议和端口）").FontSize(fontSizeBody).Bold()
 	ui.Checkbox(c, &d.dnsFailover, "名称服务也等价：DNS 所属网关离线时允许备用")
-	ui.Text(c, "此选项声明整个名称的 DNS 服务等价，与业务端口无关。新查询按下方网关顺序选择在线归属；固定 DNS 归属仍优先。已发布地址不改绑，查询超时不尝试其他网关。").FontSize(11).Wrap()
+	ui.Text(c, "此选项声明整个名称的 DNS 服务等价，与业务端口无关。新查询按下方网关顺序选择在线归属；固定 DNS 归属仍优先。已发布地址不改绑，查询超时不尝试其他网关。").FontSize(fontSizeMeta).Wrap()
 	for _, p := range a.cfg.Points {
 		if d.shared[p.ID] == nil {
 			v := false
@@ -293,17 +293,17 @@ func (a *app) routePolicies(c *ui.Context) {
 		}
 		ui.Checkbox(c, d.shared[p.ID], a.pointChoice(p))
 	}
-	if ui.Button(c, "添加同业务出口组").FontSize(11).Clicked() {
+	if ui.Button(c, "添加同业务出口组").FontSize(fontSizeMeta).Clicked() {
 		a.addRoutePolicy(true)
 	}
 	for i, g := range a.cfg.Settings.SharedExits {
-		ui.Row(c).Gap(6).Children(func() {
+		ui.Row(c).Gap(8).Children(func() {
 			dns := ""
 			if g.DNSFailover {
 				dns = " · DNS 离线备用"
 			}
-			ui.Text(c, fmt.Sprintf("%s · %s:%d–%d · %s%s", g.Pattern, g.Protocol, g.PortMin, g.PortMax, strings.Join(g.Gateways, ", "), dns)).FontSize(11).Grow(1).Wrap()
-			if ui.Button(c, "删除").Label("删除出口组 " + g.ID).FontSize(11).Clicked() {
+			ui.Text(c, fmt.Sprintf("%s · %s:%d–%d · %s%s", g.Pattern, g.Protocol, g.PortMin, g.PortMax, strings.Join(g.Gateways, ", "), dns)).FontSize(fontSizeMeta).Grow(1).Wrap()
+			if ui.Button(c, "删除").Label("删除出口组 " + g.ID).FontSize(fontSizeMeta).Clicked() {
 				a.updateRoutes(func(s *model.Settings) error {
 					s.SharedExits = append(s.SharedExits[:i], s.SharedExits[i+1:]...)
 					return nil
@@ -312,18 +312,18 @@ func (a *app) routePolicies(c *ui.Context) {
 		})
 	}
 	ui.Field(c, "单次拨号预算（毫秒）", func() { ui.TextInput(c, &d.each) })
-	ui.Text(c, "域名默认 DNS 归属（沿用上方域名；与业务端口策略分开）").FontSize(13).Bold()
+	ui.Text(c, "域名默认 DNS 归属（沿用上方域名；与业务端口策略分开）").FontSize(fontSizeBody).Bold()
 	ui.Select(c, &d.gateway, a.routeChoices("请选择网关"))
-	if ui.Button(c, "添加 DNS 默认归属").FontSize(11).Clicked() {
+	if ui.Button(c, "添加 DNS 默认归属").FontSize(fontSizeMeta).Clicked() {
 		a.updateRoutes(func(s *model.Settings) error {
 			s.DNSBindings = append(s.DNSBindings, routing.DNSBinding{ID: model.NewID(), Pattern: strings.TrimSpace(d.pattern), GatewayID: a.routePoint(d.gateway)})
 			return nil
 		})
 	}
 	for i, b := range a.cfg.Settings.DNSBindings {
-		ui.Row(c).Gap(6).Children(func() {
-			ui.Text(c, b.Pattern+" → "+b.GatewayID).FontSize(11).Grow(1)
-			if ui.Button(c, "删除").Label("删除 DNS 归属 " + b.ID).FontSize(11).Clicked() {
+		ui.Row(c).Gap(8).Children(func() {
+			ui.Text(c, b.Pattern+" → "+b.GatewayID).FontSize(fontSizeMeta).Grow(1)
+			if ui.Button(c, "删除").Label("删除 DNS 归属 " + b.ID).FontSize(fontSizeMeta).Clicked() {
 				a.updateRoutes(func(s *model.Settings) error {
 					s.DNSBindings = append(s.DNSBindings[:i], s.DNSBindings[i+1:]...)
 					return nil
@@ -332,7 +332,7 @@ func (a *app) routePolicies(c *ui.Context) {
 		})
 	}
 	ui.Field(c, "总拨号预算（毫秒）", func() { ui.TextInput(c, &d.total) })
-	if ui.Button(c, "保存拨号预算").FontSize(11).Clicked() {
+	if ui.Button(c, "保存拨号预算").FontSize(fontSizeMeta).Clicked() {
 		a.updateRoutes(func(s *model.Settings) error {
 			each, e1 := strconv.Atoi(d.each)
 			total, e2 := strconv.Atoi(d.total)

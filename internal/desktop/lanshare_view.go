@@ -54,7 +54,7 @@ func (a *app) lanShareStrip(c *ui.Context) {
 // professional mode: sharing is not an advanced-only feature.
 func (a *app) lanShareSection(c *ui.Context) {
 	t := c.Theme()
-	settingsGroup(c, "局域网分享", func() {
+	settingsCardGroup(c, "局域网分享", func() {
 		if a.lanShare == nil {
 			ui.Text(c, "局域网分享尚未初始化").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 			return

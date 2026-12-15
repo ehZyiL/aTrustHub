@@ -188,8 +188,20 @@ const (
 	appCaptureHint   = "应用接管按接入点授权的网段和域名接管内网流量，不修改公网默认路由；仅需接管指定软件时请使用「本机软件」。"
 )
 
+// settingsGroup 是设置页里的扁平分组：只靠标题与留白分隔，避免一层层卡片框。
 func settingsGroup(c *ui.Context, title string, content func()) {
 	ui.Column(c).Padding(2, 0).Gap(8).Children(func() {
+		ui.Text(c, title).FontSize(fontSizeSection).Bold()
+		content()
+	})
+}
+
+// settingsCardGroup 保留卡片容器，给备份、清理、局域网分享这类步骤/操作密集的页面
+// 做边界；设置页的通用/网络/关于继续用扁平分组。
+func settingsCardGroup(c *ui.Context, title string, content func()) {
+	t := c.Theme()
+	ui.Column(c).Padding(12, 12).Gap(8).Radius(radiusCard).Border(1, hairline(t)).
+		Background(t.Surface).Children(func() {
 		ui.Text(c, title).FontSize(fontSizeSection).Bold()
 		content()
 	})

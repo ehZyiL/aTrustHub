@@ -221,7 +221,7 @@ func (a *app) backupSection(c *ui.Context) {
 	view := a.viewBackup()
 	p := &a.backupPanel
 
-	settingsGroup(c, "WebDAV 远端", func() {
+	settingsCardGroup(c, "WebDAV 远端", func() {
 		ui.Field(c, "服务器地址", func() {
 			ui.TextInput(c, &p.endpoint).Placeholder("https://example.com/dav/user/webdav").Width(360)
 		})
@@ -254,7 +254,7 @@ func (a *app) backupSection(c *ui.Context) {
 			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 	})
 
-	settingsGroup(c, "备份口令", func() {
+	settingsCardGroup(c, "备份口令", func() {
 		ui.Row(c).Gap(12).AlignItems(ui.End).Wrap().Children(func() {
 			ui.Field(c, "口令", func() {
 				input := ui.TextInput(c, &p.passphrase).Width(240)
@@ -276,7 +276,7 @@ func (a *app) backupSection(c *ui.Context) {
 			FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap().MaxWidth(560)
 	})
 
-	settingsGroup(c, "操作", func() {
+	settingsCardGroup(c, "操作", func() {
 		ui.Row(c).Gap(8).Wrap().Children(func() {
 			if ui.Button(c, "立即本地备份").FontSize(fontSizeMeta).Clicked() {
 				a.backupLocalAction()
@@ -313,7 +313,7 @@ func (a *app) backupSection(c *ui.Context) {
 		a.backupPlanSection(c, view)
 	}
 	if len(view.snapshots) > 0 {
-		settingsGroup(c, "本地备份", func() {
+		settingsCardGroup(c, "本地备份", func() {
 			limit := len(view.snapshots)
 			if limit > 5 {
 				limit = 5
@@ -361,7 +361,7 @@ func (a *app) backupStatusLine(view backupView) string {
 func (a *app) backupPlanSection(c *ui.Context, view backupView) {
 	t := c.Theme()
 	plan := view.plan
-	settingsGroup(c, "恢复预览", func() {
+	settingsCardGroup(c, "恢复预览", func() {
 		ui.Text(c, plan.Source).FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		if plan.DeviceName != "" {
 			ui.Text(c, "来自 "+plan.DeviceName).FontSize(fontSizeMeta).TextColor(t.TextMuted)

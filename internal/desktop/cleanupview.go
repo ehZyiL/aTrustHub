@@ -19,7 +19,7 @@ func (a *app) maintenanceSection(c *ui.Context) {
 	t := c.Theme()
 	licensed := a.desktopFeatureAllowed("cleanup.run")
 	canClean := licensed && !s.recoveryOpen
-	settingsGroup(c, "深信服组件与网络驱动残留", func() {
+	settingsCardGroup(c, "深信服组件与网络驱动残留", func() {
 		switch {
 		case s.recoveryOpen:
 			ui.Text(c, "正在查看备份与恢复；关闭恢复面板后可以继续扫描和清理。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
@@ -95,7 +95,7 @@ func (a *app) maintenanceSection(c *ui.Context) {
 		}
 	})
 	if len(s.view.Backups) > 0 {
-		settingsGroup(c, "备份与恢复", func() {
+		settingsCardGroup(c, "备份与恢复", func() {
 			for _, b := range s.view.Backups {
 				ui.Row(c).Gap(8).Children(func() {
 					ui.Text(c, fmt.Sprintf("%s · 文件 %d · 注册表 %d · 证书 %d · 策略 %d", b.CreatedAt.Format("2006-01-02 15:04"), b.Files, b.Registry, b.Certificates, b.Policies)).FontSize(fontSizeMeta).Font("monospace")
@@ -108,7 +108,7 @@ func (a *app) maintenanceSection(c *ui.Context) {
 		})
 	}
 	if (s.confirm == contract.Restore || canClean && s.confirm == contract.Apply) && !s.busy {
-		settingsGroup(c, "确认操作", func() {
+		settingsCardGroup(c, "确认操作", func() {
 			ui.Text(c, "清理会修改所选系统组件；备份可恢复已保存的文件、注册表和证书，驱动或程序可能仍需重新安装。取消会等待当前单项操作完成。").FontSize(fontSizeMeta).Wrap()
 			ui.Row(c).Gap(8).Children(func() {
 				if ui.Button(c, "确认执行").Clicked() {
@@ -123,7 +123,7 @@ func (a *app) maintenanceSection(c *ui.Context) {
 		})
 	}
 	if len(s.view.Logs) > 0 {
-		settingsGroup(c, "任务进度", func() {
+		settingsCardGroup(c, "任务进度", func() {
 			ui.Scroll(c).MaxHeight(180).Children(func() {
 				ui.Column(c).Gap(4).Children(func() {
 					for _, line := range s.view.Logs {

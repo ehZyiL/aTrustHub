@@ -134,8 +134,10 @@ func TestCatalogSimpleModeSearchAndNonWebDetails(t *testing.T) {
 	a.serviceSearchOpen = true
 	waitDesktopCatalog(t, a)
 	tt := ui.NewTester(a.view, 720, 520)
-	if !tt.HasText("内网服务") {
-		t.Fatal("simple mode search unavailable")
+	for _, label := range []string{"返回首页", "搜索网站和服务"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("simple mode search unavailable: missing %q; texts = %v", label, tt.Texts())
+		}
 	}
 	if err := tt.Click("返回首页"); err != nil {
 		t.Fatal(err)

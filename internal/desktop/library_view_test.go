@@ -57,41 +57,64 @@ func TestOfflinePinPersistsAndQuickEntryDoesNotDuplicateOnlinePoint(t *testing.T
 		t.Fatal("pin not persisted", err)
 	}
 	tiles := a.quickTiles()
-	if len(tiles) != 2 {
-		t.Fatal("duplicate/missing quick entries", len(tiles))
-	}
-	var offline *quickTile
-	for i := range tiles {
-		if tiles[i].label == a.cfg.Points[1].Name {
-			offline = &tiles[i]
+	countPoints := func(name string) (int, *quickTile) {
+		count := 0
+		var found *quickTile
+		for i := range tiles {
+			if tiles[i].label == name {
+				count++
+				found = &tiles[i]
+			}
 		}
+		return count, found
 	}
-	if offline == nil || offline.action.label != "连接" {
-		t.Fatal("offline pinned point has no connect action")
+	onlineName, offlineName := a.cfg.Points[0].Name, a.cfg.Points[1].Name
+	if n, _ := countPoints(onlineName); n != 1 {
+		t.Fatalf("online quick entry count = %d, want 1", n)
 	}
-	offline.open()
+	if n, offline := countPoints(offlineName); n != 1 || offline == nil {
+		t.Fatalf("offline pinned quick entry count = %d, want 1", n)
+	} else {
+		if offline.action.label == "连接" || offline.action.label == "断开" {
+			t.Fatal("quick entry should not duplicate connect/disconnect actions")
+		}
+		offline.open()
+	}
 	if a.revealPointID != offlineID || a.editor.open {
 		t.Fatal("quick entry did not locate point")
 	}
 	a.pinPoint(offlineID, false)
-	if len(a.quickTiles()) != 1 || !a.librarySnapshot().IsPinned(onlineID) {
+	tiles = a.quickTiles()
+	if n, _ := countPoints(offlineName); n != 0 {
+		t.Fatalf("unpinned offline quick entry count = %d, want 0", n)
+	}
+	if n, _ := countPoints(onlineName); n != 1 || !a.librarySnapshot().IsPinned(onlineID) {
 		t.Fatal("unpin affected other points")
 	}
 }
 
-func TestPinButtonDoesNotOpenPointEditor(t *testing.T) {
+func TestPinMenuDoesNotOpenPointEditor(t *testing.T) {
 	a := layoutApp(t)
 	v, _ := a.mgr.View(a.cfg.Points[1].ID)
 	tt := ui.NewTester(func(c *ui.Context) { a.pointCard(c, v) }, 880, 520)
 	tt.Frame()
-	if err := tt.Click("置顶 " + v.Name); err != nil {
-		t.Fatal(err)
+	if _, ok := tt.Find("置顶 " + v.Name); ok {
+		t.Fatal("置顶不应作为行内常驻按钮")
+	}
+	if err := tt.Click("更多操作 " + v.Name); err != nil {
+		t.Fatalf("打开更多菜单：%v", err)
+	}
+	if err := tt.Click("置顶"); err != nil {
+		t.Fatalf("点击置顶：%v", err)
 	}
 	tt.Frame()
 	if a.editor.open || !a.librarySnapshot().IsPinned(v.ID) {
 		t.Fatal("pin click also edited point or failed persistence")
 	}
-	if _, ok := tt.Find("取消置顶 " + v.Name); !ok {
+	if err := tt.Click("更多操作 " + v.Name); err != nil {
+		t.Fatalf("重新打开更多菜单：%v", err)
+	}
+	if _, ok := tt.Find("取消置顶"); !ok {
 		t.Fatal("pin state not reflected")
 	}
 }

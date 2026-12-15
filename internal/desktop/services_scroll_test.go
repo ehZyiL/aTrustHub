@@ -52,7 +52,7 @@ func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
 	tt := ui.NewTester(a.view, 720, 520)
 	search, _ := tt.Find("搜索网站和服务")
 	filter, _ := tt.Find("筛选内网服务")
-	footer, _ := tt.Find("统一入口")
+	footer, _ := tt.Find("本机项目 0 个运行中")
 	first, _ := tt.Find("网站操作 " + a.librarySnapshot().Shared.Sites[0].ID)
 	// Drag the actual scrollbar in the clear lane from the top to the bottom.
 	x, y := search.X+search.W-7, filter.Y+filter.H+20
@@ -63,7 +63,7 @@ func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
 	if moved, _ := tt.Find("网站操作 " + a.librarySnapshot().Shared.Sites[0].ID); moved.Y >= first.Y {
 		t.Fatal("scrollbar drag did not move the list")
 	}
-	for label, expected := range map[string]ui.Rect{"搜索网站和服务": search, "筛选内网服务": filter, "统一入口": footer} {
+	for label, expected := range map[string]ui.Rect{"搜索网站和服务": search, "筛选内网服务": filter, "本机项目 0 个运行中": footer} {
 		if actual, ok := tt.Find(label); !ok || actual != expected {
 			t.Errorf("scrolling moved fixed control %q: %+v, expected %+v", label, actual, expected)
 		}
@@ -73,7 +73,11 @@ func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
 	var r ui.Rect
 	for i, entry := range page.Entries {
 		service := entry.Services[0]
-		candidate, ok := tt.Find("切换服务 " + service.PointID + "/" + service.ID)
+		label := "连接方式 " + service.PointID + "/" + service.ID
+		if service.URL != "" {
+			label = "打开服务 " + service.PointID + "/" + service.ID
+		}
+		candidate, ok := tt.Find(label)
 		if ok && candidate.W > 0 && candidate.H > 0 && candidate.Y > filter.Y+filter.H && candidate.Y+candidate.H < footer.Y && candidate.Y > r.Y {
 			selected, r = i, candidate
 		}
@@ -88,7 +92,7 @@ func TestServicesScrollbarDragKeepsControlsAndFooterSeparate(t *testing.T) {
 	x, y = r.X+r.W-1, r.Y+r.H/2
 	tt.Move(x, y)
 	tt.ClickAt(x, y)
-	if a.appEnabled(service.PointID, service.ID) {
-		t.Fatalf("hovered scrollbar intercepted the visible gateway action: button=%+v click=(%v,%v)", r, x, y)
+	if !a.detailOpen || a.catalogDetail == nil || a.catalogDetail.service.ID != service.ID {
+		t.Fatalf("hovered scrollbar intercepted the visible gateway action: button=%+v click=(%v,%v) detail=%+v", r, x, y, a.catalogDetail)
 	}
 }

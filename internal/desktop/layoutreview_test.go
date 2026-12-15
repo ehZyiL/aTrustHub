@@ -239,14 +239,14 @@ func TestDialogFitsWindow(t *testing.T) {
 	}
 }
 
-// 点行应当直接进编辑器；点行内的启动按钮不应顺带打开编辑器。
+// 项目行名是独立的编辑入口；点行内的启动按钮不应顺带打开编辑器。
 func TestLocalAppRowClickOpensEditor(t *testing.T) {
 	a := layoutApp(t)
 	a.tab = 3
 	tt := ui.NewTester(a.view, 1120, 780)
 	tt.Frame()
-	if err := tt.Click("生产报表数据库"); err != nil {
-		t.Fatalf("点击项目行：%v", err)
+	if err := tt.Click("编辑项目 生产报表数据库"); err != nil {
+		t.Fatalf("点击项目行编辑入口：%v", err)
 	}
 	tt.Frame()
 	if !a.localEditor.open || a.localEditor.id == "" {
@@ -285,14 +285,14 @@ func TestGroupHeadersToggle(t *testing.T) {
 		if !tt.HasText(tc.inside) {
 			t.Fatalf("tab %d: 展开状态缺少 %q", tc.tab, tc.inside)
 		}
-		if err := tt.Click(tc.header); err != nil {
+		if err := tt.Click("折叠 " + tc.header); err != nil {
 			t.Fatalf("tab %d: 点击分组头 %q: %v", tc.tab, tc.header, err)
 		}
 		tt.Frame()
 		if tt.HasText(tc.inside) {
 			t.Errorf("tab %d: 收起后仍显示 %q", tc.tab, tc.inside)
 		}
-		if err := tt.Click(tc.header); err != nil {
+		if err := tt.Click("展开 " + tc.header); err != nil {
 			t.Fatalf("tab %d: 再次点击分组头 %q: %v", tc.tab, tc.header, err)
 		}
 		tt.Frame()

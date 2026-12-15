@@ -201,14 +201,19 @@ func TestEnabledFilterRetainsEmptyGatewayActions(t *testing.T) {
 	}
 	a.serviceFilter = 3
 	waitDesktopCatalog(t, a)
-	tt := ui.NewTester(func(c *ui.Context) { a.gatewayAppsSection(c) }, 1120, 780)
 	for _, point := range a.serviceCatalog.versions {
 		if point.Count == 0 {
 			continue
 		}
-		for _, label := range []string{"网络规则与诊断 " + point.Name, "启用所有 " + point.Name} {
+		tt := ui.NewTester(func(c *ui.Context) { a.gatewayAppsSection(c) }, 1120, 780)
+		tt.Frame()
+		if err := tt.Click("网关管理 " + point.Name); err != nil {
+			t.Errorf("empty gateway lost management menu %s: %v", point.Name, err)
+			continue
+		}
+		for _, label := range []string{"网络规则与诊断", "启用所有", "停用所有"} {
 			if _, ok := tt.Find(label); !ok {
-				t.Errorf("empty gateway lost action %s", label)
+				t.Errorf("empty gateway menu lost action %s", label)
 			}
 		}
 	}

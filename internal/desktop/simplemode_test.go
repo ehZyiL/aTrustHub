@@ -442,17 +442,17 @@ func TestSimpleModeKeepsSocksPorts(t *testing.T) {
 	}
 }
 
-// 多接入点退回列表时，「查看访问日志」也不能跳到简单模式里不存在的 tab 2。
+// 多接入点退回列表时，失败汇总也不能跳到简单模式里不存在的 tab 2。
 func TestSimpleFallbackLogEntry(t *testing.T) {
 	a := twoPointApp(t)
 	a.setSimpleMode(true)
 	a.bus.Add(vpn.AccessFail, "生产报表数据库 127.0.0.1:3306 本地端口被占用")
 	texts, tt := frames(t, a, 1120, 780)
-	if !strings.Contains(texts, "查看访问日志") {
-		t.Fatalf("失败面板没有渲染；texts = %s", texts)
+	if !strings.Contains(texts, "需要处理 1 项") {
+		t.Fatalf("失败汇总没有渲染；texts = %s", texts)
 	}
-	if err := tt.Click("查看访问日志"); err != nil {
-		t.Fatalf("点「查看访问日志」失败: %v", err)
+	if err := tt.Click("需要处理 1 项"); err != nil {
+		t.Fatalf("点失败汇总失败: %v", err)
 	}
 	tt.Frame()
 	if a.tab == 2 {

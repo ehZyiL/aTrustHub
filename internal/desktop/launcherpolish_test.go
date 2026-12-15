@@ -14,33 +14,58 @@ import (
 	"github.com/ehzyil/connect-hub/internal/vpn"
 )
 
-// 底栏只报运行环境：接管方式留在顶栏，同一个东西不该有两个入口。
+// 底栏只报运行环境：统一入口与接管方式收在接入点页摘要栏，同一个东西不该有两个入口。
 func TestEnvStripIsRuntimeOnly(t *testing.T) {
 	a := layoutApp(t)
-	tt := ui.NewTester(a.view, 1120, 780)
-	tt.Frame()
-	texts := strings.Join(tt.Texts(), "|")
-	for _, want := range []string{"统一入口", "本机项目 0 个运行中"} {
-		if !strings.Contains(texts, want) {
-			t.Errorf("底栏缺少 %q", want)
+	strip := ui.NewTester(func(c *ui.Context) { a.envStrip(c) }, 720, 120)
+	strip.Frame()
+	texts := strings.Join(strip.Texts(), "|")
+	if !strings.Contains(texts, "本机项目 0 个运行中") {
+		t.Errorf("底栏缺少运行计数；texts = %s", texts)
+	}
+	for _, unwanted := range []string{"统一入口", "接管", "助手 已就绪"} {
+		if strings.Contains(texts, unwanted) {
+			t.Errorf("底栏不该包含 %q；texts = %s", unwanted, texts)
 		}
 	}
-	if strings.Contains(texts, "助手 已就绪") {
-		t.Error("没有检查助手状态时不应显示已就绪")
+	// 摘要栏只在接入点页出现一次：统一入口、接管方式都在这里。
+	a.tab = 0
+	tt := ui.NewTester(a.view, 1120, 780)
+	tt.Frame()
+	full := strings.Join(tt.Texts(), "|")
+	for _, want := range []string{"统一入口", "接管方式"} {
+		if !strings.Contains(full, want) {
+			t.Errorf("接入点页摘要栏缺少 %q；texts = %s", want, full)
+		}
 	}
-	// 顶栏的网络状态入口会写一次「接管」，底栏再写一次就算重复。
-	if n := strings.Count(texts, "接管"); n > 1 {
-		t.Errorf("「接管」出现了 %d 次，底栏不该重复；texts = %s", n, texts)
+	count := 0
+	for _, text := range tt.Texts() {
+		if text == "接管方式" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("接管方式出现 %d 次，摘要栏不该重复；texts = %s", count, full)
 	}
 }
 
-func TestPointCardKeepsDiagnosticsInEditor(t *testing.T) {
+func TestPointCardSeparatesDetailAndEdit(t *testing.T) {
 	a := layoutApp(t)
 	tt := ui.NewTester(a.view, 880, 600)
 	tt.Frame()
-	_, hasEditButton := tt.Find("编辑 公司主网关")
-	if tt.HasText("HTTP / SOCKS5") || tt.HasText("连接详情") || tt.HasText("连接与诊断") || hasEditButton {
-		t.Fatal("首页卡片应可直接点击，连接详情和代理地址留在编辑器里")
+	if _, ok := tt.Find("编辑 公司主网关"); ok {
+		t.Fatal("首页卡片不应保留常驻编辑按钮")
+	}
+	if tt.HasText("HTTP / SOCKS5") || tt.HasText("连接与诊断") {
+		t.Fatal("代理地址和诊断不应直接铺在卡片上")
+	}
+	for _, want := range []string{"打开连接详情 公司主网关", "隧道地址", "接入点代理", "拨号延迟"} {
+		if _, ok := tt.Find(want); !ok && want == "打开连接详情 公司主网关" {
+			t.Fatalf("在线卡片缺少详情入口 %q", want)
+		}
+		if !tt.HasText(want) {
+			t.Fatalf("在线卡片缺少证据或入口 %q", want)
+		}
 	}
 	browser, hasBrowser := tt.Find("代理浏览器 公司主网关")
 	disconnect, hasDisconnect := tt.Find("断开 公司主网关")
@@ -57,23 +82,41 @@ func TestPointCardKeepsDiagnosticsInEditor(t *testing.T) {
 		t.Fatal("点击常用入口只应定位卡片")
 	}
 	tt.Frame()
-	name, ok := tt.Find("https://atrust.corp.example · alice@Radius")
-	if !ok {
-		t.Fatal("找不到接入点卡片名称")
+	if err := tt.Click("打开连接详情 公司主网关"); err != nil {
+		t.Fatalf("点击行名打开连接详情：%v", err)
 	}
-	tt.ClickAt(name.X+name.W/2, name.Y+name.H/2)
 	tt.Frame()
-	if !a.editor.open || a.editor.editingID != a.cfg.Points[0].ID {
-		t.Fatal("点击卡片应该打开对应接入点的编辑器")
+	if !a.pointDetailOpen || a.pointDetailID != a.cfg.Points[0].ID || a.editor.open {
+		t.Fatalf("点击卡片行名应打开连接详情而不是编辑器：detail=%v id=%q editor=%v", a.pointDetailOpen, a.pointDetailID, a.editor.open)
+	}
+	if !tt.HasText("连接详情") || !tt.HasText("代理地址") || tt.HasText("HTTP / SOCKS5") {
+		t.Fatal("连接详情弹窗应展示代理地址，且不混入编辑器字段")
+	}
+	if err := tt.Click("关闭连接详情"); err != nil {
+		t.Fatalf("关闭连接详情：%v", err)
+	}
+	tt.Frame()
+	if a.pointDetailOpen {
+		t.Fatal("关闭后连接详情仍打开")
+	}
+	if err := tt.Click("更多操作 公司主网关"); err != nil {
+		t.Fatalf("打开更多菜单：%v", err)
+	}
+	if err := tt.Click("编辑配置"); err != nil {
+		t.Fatalf("点击编辑配置：%v", err)
+	}
+	tt.Frame()
+	if !a.editor.open || a.editor.editingID != a.cfg.Points[0].ID || a.pointDetailOpen {
+		t.Fatal("编辑配置应独立打开对应接入点的编辑器")
 	}
 	if !tt.HasText("连接详情") || tt.HasText("HTTP / SOCKS5") {
-		t.Fatal("正常在线的接入点应当先显示编辑项，连接详情默认收起")
+		t.Fatal("编辑器里的连接详情默认应收起")
 	}
 	if err := tt.Click("查看详情"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("HTTP / SOCKS5") {
-		t.Fatal("展开在线连接详情应当保留代理地址")
+		t.Fatal("展开编辑器连接详情应当保留代理地址")
 	}
 }
 
@@ -259,14 +302,14 @@ func TestQuickEntryActionDoesNotOpenEntry(t *testing.T) {
 		status: "在线",
 		open:   func() { opened = true },
 		action: tileAction{
-			label: "断开",
+			label: "代理浏览器",
 			run:   func() { acted = true },
 		},
 	}
 	tt := ui.NewTester(func(c *ui.Context) { quickLaunch(c, []quickTile{entry}) }, 720, 520)
 	tt.Frame()
-	if err := tt.Click("常用入口：断开 公司主网关"); err != nil || opened || !acted {
-		t.Fatalf("断开应独立于打开操作：err=%v opened=%v acted=%v", err, opened, acted)
+	if err := tt.Click("常用入口：代理浏览器 公司主网关"); err != nil || opened || !acted {
+		t.Fatalf("快捷动作应独立于打开操作：err=%v opened=%v acted=%v", err, opened, acted)
 	}
 }
 

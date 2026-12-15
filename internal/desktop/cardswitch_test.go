@@ -20,8 +20,15 @@ func TestAppCardSwitchWritesDisk(t *testing.T) {
 		ui.Column(c).Padding(10).Children(func() { a.gatewayServiceRow(c, service) })
 	}, 900, 300)
 	tt.Frame()
-	if err := tt.Click("切换服务 " + service.PointID + "/" + service.ID); err != nil {
-		t.Fatalf("click switch: %v", err)
+	if err := tt.Click("服务操作 " + service.PointID + "/" + service.ID); err != nil {
+		t.Fatalf("open service menu: %v", err)
+	}
+	item := "停用"
+	if service.Disabled {
+		item = "启用"
+	}
+	if err := tt.Click(item); err != nil {
+		t.Fatalf("click %s: %v", item, err)
 	}
 	tt.Frame()
 

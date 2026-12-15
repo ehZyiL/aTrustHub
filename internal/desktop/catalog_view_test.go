@@ -281,6 +281,74 @@ func TestCatalogSimpleModeSearchAndNonWebDetails(t *testing.T) {
 	}
 }
 
+func TestAppDetailSimpleModeHidesProxyAddress(t *testing.T) {
+	a := catalogWebTestApp(t, []vpn.App{
+		{ID: "db", Name: "数据库", Addresses: []vpn.AppAddress{{Protocol: "tcp", Host: "db.test", Port: "3306"}}},
+	}, &workeripc.ResourceSnapshot{})
+	if _, err := a.commitConfig(func(cfg *model.Config) error {
+		cfg.Settings.AggregatePort = freePorts(t, 1)[0]
+		cfg.Settings.AggregateEnabled = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.setSimpleMode(true)
+	a.mgr.Start()
+	simpleProxy := a.proxyFor("p1")
+	if simpleProxy == "" {
+		t.Fatal("simple mode proxy entry is not ready for the tunnel app actions")
+	}
+	v, ok := a.mgr.View("p1")
+	if !ok {
+		t.Fatal("gateway view missing")
+	}
+	var tunnel vpn.App
+	for _, candidate := range v.Apps {
+		if candidate.ID == "db" {
+			tunnel = candidate
+			break
+		}
+	}
+	if tunnel.ID == "" {
+		t.Fatal("tunnel app missing")
+	}
+	a.openAppDetail(appEntry{PointID: "p1", PointName: "公司主网关", App: tunnel})
+
+	details := ui.NewTester(a.appDetailView, 900, 700)
+	details.Frame()
+	texts := strings.Join(details.Texts(), "|")
+	if strings.Contains(texts, simpleProxy) {
+		t.Fatalf("simple mode leaked proxy address %q in tunnel detail: %s", simpleProxy, texts)
+	}
+	if details.HasText("复制代理") {
+		t.Fatal("simple mode still shows the copy-proxy action")
+	}
+	if !details.HasText("通过当前接入点的代理浏览器访问内网地址") {
+		t.Fatalf("simple mode tunnel hint missing: %s", texts)
+	}
+	if _, ok := details.Find("用代理浏览器打开"); !ok {
+		t.Fatal("simple mode lost the open-in-proxy-browser action")
+	}
+	if _, ok := details.Find("测试全部地址"); !ok {
+		t.Fatal("simple mode lost the connectivity test action")
+	}
+
+	a.setSimpleMode(false)
+	full := ui.NewTester(a.appDetailView, 900, 700)
+	full.Frame()
+	fullTexts := strings.Join(full.Texts(), "|")
+	fullProxy := a.proxyFor("p1")
+	if fullProxy == "" {
+		t.Fatal("full mode proxy address is missing")
+	}
+	if !strings.Contains(fullTexts, fullProxy) {
+		t.Fatalf("full mode did not show proxy address %q: %s", fullProxy, fullTexts)
+	}
+	if _, ok := full.Find("复制代理"); !ok {
+		t.Fatal("full mode lost the copy-proxy action")
+	}
+}
+
 func TestCatalogProbeDoesNotInventTCPPermissions(t *testing.T) {
 	app := vpn.App{Addresses: []vpn.AppAddress{{Protocol: "udp", Host: "dns.test", Port: "53"}, {Protocol: "tcp", Host: "db.test", Port: "3306"}, {Protocol: "tcp", Host: "range.test", Port: "1-65535"}}}
 	if got := catalogProbeTargets(app); !slices.Equal(got, []string{"db.test:3306"}) {

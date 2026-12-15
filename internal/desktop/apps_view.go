@@ -74,15 +74,19 @@ func (a *app) gatewayAppsSection(c *ui.Context) {
 			hasServices = true
 		}
 	}
-	settled := a.serviceCatalog.pending == nil && !a.serviceCatalog.incomplete && a.serviceCatalog.index != nil
+	query := strings.TrimSpace(a.appQuery)
+	filtering := query != "" || a.serviceFilter != 0
+	settled := a.serviceCatalog.pending == nil && !a.serviceCatalog.incomplete && !a.serviceCatalog.truncated && a.serviceCatalog.index != nil
 	noServices := settled && online && !hasServices
-	if !noServices {
+	filteredEmpty := filtering && page.Total == 0
+	if !noServices && !filteredEmpty {
 		for _, v := range a.serviceCatalog.versions {
 			if v.State != vpn.StateOnline {
 				continue
 			}
 			services := groups[v.ID]
-			collapsed := a.appCollapsed[v.ID] && strings.TrimSpace(a.appQuery) == ""
+			status := a.serviceCatalog.pointStatuses[v.ID]
+			collapsed := a.appCollapsed[v.ID] && query == ""
 			ui.Column(c).Key("gateway:"+v.ID).Radius(radiusCard).Border(1, hairline(t)).Background(t.Surface).Children(func() {
 				a.appGroupHeader(c, v, len(services), collapsed)
 				if collapsed {
@@ -92,25 +96,42 @@ func (a *app) gatewayAppsSection(c *ui.Context) {
 					divider(c)
 					a.gatewayServiceRow(c, service)
 				}
-				if v.Count == 0 {
-					ui.Text(c, "服务器没有发布服务。你仍可保存并打开有权访问的内网网站。").FontSize(fontSizeMeta).Padding(12).Wrap()
-				} else if len(services) == 0 {
-					// 分页只装了当前页的服务；这个网关的服务全在别的页。
-					ui.Text(c, "该网关的服务在其他页，翻页查看。").FontSize(fontSizeMeta).Padding(12).TextColor(t.TextMuted).Wrap()
+				if len(services) == 0 {
+					shown := false
+					if status.ResourcesMissing || (status.Incomplete && !status.Truncated) {
+						ui.Text(c, "该网关的资源尚未完整加载，稍后会自动更新。").FontSize(fontSizeMeta).Padding(12).TextColor(t.TextMuted).Wrap()
+						shown = true
+					}
+					if status.Truncated {
+						ui.Text(c, "该网关的服务超过显示上限，未全部显示。").FontSize(fontSizeMeta).Padding(12).TextColor(t.Warning).Wrap()
+						shown = true
+					}
+					if shown {
+						return
+					}
+					switch {
+					case v.Count == 0:
+						ui.Text(c, "服务器没有发布服务。你仍可保存并打开有权访问的内网网站。").FontSize(fontSizeMeta).Padding(12).Wrap()
+					case filtering:
+						ui.Text(c, "该网关没有符合当前筛选的服务。").FontSize(fontSizeMeta).Padding(12).TextColor(t.TextMuted).Wrap()
+					case page.NextOffset >= 0:
+						// 分页只装了当前页的服务；这个网关的服务全在别的页。
+						ui.Text(c, "该网关的服务在其他页，翻页查看。").FontSize(fontSizeMeta).Padding(12).TextColor(t.TextMuted).Wrap()
+					default:
+						ui.Text(c, "该网关的服务未显示在当前列表。").FontSize(fontSizeMeta).Padding(12).TextColor(t.TextMuted).Wrap()
+					}
 				}
 			})
 		}
 	}
-	if settled {
-		if !online || noServices {
-			a.appsEmpty(c)
-		} else if page.Total == 0 {
-			if strings.TrimSpace(a.appQuery) == "" {
-				ui.Text(c, "没有符合当前筛选的服务，试试其他筛选。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-			} else {
-				ui.Text(c, "没有匹配的服务，试试其他名称或地址。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-			}
+	if filteredEmpty {
+		if query == "" {
+			ui.Text(c, "没有符合当前筛选的服务，试试其他筛选。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+		} else {
+			ui.Text(c, "没有匹配的服务，试试其他名称或地址。").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		}
+	} else if settled && (!online || noServices) {
+		a.appsEmpty(c)
 	}
 	if page.Total > 32 {
 		ui.Row(c).Gap(8).Children(func() {
@@ -303,22 +324,33 @@ func (a *app) appDetailView(c *ui.Context) {
 				ui.Field(c, "访问方式", func() {
 					ui.Column(c).Gap(8).Children(func() {
 						proxy := a.proxyFor(a.detailPointID)
+						simple := a.simpleMode()
 						if proxy != "" {
-							ui.Text(c, "这是隧道应用，需要用本应用的代理访问（SOCKS5 或 HTTP）："+proxy).
-								FontSize(fontSizeBody)
-							ui.Text(c, "浏览器里代理协议建议选 HTTP（其次 SOCKS5），地址端口用上面这个，再打开该地址。").
-								FontSize(fontSizeMeta).TextColor(t.TextMuted)
+							if simple {
+								ui.Text(c, "这是隧道应用，通过当前接入点的代理浏览器访问内网地址。").FontSize(fontSizeBody)
+							} else {
+								ui.Text(c, "这是隧道应用，需要用本应用的代理访问（SOCKS5 或 HTTP）："+proxy).
+									FontSize(fontSizeBody)
+								ui.Text(c, "浏览器里代理协议建议选 HTTP（其次 SOCKS5），地址端口用上面这个，再打开该地址。").
+									FontSize(fontSizeMeta).TextColor(t.TextMuted)
+							}
 							ui.Row(c).Gap(8).Children(func() {
-								if ui.Button(c, "复制代理").FontSize(fontSizeMeta).Clicked() {
-									a.copyText(proxy)
+								if !simple {
+									if ui.Button(c, "复制代理").FontSize(fontSizeMeta).Clicked() {
+										a.copyText(proxy)
+									}
 								}
 								if ui.Button(c, "测试全部地址").FontSize(fontSizeMeta).Disabled(a.appTesting).Clicked() {
 									a.testAppConnectivity(app)
 								}
 								if ui.Button(c, "用代理浏览器打开").FontSize(fontSizeMeta).Clicked() {
 									if err := a.launchWebsite(app.Name, appOpenURL(app), a.detailPointID, "", func() error { return openProxyBrowser(proxy, appOpenURL(app)) }); err != nil {
-										a.copyText(proxyBrowserCommand(proxy, appOpenURL(app)))
-										a.toast = "没能直接启动浏览器，已复制命令：" + err.Error()
+										if simple {
+											a.toast = "没能直接启动浏览器：" + err.Error()
+										} else {
+											a.copyText(proxyBrowserCommand(proxy, appOpenURL(app)))
+											a.toast = "没能直接启动浏览器，已复制命令：" + err.Error()
+										}
 									}
 								}
 							})
@@ -343,6 +375,9 @@ func (a *app) appDetailView(c *ui.Context) {
 									})
 								})
 							}
+						} else if simple {
+							ui.Text(c, "接入点在线后，用代理浏览器访问内网地址。").
+								FontSize(fontSizeMeta).TextColor(t.TextMuted)
 						} else {
 							ui.Text(c, "接入点在线后，用本应用的 SOCKS5 代理访问。").
 								FontSize(fontSizeMeta).TextColor(t.TextMuted)

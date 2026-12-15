@@ -9,12 +9,19 @@ import (
 	"github.com/ehzyil/connect-hub/internal/vpn"
 )
 
+type catalogPointStatus struct {
+	Incomplete       bool
+	Truncated        bool
+	ResourcesMissing bool
+}
+
 type catalogBuild struct {
-	index      *catalog.Index
-	revision   uint64
-	versions   []vpn.DirectoryVersion
-	incomplete bool
-	truncated  bool
+	index         *catalog.Index
+	revision      uint64
+	versions      []vpn.DirectoryVersion
+	pointStatuses map[string]catalogPointStatus
+	incomplete    bool
+	truncated     bool
 }
 
 type desktopCatalog struct {
@@ -36,12 +43,17 @@ func publishedServiceURL(app vpn.App) string {
 
 func buildDesktopCatalog(d library.Document, points []vpn.DirectoryPoint) catalogBuild {
 	in := catalog.Input{Library: d, SeparateServices: true}
-	result := catalogBuild{revision: d.Revision}
+	result := catalogBuild{revision: d.Revision, pointStatuses: map[string]catalogPointStatus{}}
 	for _, point := range points {
 		v := point.Version
 		result.versions = append(result.versions, v)
+		result.pointStatuses[v.ID] = catalogPointStatus{
+			Incomplete:       point.Incomplete,
+			Truncated:        point.Truncated,
+			ResourcesMissing: point.ResourcesMissing,
+		}
 		in.Points = append(in.Points, catalog.Point{ID: v.ID, Name: v.Name, Online: v.State == vpn.StateOnline})
-		in.Incomplete = in.Incomplete || (point.Incomplete && !point.Truncated)
+		in.Incomplete = in.Incomplete || point.ResourcesMissing || (point.Incomplete && !point.Truncated)
 		in.Truncated = in.Truncated || point.Truncated
 		for _, app := range point.Apps {
 			in.Services = append(in.Services, catalog.Service{
@@ -53,7 +65,7 @@ func buildDesktopCatalog(d library.Document, points []vpn.DirectoryPoint) catalo
 	}
 	result.index = catalog.Build(in)
 	page := result.index.Search(catalog.Query{Limit: 1})
-	result.incomplete = page.Incomplete
+	result.incomplete = in.Incomplete
 	result.truncated = page.Truncated
 	return result
 }
@@ -142,18 +154,20 @@ func (a *app) appsSection(c *ui.Context) {
 				ui.Column(c).Gap(8).Children(func() {
 					ui.Text(c, "网关发布").FontSize(fontSizeSection).Bold().Tooltip("网关发布指服务器下发给你的内网服务列表")
 					ui.Text(c, "服务器发布给你的内网服务列表").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
-					switch {
-					case a.serviceCatalog.pending != nil:
+					if a.serviceCatalog.pending != nil {
 						ui.Text(c, "正在更新服务列表…").FontSize(fontSizeMeta).TextColor(t.TextMuted)
-					case a.serviceCatalog.truncated:
-						ui.Text(c, "部分服务超过显示上限或资源被截断，未全部显示。").FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
-					case a.serviceCatalog.incomplete:
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-							ui.Text(c, "部分网关资源尚未完整加载，可能少显示部分服务。").FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
-							if ui.Button(c, "重新加载服务").Label("重新加载不完整的服务列表").FontSize(fontSizeMeta).Clicked() {
-								a.retryCatalog()
-							}
-						})
+					} else {
+						if a.serviceCatalog.incomplete {
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+								ui.Text(c, "部分网关资源尚未完整加载，稍后会自动更新；重新读取会基于当前已收到的网关资源重建列表，不会强制网关重新登录或重新下发。").FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
+								if ui.Button(c, "重新读取服务列表").Label("重新读取不完整的服务列表").FontSize(fontSizeMeta).Clicked() {
+									a.retryCatalog()
+								}
+							})
+						}
+						if a.serviceCatalog.truncated {
+							ui.Text(c, "部分服务超过显示上限或资源被截断，未全部显示（重新读取无法恢复）。").FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
+						}
 					}
 					a.gatewayAppsSection(c)
 				})

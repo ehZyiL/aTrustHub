@@ -1,13 +1,57 @@
 package desktop
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/catalog"
+	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/vpn"
 	"github.com/ehzyil/connect-hub/internal/workeripc"
 )
+
+func catalogMultiPointTestApp(t *testing.T, apps map[string][]vpn.App) *app {
+	t.Helper()
+	a := testApp(t)
+	if _, err := a.store.Update(func(cfg *model.Config) error {
+		cfg.Settings.SimpleMode = false
+		cfg.Points = []model.AccessPoint{
+			{ID: "p1", Name: "主网关", Server: "gw1.example", Port: 443, Username: "alice", AuthMode: string(model.AuthModePassword), InPool: true},
+			{ID: "p2", Name: "分支网关", Server: "gw2.example", Port: 443, Username: "bob", AuthMode: string(model.AuthModePassword), InPool: true},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.cfg = a.store.Config()
+	for _, p := range a.cfg.Points {
+		if err := a.store.SetPassword(p.ID, "pw"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.mgr.Close()
+	a.mgr = vpn.NewManager(func(_ context.Context, p model.AccessPoint, _ vpn.Credentials) (vpn.Session, error) {
+		return catalogTestSession{info: vpn.SessionInfo{ClientIP: "10.0.0.1", Resources: &workeripc.ResourceSnapshot{}, Apps: apps[p.ID]}}, nil
+	}, a.credentials, a.bus, a.invalidate)
+	t.Cleanup(a.mgr.Close)
+	a.mgr.Apply(a.cfg)
+	for _, p := range a.cfg.Points {
+		a.mgr.Connect(p.ID)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if online, _, _ := a.mgr.Counts(); online >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if online, _, _ := a.mgr.Counts(); online < 2 {
+		t.Fatal("test gateways did not come online")
+	}
+	return a
+}
 
 func installCatalogBuild(a *app, result catalogBuild) {
 	// 固定住 cache 的输入指纹，让这一帧的 refreshCatalog 认为缓存仍对应当前
@@ -51,10 +95,10 @@ func TestServicesCatalogStates(t *testing.T) {
 		if !tt.HasText("部分网关资源尚未完整加载") {
 			t.Fatal("incomplete state is not rendered")
 		}
-		if _, ok := tt.Find("重新加载服务"); !ok {
+		if _, ok := tt.Find("重新读取服务列表"); !ok {
 			t.Fatal("incomplete state has no retry action")
 		}
-		if err := tt.Click("重新加载服务"); err != nil {
+		if err := tt.Click("重新读取服务列表"); err != nil {
 			t.Fatal(err)
 		}
 		waitDesktopCatalog(t, a)
@@ -85,7 +129,7 @@ func TestServicesCatalogStates(t *testing.T) {
 		if !tt.HasText("部分网关资源尚未完整加载") {
 			t.Fatal("missing resources did not render the retryable warning")
 		}
-		if _, ok := tt.Find("重新加载服务"); !ok {
+		if _, ok := tt.Find("重新读取服务列表"); !ok {
 			t.Fatal("missing resources state has no retry action")
 		}
 	})
@@ -105,7 +149,7 @@ func TestServicesCatalogStates(t *testing.T) {
 			points = append(points, point)
 		}
 		result := buildDesktopCatalog(d, points)
-		if !result.incomplete || !result.truncated {
+		if result.incomplete || !result.truncated {
 			t.Fatalf("truncated snapshot classified incorrectly: %+v", result)
 		}
 		installCatalogBuild(a, result)
@@ -115,11 +159,154 @@ func TestServicesCatalogStates(t *testing.T) {
 		if !tt.HasText("部分服务超过显示上限或资源被截断") {
 			t.Fatal("truncated state is not rendered")
 		}
-		if _, ok := tt.Find("重新加载服务"); ok {
+		if !tt.HasText("（重新读取无法恢复）") {
+			t.Fatal("truncated state does not explain that retry cannot recover it")
+		}
+		if _, ok := tt.Find("重新读取服务列表"); ok {
 			t.Fatal("truncated state still offers a useless retry action")
 		}
 		if tt.HasText("部分网关资源尚未完整加载") {
 			t.Fatal("truncated state was mixed with retryable incomplete state")
+		}
+	})
+
+	t.Run("missing resources gateway shows incomplete empty state", func(t *testing.T) {
+		a := catalogWebTestApp(t, nil, &workeripc.ResourceSnapshot{})
+		d := a.librarySnapshot()
+		var points []vpn.DirectoryPoint
+		for _, v := range a.mgr.DirectoryVersions() {
+			if v.State == vpn.StateOnline {
+				v.Count = 0
+				points = append(points, vpn.DirectoryPoint{Version: v, Incomplete: true, ResourcesMissing: true})
+			} else {
+				points = append(points, vpn.DirectoryPoint{Version: v})
+			}
+		}
+		result := buildDesktopCatalog(d, points)
+		if !result.incomplete || result.truncated {
+			t.Fatalf("missing resources snapshot classified incorrectly: %+v", result)
+		}
+		installCatalogBuild(a, result)
+		a.tab = 1
+		tt := ui.NewTester(a.view, 1120, 780)
+		tt.Frame()
+		if tt.HasText("服务器没有发布服务") {
+			t.Fatal("missing resources gateway was shown as publishing no services")
+		}
+		if !tt.HasText("该网关的资源尚未完整加载，稍后会自动更新。") {
+			t.Fatal("missing resources gateway has no incomplete empty state")
+		}
+	})
+
+	t.Run("search no match has no other page hint", func(t *testing.T) {
+		a := catalogWebTestApp(t, []vpn.App{{ID: "web", Name: "门户", AccessEntry: "https://portal.test/"}}, &workeripc.ResourceSnapshot{})
+		waitDesktopCatalog(t, a)
+		a.appQuery = "不存在的服务"
+		a.tab = 1
+		tt := ui.NewTester(a.view, 1120, 780)
+		tt.Frame()
+		if !tt.HasText("没有匹配的服务") {
+			t.Fatal("search no match state is not rendered")
+		}
+		if tt.HasText("在其他页") {
+			t.Fatal("search no match still claims services are on another page")
+		}
+		if tt.HasText("该网关没有符合当前筛选的服务") {
+			t.Fatal("search no match still rendered per-gateway filter hints")
+		}
+	})
+
+	t.Run("truncated and missing gateway warnings coexist", func(t *testing.T) {
+		a := catalogMultiPointTestApp(t, nil)
+		d := a.librarySnapshot()
+		var points []vpn.DirectoryPoint
+		for _, v := range a.mgr.DirectoryVersions() {
+			v.Count = 0
+			switch v.ID {
+			case "p1":
+				points = append(points, vpn.DirectoryPoint{Version: v, Incomplete: true, Truncated: true})
+			case "p2":
+				points = append(points, vpn.DirectoryPoint{Version: v, Incomplete: true, ResourcesMissing: true})
+			}
+		}
+		result := buildDesktopCatalog(d, points)
+		if !result.incomplete || !result.truncated {
+			t.Fatalf("mixed snapshot classified incorrectly: %+v", result)
+		}
+		installCatalogBuild(a, result)
+		a.tab = 1
+		tt := ui.NewTester(a.view, 1120, 780)
+		tt.Frame()
+		if !tt.HasText("部分网关资源尚未完整加载") || !tt.HasText("部分服务超过显示上限或资源被截断") {
+			t.Fatal("mixed snapshot did not render both global warnings")
+		}
+		if _, ok := tt.Find("重新读取服务列表"); !ok {
+			t.Fatal("mixed snapshot lost the incomplete retry action")
+		}
+		if !tt.HasText("该网关的资源尚未完整加载，稍后会自动更新。") {
+			t.Fatal("missing gateway did not render its incomplete empty state")
+		}
+		if !tt.HasText("该网关的服务超过显示上限，未全部显示。") {
+			t.Fatal("truncated gateway did not render its truncated empty state")
+		}
+		if tt.HasText("服务器没有发布服务") {
+			t.Fatal("incomplete gateways were shown as publishing no services")
+		}
+	})
+
+	t.Run("per gateway truncated hint", func(t *testing.T) {
+		a := catalogWebTestApp(t, nil, &workeripc.ResourceSnapshot{})
+		d := a.librarySnapshot()
+		var points []vpn.DirectoryPoint
+		for _, v := range a.mgr.DirectoryVersions() {
+			if v.State == vpn.StateOnline {
+				v.Count = 0
+				points = append(points, vpn.DirectoryPoint{Version: v, Incomplete: true, Truncated: true})
+			} else {
+				points = append(points, vpn.DirectoryPoint{Version: v})
+			}
+		}
+		result := buildDesktopCatalog(d, points)
+		if result.incomplete || !result.truncated {
+			t.Fatalf("truncated-only snapshot classified incorrectly: %+v", result)
+		}
+		installCatalogBuild(a, result)
+		a.tab = 1
+		tt := ui.NewTester(a.view, 1120, 780)
+		tt.Frame()
+		if !tt.HasText("该网关的服务超过显示上限，未全部显示。") {
+			t.Fatal("truncated gateway has no truncated hint")
+		}
+		if tt.HasText("该网关的资源尚未完整加载") || tt.HasText("服务器没有发布服务") {
+			t.Fatal("truncated gateway showed an unrelated empty state")
+		}
+	})
+
+	t.Run("per gateway missing hint", func(t *testing.T) {
+		a := catalogWebTestApp(t, nil, &workeripc.ResourceSnapshot{})
+		d := a.librarySnapshot()
+		var points []vpn.DirectoryPoint
+		for _, v := range a.mgr.DirectoryVersions() {
+			if v.State == vpn.StateOnline {
+				v.Count = 0
+				points = append(points, vpn.DirectoryPoint{Version: v, Incomplete: true, ResourcesMissing: true})
+			} else {
+				points = append(points, vpn.DirectoryPoint{Version: v})
+			}
+		}
+		result := buildDesktopCatalog(d, points)
+		if !result.incomplete || result.truncated {
+			t.Fatalf("missing-only snapshot classified incorrectly: %+v", result)
+		}
+		installCatalogBuild(a, result)
+		a.tab = 1
+		tt := ui.NewTester(a.view, 1120, 780)
+		tt.Frame()
+		if !tt.HasText("该网关的资源尚未完整加载，稍后会自动更新。") {
+			t.Fatal("missing gateway has no incomplete hint")
+		}
+		if tt.HasText("该网关的服务超过显示上限") || tt.HasText("服务器没有发布服务") {
+			t.Fatal("missing gateway showed an unrelated empty state")
 		}
 	})
 

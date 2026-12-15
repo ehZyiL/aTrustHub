@@ -246,7 +246,6 @@ const (
 	localActionEditPoint
 	localActionCancel
 	localActionStop
-	localActionOpen
 	localActionRetry
 )
 
@@ -269,7 +268,9 @@ func localAppRowAction(p model.LocalApp, v localapps.View, point localPointStatu
 	case v.Error != "":
 		return localAppAction{kind: localActionRetry, label: "重试"}
 	case v.Running && p.Mode == model.LocalAppBrowser:
-		return localAppAction{kind: localActionOpen, label: "打开"}
+		// 运行中的代理浏览器已经绑定了项目专属代理与独立 profile；
+		// 目前没有重新唤起已有窗口的接口，宁可只显示状态也不退回系统默认浏览器。
+		return localAppAction{}
 	case v.Running:
 		return localAppAction{kind: localActionStop, label: "停止"}
 	default:
@@ -278,8 +279,11 @@ func localAppRowAction(p model.LocalApp, v localapps.View, point localPointStatu
 }
 
 func (a *app) localAppRow(c *ui.Context, p model.LocalApp) {
+	a.localAppRowView(c, p, a.localView(p.ID))
+}
+
+func (a *app) localAppRowView(c *ui.Context, p model.LocalApp, v localapps.View) {
 	t := c.Theme()
-	v := a.localView(p.ID)
 	pointState, _ := a.localPointState(p)
 	status, tone := localStatusText(t, p, v, pointState)
 	row := ui.Row(c).Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(radiusControl)
@@ -290,7 +294,7 @@ func (a *app) localAppRow(c *ui.Context, p model.LocalApp) {
 			open.Background(t.SurfaceHover)
 		}
 		open.Children(func() {
-			localModeMark(c, t, p.Mode, p.Name)
+			localModeMark(c, t, p.Mode)
 			ui.Column(c).Gap(4).Grow(1).MinWidth(0).Children(func() {
 				ui.Text(c, p.Name).FontSize(fontSizeBody).Bold().Ellipsis("…")
 				// 接入点已经写在分组头上，行里只留目标与方式。
@@ -327,14 +331,6 @@ func (a *app) localAppRow(c *ui.Context, p model.LocalApp) {
 			a.openLocalAppEditor(p.ID)
 		case localActionCancel, localActionStop:
 			go func() { _ = a.local.Stop(p.ID) }()
-		case localActionOpen:
-			if strings.TrimSpace(p.URL) == "" {
-				a.setToast("这个项目没有设置起始网址")
-				break
-			}
-			if err := mygo.Shell.OpenExternal(p.URL); err != nil {
-				a.setToast("打开失败：" + err.Error())
-			}
 		}
 	})
 }
@@ -401,17 +397,20 @@ func localTargetLine(p model.LocalApp) string {
 	}
 }
 
-func localModeMark(c *ui.Context, t *ui.Theme, mode, name string) {
+func localModeMark(c *ui.Context, t *ui.Theme, mode string) {
 	tint := t.Accent
+	icon := browserIcon
 	switch mode {
 	case model.LocalAppTCPForward:
 		tint = t.Success
+		icon = forwardIcon
 	case model.LocalAppCapture:
 		tint = t.Warning
+		icon = captureIcon
 	}
 	ui.Row(c).Size(28, 28).Radius(radiusControl).Background(t.Surface).Border(1, hairline(t)).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Text(c, firstRune(name)).FontSize(fontSizeBody).Bold().TextColor(tint)
+		ui.Icon(c, icon).Size(16, 16).TextColor(tint)
 	})
 }
 

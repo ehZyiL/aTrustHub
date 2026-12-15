@@ -9,7 +9,7 @@ func (a *app) captureSetupView(c *ui.Context) {
 	ui.Column(c).Padding(12).Gap(8).Radius(radiusCard).Border(1, hairline(t)).Background(t.Surface).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "Windows 网络助手").Bold().FontSize(fontSizeBody).Grow(1)
-			ui.Text(c, "需要授权").FontSize(fontSizeMeta).TextColor(t.Warning)
+			ui.Text(c, "首次使用需授权").FontSize(fontSizeMeta).TextColor(t.Warning)
 			label := "展开说明"
 			if a.captureUI.expanded {
 				label = "收起说明"

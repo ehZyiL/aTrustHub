@@ -106,7 +106,7 @@ func TestLocalAppRowActionMatrix(t *testing.T) {
 		{"接入点已删", forward, localapps.View{}, pointMissing, localActionEditPoint, "重新选择接入点"},
 		{"启动中", forward, localapps.View{Starting: true}, pointOnline, localActionCancel, "取消"},
 		{"转发运行中", forward, localapps.View{Running: true}, pointOnline, localActionStop, "停止"},
-		{"浏览器运行中", browser, localapps.View{Running: true}, pointOnline, localActionOpen, "打开"},
+		{"浏览器运行中", browser, localapps.View{Running: true}, pointOnline, localActionNone, ""},
 		{"失败", forward, localapps.View{Error: "启动失败"}, pointOnline, localActionRetry, "重试"},
 		{"停止中", forward, localapps.View{Stopping: true}, pointOnline, localActionNone, ""},
 	}
@@ -115,6 +115,30 @@ func TestLocalAppRowActionMatrix(t *testing.T) {
 		if got.kind != tc.kind || got.label != tc.label {
 			t.Errorf("%s: 动作 = {%v %q}，想要 {%v %q}", tc.name, got.kind, got.label, tc.kind, tc.label)
 		}
+	}
+}
+
+func TestLocalAppRunningBrowserRowHasNoOpenButton(t *testing.T) {
+	a, onlineApp, _, _, _ := localActionTestApp(t)
+	browser := model.LocalApp{
+		ID: "running-browser", Name: "运行中门户", PointID: onlineApp.PointID,
+		Mode: model.LocalAppBrowser, URL: "https://intranet.example/",
+	}
+	view := localapps.View{ID: browser.ID, PointID: browser.PointID, Mode: browser.Mode, Running: true}
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.localAppRowView(c, browser, view)
+	}, 640, 120)
+	tt.Frame()
+
+	if _, ok := tt.Find("打开 " + browser.Name); ok {
+		t.Fatal("运行中的代理浏览器不应渲染打开按钮，避免绕过项目专属代理")
+	}
+	if _, ok := tt.Find("停止 " + browser.Name); ok {
+		t.Fatal("运行中的代理浏览器不应渲染会关闭浏览器的停止按钮")
+	}
+	texts := strings.Join(tt.Texts(), "|")
+	if !strings.Contains(texts, "运行中") {
+		t.Fatalf("运行中的代理浏览器应继续显示运行中状态；texts = %s", texts)
 	}
 }
 

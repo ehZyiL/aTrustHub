@@ -57,7 +57,7 @@ func (a *app) statusBanner(c *ui.Context, views []vpn.View) {
 					if current := a.cfg.Settings.Routing.Label(); a.routingDraft != current {
 						a.routingDraft = current
 					}
-					sel := ui.Select(c, &a.routingDraft, routingLabelStrings()).Width(104)
+					sel := selectBox(c, &a.routingDraft, routingLabelStrings())
 					if sel.Changed() {
 						a.setRouting(routingFromLabel(a.routingDraft))
 					}

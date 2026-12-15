@@ -272,6 +272,7 @@ func (a *app) pointsSummaryBar(c *ui.Context) {
 				}
 			})
 		}
+		ui.Row(c).Grow(1)
 		ui.Text(c, "接管方式").FontSize(fontSizeMeta).TextColor(t.TextMuted)
 		a.captureChip(c)
 	})

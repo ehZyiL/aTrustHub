@@ -150,7 +150,7 @@ func (a *app) dnsProbeView(c *ui.Context) {
 		ui.Column(c).Width(a.dialogWidth(dialogRegular)).Gap(12).Children(func() {
 			dialogHeader(c, "内网 DNS 诊断", d.name+" · "+d.summary)
 			ui.Field(c, "内网域名", func() { ui.TextInput(c, &d.domain).Placeholder("db.corp.example") })
-			ui.Field(c, "查询类型", func() { ui.Select(c, &d.kind, []string{"A", "AAAA", "CNAME", "TXT", "MX", "SRV"}) })
+			ui.Field(c, "查询类型", func() { selectBox(c, &d.kind, []string{"A", "AAAA", "CNAME", "TXT", "MX", "SRV"}) })
 			ui.Checkbox(c, &d.capture, "旧版 IP 授权兼容检查（不验证当前接管映射）")
 			ui.Checkbox(c, &d.automatic, "按资源归属查询（应用域名默认 DNS 归属）")
 			if ui.Button(c, "预览 DNS 归属").FontSize(fontSizeMeta).Clicked() {

@@ -510,7 +510,7 @@ func (a *app) localAppEditorView(c *ui.Context) {
 						if captureExperimentEnabled() || d.mode == localModeLabel(model.LocalAppCapture) {
 							modes = append(modes, localModeLabel(model.LocalAppCapture))
 						}
-						ui.Select(c, &d.mode, modes)
+						selectBox(c, &d.mode, modes)
 					})
 					choices := make([]string, 0, len(a.cfg.Points))
 					for _, p := range a.cfg.Points {
@@ -520,7 +520,7 @@ func (a *app) localAppEditorView(c *ui.Context) {
 						if len(choices) == 0 {
 							ui.Text(c, "请先添加一个 VPN 接入点").TextColor(t.Warning)
 						} else {
-							ui.Select(c, &d.point, choices)
+							selectBox(c, &d.point, choices)
 						}
 					})
 					if d.mode == localModeLabel(model.LocalAppBrowser) {

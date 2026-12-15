@@ -347,7 +347,7 @@ func (a *app) libraryDialogs(c *ui.Context) {
 				for _, p := range a.cfg.Points {
 					choices = append(choices, a.pointChoice(p))
 				}
-				ui.Field(c, "关联接入点", func() { ui.Select(c, &e.point, choices) })
+				ui.Field(c, "关联接入点", func() { selectBox(c, &e.point, choices) })
 				ui.Checkbox(c, &e.favorite, "收藏网站")
 				if e.err != "" {
 					ui.Text(c, e.err).TextColor(c.Theme().Danger).Wrap()

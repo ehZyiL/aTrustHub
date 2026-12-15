@@ -172,8 +172,8 @@ func (a *app) routesView(c *ui.Context) {
 					case 0:
 						ui.Text(c, "预览只读取当前规则，不查询 DNS、不连接业务端口，也不分配映射地址。").FontSize(fontSizeBody).Wrap()
 						ui.Field(c, "目标（主机:端口）", func() { ui.TextInput(c, &d.target).Placeholder("db.corp.example:443") })
-						ui.Field(c, "协议", func() { ui.Select(c, &d.network, []string{"tcp", "udp", "tcp6", "udp6"}) })
-						ui.Field(c, "入口绑定", func() { ui.Select(c, &d.binding, a.routeChoices("自动归属")) })
+						ui.Field(c, "协议", func() { selectBox(c, &d.network, []string{"tcp", "udp", "tcp6", "udp6"}) })
+						ui.Field(c, "入口绑定", func() { selectBox(c, &d.binding, a.routeChoices("自动归属")) })
 						if ui.PrimaryButton(c, "预览路由").FontSize(fontSizeMeta).Clicked() {
 							a.previewRoute()
 						}
@@ -201,7 +201,7 @@ func (a *app) routesView(c *ui.Context) {
 func (a *app) routeResources(c *ui.Context) {
 	d := &a.routes
 	ui.Text(c, "网关授权只读；DNS 声明用于归属解析，不授予业务端口权限。离线记录仅用于防止错误回退。").FontSize(fontSizeBody).Wrap()
-	ui.Select(c, &d.filter, a.routeChoices("所有网关"))
+	selectBox(c, &d.filter, a.routeChoices("所有网关"))
 	ui.SearchField(c, &d.query).Placeholder("搜索域名、地址或网关")
 	query := strings.ToLower(strings.TrimSpace(d.query))
 	count := 0
@@ -256,11 +256,11 @@ func (a *app) routePolicies(c *ui.Context) {
 	d := &a.routes
 	ui.Text(c, "用户策略按列表顺序首次匹配生效。指定网关仍须通过授权；同业务出口只有明确添加后才能相互重试。").FontSize(fontSizeBody).Wrap()
 	ui.Field(c, "域名 / IP / CIDR", func() { ui.TextInput(c, &d.pattern).Placeholder("git.corp.example 或 10.20.0.0/24") })
-	ui.Field(c, "协议", func() { ui.Select(c, &d.protocol, []string{"tcp", "udp", "all"}) })
+	ui.Field(c, "协议", func() { selectBox(c, &d.protocol, []string{"tcp", "udp", "all"}) })
 	ui.Field(c, "端口范围", func() { ui.TextInput(c, &d.ports).Placeholder("443 或 1-65535") })
-	ui.Field(c, "动作", func() { ui.Select(c, &d.action, []string{"自动", "指定网关", "原网络", "阻止"}) })
+	ui.Field(c, "动作", func() { selectBox(c, &d.action, []string{"自动", "指定网关", "原网络", "阻止"}) })
 	if d.action == "指定网关" {
-		ui.Select(c, &d.gateway, a.routeChoices("请选择网关"))
+		selectBox(c, &d.gateway, a.routeChoices("请选择网关"))
 	}
 	if ui.Button(c, "添加策略").FontSize(fontSizeMeta).Clicked() {
 		a.addRoutePolicy(false)
@@ -313,7 +313,7 @@ func (a *app) routePolicies(c *ui.Context) {
 	}
 	ui.Field(c, "单次拨号预算（毫秒）", func() { ui.TextInput(c, &d.each) })
 	ui.Text(c, "域名默认 DNS 归属（沿用上方域名；与业务端口策略分开）").FontSize(fontSizeBody).Bold()
-	ui.Select(c, &d.gateway, a.routeChoices("请选择网关"))
+	selectBox(c, &d.gateway, a.routeChoices("请选择网关"))
 	if ui.Button(c, "添加 DNS 默认归属").FontSize(fontSizeMeta).Clicked() {
 		a.updateRoutes(func(s *model.Settings) error {
 			s.DNSBindings = append(s.DNSBindings, routing.DNSBinding{ID: model.NewID(), Pattern: strings.TrimSpace(d.pattern), GatewayID: a.routePoint(d.gateway)})

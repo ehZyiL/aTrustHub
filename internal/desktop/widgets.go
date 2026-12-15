@@ -46,6 +46,11 @@ func iconButton(c *ui.Context, icon *ui.SVG, tooltip string, onClick func()) {
 	}
 }
 
+// selectBox 是统一宽度、左对齐的下拉框，避免各页面宽度和整行拉伸不一致。
+func selectBox(c *ui.Context, selected *string, options []string) ui.Element {
+	return ui.Select(c, selected, options).Width(selectWidth)
+}
+
 // quietButton 是次要动作使用的无描边按钮：保留文字、悬停底色与键盘可达，
 // 去掉默认那圈描边，避免页面里每个动作都套一个圆框。
 func quietButton(c *ui.Context, label string) ui.Element {

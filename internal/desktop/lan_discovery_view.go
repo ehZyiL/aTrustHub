@@ -180,7 +180,7 @@ func (a *app) relayDiscoveryBody(c *ui.Context, d *relayImportDraft) {
 		}
 		next := current
 		all := append([]string{"自动选择"}, labels...)
-		if ui.Select(c, &next, all).Width(180).Changed() {
+		if selectBox(c, &next, all).Changed() {
 			a.setLANDiscoveryInterface(byLabel[next])
 		}
 		ui.Row(c).Grow(1)

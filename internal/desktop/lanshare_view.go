@@ -279,7 +279,7 @@ func (a *app) lanShareEnableForm(c *ui.Context, d *lanShareDraft) {
 			return
 		}
 		next := selected
-		if ui.Select(c, &next, labels).Width(240).Changed() {
+		if selectBox(c, &next, labels).Changed() {
 			if v, ok := byLabel[next]; ok {
 				d.pointID = v.ID
 				a.invalidate()
@@ -298,7 +298,7 @@ func (a *app) lanShareEnableForm(c *ui.Context, d *lanShareDraft) {
 		d.ipv4, d.interfaceName = iaByLabel[current].IPv4, iaByLabel[current].Name
 		ui.Field(c, "使用网络", func() {
 			next := current
-			if ui.Select(c, &next, iaLabels).Width(240).Changed() {
+			if selectBox(c, &next, iaLabels).Changed() {
 				cand := iaByLabel[next]
 				d.ipv4, d.interfaceName = cand.IPv4, cand.Name
 				a.invalidate()

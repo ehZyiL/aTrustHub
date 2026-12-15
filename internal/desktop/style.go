@@ -20,6 +20,9 @@ const (
 	radiusPill    = 999
 )
 
+// selectWidth 是所有下拉框的统一宽度：保持左对齐和紧凑，不在表单里铺满整行。
+const selectWidth float32 = 140
+
 // divider 画一条横向发丝分隔线：比控件描边 t.Border 更轻，用主题的
 // hairline 色，避免所有分隔线跟着控件描边一起变重。
 func divider(c *ui.Context) {

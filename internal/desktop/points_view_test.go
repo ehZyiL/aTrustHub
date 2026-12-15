@@ -27,6 +27,9 @@ func TestPointsSummaryBarOnlyOnPointsPage(t *testing.T) {
 			t.Fatalf("接入点页摘要栏缺少 %q；texts = %v", want, tt.Texts())
 		}
 	}
+	if mode, ok := tt.Find("接管方式"); !ok || mode.X < 700 {
+		t.Fatalf("接管方式应靠摘要栏右侧：found=%v rect=%+v", ok, mode)
+	}
 	for _, tab := range []int{1, 3} {
 		a.tab = tab
 		tt.Frame()

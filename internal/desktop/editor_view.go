@@ -82,7 +82,7 @@ func (a *app) editorView(c *ui.Context) {
 					if v, ok := a.mgr.View(d.editingID); ok {
 						a.pointTools(c, v)
 					}
-					ui.Field(c, "VPN 协议", func() { ui.Select(c, &d.protocol, []string{"EasyConnect", "aTrust"}) })
+					ui.Field(c, "VPN 协议", func() { selectBox(c, &d.protocol, []string{"EasyConnect", "aTrust"}) })
 					ui.Field(c, "名称", func() {
 						ui.TextInput(c, &d.name).Placeholder("例如：主网关 / 教育网线路")
 					})
@@ -119,7 +119,7 @@ func (a *app) editorView(c *ui.Context) {
 					} else {
 						ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
 							ui.Field(c, "认证方式", func() {
-								ui.Select(c, &d.authModeLabel, authModeLabels()).Width(180)
+								selectBox(c, &d.authModeLabel, authModeLabels())
 								d.authMode = string(authModeFromLabel(d.authModeLabel))
 							})
 							if ui.Button(c, "检测").FontSize(fontSizeMeta).Disabled(d.detecting).Clicked() {
@@ -176,7 +176,7 @@ func (a *app) editorView(c *ui.Context) {
 						}
 					}
 					ui.Field(c, "密码存储方式", func() {
-						ui.Select(c, &d.secretStore, secretStoreLabels()).Width(180)
+						selectBox(c, &d.secretStore, secretStoreLabels())
 					})
 					ui.Text(c, "系统凭据服务不可用时仅在本次运行保存，重启后需重新填写。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 					divider(c)

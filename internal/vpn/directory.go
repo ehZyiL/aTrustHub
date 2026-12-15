@@ -17,10 +17,12 @@ type DirectoryVersion struct {
 }
 
 type DirectoryPoint struct {
-	Version      DirectoryVersion
-	Apps         []App
-	DisabledApps []string
-	Incomplete   bool
+	Version          DirectoryVersion
+	Apps             []App
+	DisabledApps     []string
+	Incomplete       bool
+	Truncated        bool
+	ResourcesMissing bool
 }
 
 func directoryVersion(ep *endpoint) DirectoryVersion {
@@ -57,7 +59,9 @@ func (m *Manager) DirectorySnapshot(perPoint, total int) []DirectoryPoint {
 			count := min(len(ep.info.Apps), max(0, perPoint), remaining)
 			p.Apps = cloneApps(ep.info.Apps[:count])
 			p.DisabledApps = slices.Clone(ep.cfg.DisabledApps)
-			p.Incomplete = count < len(ep.info.Apps) || ep.info.Resources == nil
+			p.Truncated = count < len(ep.info.Apps)
+			p.ResourcesMissing = ep.info.Resources == nil
+			p.Incomplete = p.Truncated || p.ResourcesMissing
 			remaining -= count
 		} else if ep.state == StateConnecting {
 			p.Incomplete = true

@@ -143,11 +143,25 @@ func (a *app) gatewayServiceRow(c *ui.Context, service catalog.Service) {
 			a.openCatalogService(service)
 		}
 		action, actionLabel := "连接方式", "连接方式 "+service.PointID+"/"+service.ID
-		if service.URL != "" {
+		isWeb := service.URL != ""
+		if isWeb {
 			action, actionLabel = "打开", "打开服务 "+service.PointID+"/"+service.ID
 		}
-		if ui.Button(c, action).Label(actionLabel).FontSize(fontSizeMeta).Clicked() {
-			a.openCatalogService(service)
+		if ui.Button(c, action).Label(actionLabel).FontSize(fontSizeMeta).Disabled(isWeb && service.Disabled).Clicked() {
+			if !isWeb {
+				a.openCatalogService(service)
+			} else {
+				entry := catalog.Entry{
+					Name:     service.Name,
+					URL:      service.URL,
+					PointRef: a.librarySnapshot().PointRef(service.PointID),
+					Services: []catalog.Service{service},
+				}
+				if a.catalogWebAllowed(entry) {
+					a.detailOpen = false
+					a.libraryOpening = siteOpenDraft{true, catalogItem(entry)}
+				}
+			}
 		}
 		ui.PopoverMenuButton(c, "", func(m *ui.Menu) {
 			label := "停用"

@@ -14,6 +14,7 @@ type catalogBuild struct {
 	revision   uint64
 	versions   []vpn.DirectoryVersion
 	incomplete bool
+	truncated  bool
 }
 
 type desktopCatalog struct {
@@ -40,7 +41,8 @@ func buildDesktopCatalog(d library.Document, points []vpn.DirectoryPoint) catalo
 		v := point.Version
 		result.versions = append(result.versions, v)
 		in.Points = append(in.Points, catalog.Point{ID: v.ID, Name: v.Name, Online: v.State == vpn.StateOnline})
-		in.Incomplete = in.Incomplete || point.Incomplete
+		in.Incomplete = in.Incomplete || (point.Incomplete && !point.Truncated)
+		in.Truncated = in.Truncated || point.Truncated
 		for _, app := range point.Apps {
 			in.Services = append(in.Services, catalog.Service{
 				ID: app.ID, PointID: v.ID, PointName: v.Name, Generation: v.Generation, ResourceVersion: v.ResourceVersion,
@@ -50,7 +52,9 @@ func buildDesktopCatalog(d library.Document, points []vpn.DirectoryPoint) catalo
 		}
 	}
 	result.index = catalog.Build(in)
-	result.incomplete = result.index.Search(catalog.Query{Limit: 1}).Incomplete
+	page := result.index.Search(catalog.Query{Limit: 1})
+	result.incomplete = page.Incomplete
+	result.truncated = page.Truncated
 	return result
 }
 
@@ -141,6 +145,8 @@ func (a *app) appsSection(c *ui.Context) {
 					switch {
 					case a.serviceCatalog.pending != nil:
 						ui.Text(c, "正在更新服务列表…").FontSize(fontSizeMeta).TextColor(t.TextMuted)
+					case a.serviceCatalog.truncated:
+						ui.Text(c, "部分服务超过显示上限或资源被截断，未全部显示。").FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 					case a.serviceCatalog.incomplete:
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 							ui.Text(c, "部分网关资源尚未完整加载，可能少显示部分服务。").FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ehzyil/connect-hub/internal/model"
+	"github.com/ehzyil/connect-hub/internal/workeripc"
 )
 
 func TestDirectoryBoundsSnapshotsAndStaleActions(t *testing.T) {
@@ -13,7 +14,7 @@ func TestDirectoryBoundsSnapshotsAndStaleActions(t *testing.T) {
 	m := &Manager{order: []string{"p1"}, points: map[string]*endpoint{"p1": ep}}
 	versions := m.DirectoryVersions()
 	page := m.DirectorySnapshot(2, 1)
-	if len(page) != 1 || len(page[0].Apps) != 1 || !page[0].Incomplete || page[0].Version.Count != 3 {
+	if len(page) != 1 || len(page[0].Apps) != 1 || !page[0].Incomplete || !page[0].Truncated || !page[0].ResourcesMissing || page[0].Version.Count != 3 {
 		t.Fatal("unbounded directory or missing truncation", page)
 	}
 	page[0].Apps[0].Addresses[0].Host = "changed"
@@ -37,5 +38,35 @@ func TestDirectoryBoundsSnapshotsAndStaleActions(t *testing.T) {
 		if _, _, ok := m.DirectoryApp("p1", 3, "v1", "a"); ok {
 			t.Fatal("stale service accepted")
 		}
+	}
+}
+
+func TestDirectoryDistinguishesIncompleteReasons(t *testing.T) {
+	resources := &workeripc.ResourceSnapshot{}
+	complete := &endpoint{cfg: model.AccessPoint{ID: "complete", Name: "完整"}, state: StateOnline,
+		info: SessionInfo{Resources: resources, Apps: []App{{ID: "a"}, {ID: "b"}}}}
+	truncated := &endpoint{cfg: model.AccessPoint{ID: "truncated", Name: "截断"}, state: StateOnline,
+		info: SessionInfo{Resources: resources, Apps: []App{{ID: "a"}, {ID: "b"}, {ID: "c"}}}}
+	missing := &endpoint{cfg: model.AccessPoint{ID: "missing", Name: "缺资源"}, state: StateOnline,
+		info: SessionInfo{Apps: []App{{ID: "a"}, {ID: "b"}}}}
+	connecting := &endpoint{cfg: model.AccessPoint{ID: "connecting", Name: "连接中"}, state: StateConnecting}
+	m := &Manager{order: []string{"complete", "truncated", "missing", "connecting"}, points: map[string]*endpoint{
+		"complete": complete, "truncated": truncated, "missing": missing, "connecting": connecting,
+	}}
+	byID := map[string]DirectoryPoint{}
+	for _, point := range m.DirectorySnapshot(2, 10) {
+		byID[point.Version.ID] = point
+	}
+	if p := byID["complete"]; p.Incomplete || p.Truncated || p.ResourcesMissing || len(p.Apps) != 2 {
+		t.Fatalf("complete point marked incomplete: %+v", p)
+	}
+	if p := byID["truncated"]; !p.Incomplete || !p.Truncated || p.ResourcesMissing || len(p.Apps) != 2 {
+		t.Fatalf("count truncation not distinguished: %+v", p)
+	}
+	if p := byID["missing"]; !p.Incomplete || p.Truncated || !p.ResourcesMissing || len(p.Apps) != 2 {
+		t.Fatalf("missing resources not distinguished: %+v", p)
+	}
+	if p := byID["connecting"]; !p.Incomplete || p.Truncated || p.ResourcesMissing {
+		t.Fatalf("connecting state not transient incomplete: %+v", p)
 	}
 }

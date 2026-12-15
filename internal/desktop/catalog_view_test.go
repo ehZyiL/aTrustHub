@@ -1,6 +1,9 @@
 package desktop
 
 import (
+	"context"
+	"errors"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -11,7 +14,52 @@ import (
 	"github.com/ehzyil/connect-hub/internal/library"
 	"github.com/ehzyil/connect-hub/internal/model"
 	"github.com/ehzyil/connect-hub/internal/vpn"
+	"github.com/ehzyil/connect-hub/internal/workeripc"
 )
+
+type catalogTestSession struct {
+	info vpn.SessionInfo
+}
+
+func (s catalogTestSession) Dial(context.Context, string, string) (net.Conn, error) {
+	return nil, errors.New("not used")
+}
+func (s catalogTestSession) Info() vpn.SessionInfo { return s.info }
+func (s catalogTestSession) Close() error          { return nil }
+
+func catalogWebTestApp(t *testing.T, apps []vpn.App, resources *workeripc.ResourceSnapshot) *app {
+	t.Helper()
+	a := testApp(t)
+	if _, err := a.store.Update(func(cfg *model.Config) error {
+		cfg.Settings.SimpleMode = false
+		cfg.Points = []model.AccessPoint{{ID: "p1", Name: "公司主网关", Server: "gw.example", Port: 443, Username: "alice", AuthMode: string(model.AuthModePassword)}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.cfg = a.store.Config()
+	if err := a.store.SetPassword("p1", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	a.mgr.Close()
+	a.mgr = vpn.NewManager(func(context.Context, model.AccessPoint, vpn.Credentials) (vpn.Session, error) {
+		return catalogTestSession{info: vpn.SessionInfo{ClientIP: "10.0.0.1", Resources: resources, Apps: apps}}, nil
+	}, a.credentials, a.bus, a.invalidate)
+	t.Cleanup(a.mgr.Close)
+	a.mgr.Apply(a.cfg)
+	a.mgr.Connect("p1")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if online, _, _ := a.mgr.Counts(); online >= 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if online, _, _ := a.mgr.Counts(); online < 1 {
+		t.Fatal("test gateway did not come online")
+	}
+	return a
+}
 
 func catalogTestApp(t *testing.T) *app {
 	t.Helper()
@@ -100,6 +148,72 @@ func TestCatalogPublishesCurrentRevisionAndCachesUnchangedQuery(t *testing.T) {
 	page := a.serviceCatalog.index.Search(catalog.Query{Text: a.appQuery, Filter: "sites"})
 	if page.Total != 1 || page.Entries[0].Online {
 		t.Fatal("offline favorite missing or online", page)
+	}
+}
+
+func TestGatewayServiceRowWebOpenAndTunnelDetail(t *testing.T) {
+	a := catalogWebTestApp(t, []vpn.App{
+		{ID: "web", Name: "门户", AccessEntry: "https://portal.test/"},
+		{ID: "db", Name: "数据库", Addresses: []vpn.AppAddress{{Protocol: "tcp", Host: "db.test", Port: "3306"}}},
+	}, &workeripc.ResourceSnapshot{})
+	waitDesktopCatalog(t, a)
+	page := a.serviceCatalog.index.Search(catalog.Query{Filter: "services"})
+	var web, db catalog.Service
+	for _, entry := range page.Entries {
+		for _, service := range entry.Services {
+			switch service.ID {
+			case "web":
+				web = service
+			case "db":
+				db = service
+			}
+		}
+	}
+	if web.ID == "" || db.ID == "" {
+		t.Fatalf("missing services in catalog: %+v", page)
+	}
+	a.openCatalogService(web)
+	if !a.detailOpen {
+		t.Fatal("service detail did not open")
+	}
+	tt := ui.NewTester(func(c *ui.Context) { a.gatewayServiceRow(c, web) }, 720, 200)
+	if err := tt.Click("打开服务 p1/web"); err != nil {
+		t.Fatal(err)
+	}
+	if a.detailOpen {
+		t.Fatal("opening web service left detail open")
+	}
+	if !a.libraryOpening.open || a.libraryOpening.item.Name != "门户" || a.libraryOpening.item.URL != "https://portal.test/" ||
+		len(a.libraryOpening.item.Services) != 1 || a.libraryOpening.item.Services[0].ID != "web" {
+		t.Fatalf("web primary action did not start opening the site: %+v", a.libraryOpening)
+	}
+	if a.libraryOpening.item.PointRef != a.librarySnapshot().PointRef("p1") {
+		t.Fatal("web primary action lost the gateway point reference")
+	}
+	a.libraryOpening = siteOpenDraft{}
+	a.detailOpen = false
+	a.catalogDetail = nil
+	tunnel := ui.NewTester(func(c *ui.Context) { a.gatewayServiceRow(c, db) }, 720, 200)
+	if err := tunnel.Click("连接方式 p1/db"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.detailOpen || a.catalogDetail == nil || a.catalogDetail.service.ID != "db" {
+		t.Fatal("tunnel primary action did not open service detail")
+	}
+	a.libraryOpening = siteOpenDraft{}
+	a.detailOpen = false
+	a.catalogDetail = nil
+	a.setAppEnabled("p1", "web", false)
+	a.clearToasts()
+	tt = ui.NewTester(func(c *ui.Context) { a.gatewayServiceRow(c, web) }, 720, 200)
+	if err := tt.Click("打开服务 p1/web"); err != nil {
+		t.Fatal(err)
+	}
+	if a.libraryOpening.open {
+		t.Fatal("disabled web service still opened")
+	}
+	if !strings.Contains(a.lastToast(), "关联服务未启用") {
+		t.Fatalf("disabled web service failed silently: %q", a.lastToast())
 	}
 }
 

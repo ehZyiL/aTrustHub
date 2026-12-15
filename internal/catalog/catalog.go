@@ -49,6 +49,10 @@ type Input struct {
 	// Incomplete means some current gateways have not published a complete
 	// snapshot. A zero search result must not imply absence at the gateway.
 	Incomplete bool
+	// Truncated means the directory itself dropped services or metadata because
+	// of fixed capacity limits, invalid identities or oversized fields. Reloading
+	// the same inputs cannot recover them.
+	Truncated bool
 }
 
 // Entry retains every service identity and every saved identity after display
@@ -78,6 +82,7 @@ type indexedEntry struct {
 type Index struct {
 	entries    []indexedEntry
 	incomplete bool
+	truncated  bool
 }
 
 func bounded(value string, maxBytes int) (string, bool) {
@@ -122,7 +127,7 @@ func boundedService(s Service) Service {
 }
 
 func Build(input Input) *Index {
-	index := &Index{incomplete: input.Incomplete}
+	index := &Index{incomplete: input.Incomplete || input.Truncated, truncated: input.Truncated}
 	points := map[string]Point{}
 	for _, p := range input.Points {
 		points[p.ID] = p
@@ -166,14 +171,17 @@ func Build(input Input) *Index {
 	for _, raw := range input.Services {
 		if count >= MaxServices {
 			index.incomplete = true
+			index.truncated = true
 			break
 		}
 		if perPoint[raw.PointID] >= MaxServicesPerPoint {
 			index.incomplete = true
+			index.truncated = true
 			continue
 		}
 		if !library.ValidID(raw.PointID) || len(raw.ID) == 0 || len(raw.ID) > 512 || raw.Generation < 0 || len(raw.ResourceVersion) > 128 {
 			index.incomplete = true
+			index.truncated = true
 			continue
 		}
 		identity := fmt.Sprintf("service:%s\x00%d\x00%s\x00%s", raw.PointID, raw.Generation, raw.ResourceVersion, raw.ID)
@@ -191,7 +199,10 @@ func Build(input Input) *Index {
 		e := get(key, s.Name, s.URL, s.PointRef, s.PointID)
 		e.Services = append(e.Services, s)
 		e.Incomplete = e.Incomplete || s.MetadataTruncated
-		index.incomplete = index.incomplete || s.MetadataTruncated
+		if s.MetadataTruncated {
+			index.incomplete = true
+			index.truncated = true
+		}
 		count++
 		perPoint[s.PointID]++
 	}
@@ -229,12 +240,13 @@ type Page struct {
 	Entries           []Entry
 	Total, NextOffset int
 	Incomplete        bool
+	Truncated         bool
 }
 
 func (index *Index) Search(query Query) Page {
 	text := strings.ToLower(strings.TrimSpace(query.Text))
 	if len(text) > 1024 || !utf8.ValidString(text) {
-		return Page{Entries: []Entry{}, NextOffset: -1, Incomplete: index.incomplete}
+		return Page{Entries: []Entry{}, NextOffset: -1, Incomplete: index.incomplete, Truncated: index.truncated}
 	}
 	words := strings.Fields(text)
 	type match struct {
@@ -312,7 +324,7 @@ func (index *Index) Search(query Query) Page {
 	limit = min(limit, MaxPage)
 	start := min(max(query.Offset, 0), len(found))
 	end := min(start+limit, len(found))
-	page := Page{Entries: []Entry{}, Total: len(found), NextOffset: -1, Incomplete: index.incomplete}
+	page := Page{Entries: []Entry{}, Total: len(found), NextOffset: -1, Incomplete: index.incomplete, Truncated: index.truncated}
 	for _, match := range found[start:end] {
 		e := match.entry
 		e.Saved = slices.Clone(e.Saved)

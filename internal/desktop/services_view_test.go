@@ -6,7 +6,14 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/ehzyil/connect-hub/internal/catalog"
 	"github.com/ehzyil/connect-hub/internal/vpn"
+	"github.com/ehzyil/connect-hub/internal/workeripc"
 )
+
+func installCatalogBuild(a *app, result catalogBuild) {
+	a.serviceCatalog.catalogBuild = result
+	a.serviceCatalog.pending = nil
+	a.serviceCatalog.queried = false
+}
 
 func TestServicesCatalogStates(t *testing.T) {
 	t.Run("updating", func(t *testing.T) {
@@ -19,15 +26,21 @@ func TestServicesCatalogStates(t *testing.T) {
 		if !tt.HasText("正在更新服务列表…") {
 			t.Fatal("updating state is not rendered")
 		}
-		if tt.HasText("部分网关资源尚未完整加载") || tt.HasText("已登录，服务器没有下发应用") {
-			t.Fatal("updating state was mixed with incomplete or empty state")
+		if tt.HasText("部分网关资源尚未完整加载") || tt.HasText("超过显示上限") || tt.HasText("已登录，服务器没有下发应用") {
+			t.Fatal("updating state was mixed with incomplete, truncated or empty state")
 		}
 	})
 
 	t.Run("incomplete can retry", func(t *testing.T) {
-		a := catalogTestApp(t)
-		waitDesktopCatalog(t, a)
-		a.serviceCatalog.incomplete = true
+		a := catalogWebTestApp(t, []vpn.App{{ID: "web", Name: "门户", AccessEntry: "https://portal.test/"}}, &workeripc.ResourceSnapshot{})
+		d := a.librarySnapshot()
+		v := a.mgr.DirectoryVersions()[0]
+		v.State, v.Count = vpn.StateConnecting, 0
+		result := buildDesktopCatalog(d, []vpn.DirectoryPoint{{Version: v, Incomplete: true}})
+		if !result.incomplete || result.truncated {
+			t.Fatalf("connecting snapshot classified incorrectly: %+v", result)
+		}
+		installCatalogBuild(a, result)
 		a.tab = 1
 		tt := ui.NewTester(a.view, 1120, 780)
 		tt.Frame()
@@ -41,28 +54,87 @@ func TestServicesCatalogStates(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitDesktopCatalog(t, a)
-		if a.serviceCatalog.incomplete {
+		if a.serviceCatalog.incomplete || a.serviceCatalog.truncated {
 			t.Fatal("retry did not reload the complete catalog")
+		}
+		tt.Frame()
+		if tt.HasText("部分网关资源尚未完整加载") || tt.HasText("超过显示上限") {
+			t.Fatal("complete retry still shows an incomplete warning")
+		}
+	})
+
+	t.Run("missing resources can retry", func(t *testing.T) {
+		a := catalogWebTestApp(t, []vpn.App{{ID: "web", Name: "门户", AccessEntry: "https://portal.test/"}}, &workeripc.ResourceSnapshot{})
+		d := a.librarySnapshot()
+		v := a.mgr.DirectoryVersions()[0]
+		result := buildDesktopCatalog(d, []vpn.DirectoryPoint{{
+			Version: v, Apps: []vpn.App{{ID: "web", Name: "门户", AccessEntry: "https://portal.test/"}},
+			Incomplete: true, ResourcesMissing: true,
+		}})
+		if !result.incomplete || result.truncated {
+			t.Fatalf("missing resources without truncation classified incorrectly: %+v", result)
+		}
+		installCatalogBuild(a, result)
+		a.tab = 1
+		tt := ui.NewTester(a.view, 1120, 780)
+		tt.Frame()
+		if !tt.HasText("部分网关资源尚未完整加载") {
+			t.Fatal("missing resources did not render the retryable warning")
+		}
+		if _, ok := tt.Find("重新加载服务"); !ok {
+			t.Fatal("missing resources state has no retry action")
+		}
+	})
+
+	t.Run("truncated cannot retry", func(t *testing.T) {
+		a := catalogTestApp(t)
+		d := a.librarySnapshot()
+		versions := a.mgr.DirectoryVersions()
+		points := make([]vpn.DirectoryPoint, 0, len(versions))
+		for _, v := range versions {
+			point := vpn.DirectoryPoint{Version: v}
+			if v.State == vpn.StateOnline {
+				point.Apps = []vpn.App{{ID: "web", Name: "门户", AccessEntry: "https://portal.test/"}}
+				point.Incomplete = true
+				point.Truncated = true
+			}
+			points = append(points, point)
+		}
+		result := buildDesktopCatalog(d, points)
+		if !result.incomplete || !result.truncated {
+			t.Fatalf("truncated snapshot classified incorrectly: %+v", result)
+		}
+		installCatalogBuild(a, result)
+		a.tab = 1
+		tt := ui.NewTester(a.view, 1120, 780)
+		tt.Frame()
+		if !tt.HasText("部分服务超过显示上限或资源被截断") {
+			t.Fatal("truncated state is not rendered")
+		}
+		if _, ok := tt.Find("重新加载服务"); ok {
+			t.Fatal("truncated state still offers a useless retry action")
+		}
+		if tt.HasText("部分网关资源尚未完整加载") {
+			t.Fatal("truncated state was mixed with retryable incomplete state")
 		}
 	})
 
 	t.Run("really empty", func(t *testing.T) {
 		a := catalogTestApp(t)
-		waitDesktopCatalog(t, a)
 		d := a.librarySnapshot()
 		versions := a.mgr.DirectoryVersions()
-		for i := range versions {
-			if versions[i].State == vpn.StateOnline {
-				versions[i].Count = 0
+		points := make([]vpn.DirectoryPoint, 0, len(versions))
+		for _, v := range versions {
+			if v.State == vpn.StateOnline {
+				v.Count = 0
 			}
+			points = append(points, vpn.DirectoryPoint{Version: v})
 		}
-		a.serviceCatalog.catalogBuild = catalogBuild{
-			index:      catalog.Build(catalog.Input{Library: d, SeparateServices: true}),
-			revision:   d.Revision,
-			versions:   versions,
-			incomplete: false,
+		result := buildDesktopCatalog(d, points)
+		if result.incomplete || result.truncated {
+			t.Fatalf("empty snapshot marked incomplete or truncated: %+v", result)
 		}
-		a.serviceCatalog.queried = false
+		installCatalogBuild(a, result)
 		a.tab = 1
 		tt := ui.NewTester(a.view, 1120, 780)
 		tt.Frame()
@@ -72,8 +144,8 @@ func TestServicesCatalogStates(t *testing.T) {
 		if _, ok := tt.Find("去接入点页"); !ok {
 			t.Fatal("empty state lacks a next-step action")
 		}
-		if tt.HasText("正在更新服务列表…") || tt.HasText("部分网关资源尚未完整加载") {
-			t.Fatal("empty state was mixed with loading state")
+		if tt.HasText("正在更新服务列表…") || tt.HasText("部分网关资源尚未完整加载") || tt.HasText("超过显示上限") {
+			t.Fatal("empty state was mixed with loading or incomplete state")
 		}
 	})
 }

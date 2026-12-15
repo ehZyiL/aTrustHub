@@ -37,6 +37,9 @@ func TestDedupRetainsAllActionsAndGatewayIdentity(t *testing.T) {
 	if page.Total != 3 {
 		t.Fatal("wrong display merge", page.Total)
 	}
+	if page.Incomplete || page.Truncated {
+		t.Fatal("complete input marked incomplete or truncated", page)
+	}
 	first := page.Entries[0]
 	if first.Name != "工作门户" || len(first.Services) != 2 || len(first.Saved) != 1 || len(first.Recents) != 1 {
 		t.Fatal("merged entry lost source actions", first)
@@ -88,15 +91,15 @@ func TestRankingPaginationAndIncompleteSummaries(t *testing.T) {
 	input.Services = append(input.Services, Service{ID: "exact", PointID: "point-one", Name: "portal item", Description: strings.Repeat("x", 4000)}, Service{ID: "prefix", PointID: "point-one", Name: "portal item next"})
 	index := Build(input)
 	page := index.Search(Query{Text: "portal item", Limit: 1})
-	if page.Entries[0].Name != "portal item" || page.NextOffset != 1 || !page.Incomplete {
+	if page.Entries[0].Name != "portal item" || page.NextOffset != 1 || !page.Incomplete || !page.Truncated {
 		t.Fatal("rank/page/incomplete mismatch", page)
 	}
 	second := index.Search(Query{Text: "portal item", Offset: page.NextOffset, Limit: 1})
 	if second.Entries[0].Name != "portal item next" {
 		t.Fatal("prefix rank not ahead of favorites")
 	}
-	if !index.Search(Query{Text: "absent"}).Incomplete {
-		t.Fatal("no-result lost incomplete marker")
+	if absent := index.Search(Query{Text: "absent"}); !absent.Incomplete || !absent.Truncated {
+		t.Fatal("no-result lost incomplete or truncation marker")
 	}
 	if !reflect.DeepEqual(page, index.Search(Query{Text: "portal item", Limit: 1})) {
 		t.Fatal("nondeterministic search")
@@ -149,8 +152,38 @@ func loadInput(t testing.TB, excess int) Input {
 func TestServiceCapacityIsExplicit(t *testing.T) {
 	index := Build(loadInput(t, 1))
 	page := index.Search(Query{Filter: "services", Limit: 64})
-	if page.Total != MaxServices || len(page.Entries) != 64 || !page.Incomplete {
+	if page.Total != MaxServices || len(page.Entries) != 64 || !page.Incomplete || !page.Truncated {
 		t.Fatal("capacity silently truncated", page.Total)
+	}
+	input := sample(t)
+	input.Services = nil
+	for i := range MaxServicesPerPoint + 1 {
+		input.Services = append(input.Services, Service{ID: fmt.Sprintf("per-point-%d", i), PointID: "point-one", Name: "服务", Generation: 1, ResourceVersion: "v1"})
+	}
+	page = Build(input).Search(Query{Filter: "services", Limit: 1})
+	if page.Total != MaxServicesPerPoint || !page.Incomplete || !page.Truncated {
+		t.Fatal("per-point capacity silently truncated", page.Total)
+	}
+}
+
+func TestIncompleteAndTruncatedAreDistinct(t *testing.T) {
+	input := sample(t)
+	input.Incomplete = true
+	page := Build(input).Search(Query{})
+	if !page.Incomplete || page.Truncated {
+		t.Fatal("recoverable incomplete was marked truncated", page)
+	}
+	input = sample(t)
+	input.Truncated = true
+	page = Build(input).Search(Query{})
+	if !page.Incomplete || !page.Truncated {
+		t.Fatal("input truncation was not surfaced", page)
+	}
+	input = sample(t)
+	input.Services = append(input.Services, Service{ID: "bad", PointID: "bad/id", Name: "非法", Generation: 1, ResourceVersion: "v1"})
+	page = Build(input).Search(Query{})
+	if !page.Incomplete || !page.Truncated {
+		t.Fatal("invalid service identity did not mark truncation", page)
 	}
 }
 

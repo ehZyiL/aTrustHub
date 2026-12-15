@@ -15,40 +15,109 @@ func captureChipLabel(mode string) string {
 // 名字跟设置页的分区标题「网络与接管」对齐，免得两个地方叫两个名字。
 const captureSettingsEntry = "网络与接管设置"
 
+// captureChipDotColor 只表示连接状态：有在线接入点用成功色，否则用弱化色。
+// 接管方式与它无关，免得绿灯替接管状态背书。
+func captureChipDotColor(t *ui.Theme, online int) ui.Color {
+	if online > 0 {
+		return t.Success
+	}
+	return t.TextMuted
+}
+
+// captureChipSuffix 是芯片的生效后缀。传入的 active 是该档位自己的运行时
+// 标志，pending 是该档位正在切换，ready 是 captureReady 对前置条件的判断：
+// 标志已置但前置不满足时显示「未生效」，而不是把意图说成已经生效。
+func captureChipSuffix(mode string, active, pending, ready bool) string {
+	if mode == captureOff {
+		return ""
+	}
+	switch {
+	case pending:
+		return "切换中…"
+	case active && ready:
+		return "已生效"
+	case active:
+		return "未生效"
+	}
+	return ""
+}
+
+// captureChipText 是芯片文案：当前档位文案 + 生效后缀；「不使用」不显示后缀。
+func captureChipText(mode string, active, pending, ready bool) string {
+	if suffix := captureChipSuffix(mode, active, pending, ready); suffix != "" {
+		return mode + " · " + suffix
+	}
+	return mode
+}
+
+// captureChipStatus 汇总芯片这一帧要显示的档位与运行时状态。切换中的目标
+// 档位优先于 captureMode() 回读到的旧档位，和设置页里的下拉保持一致。
+func (a *app) captureChipStatus() (mode, text string) {
+	pendingMode := a.captureSwitchPending()
+	mode = a.captureMode()
+	if pendingMode != "" {
+		mode = pendingMode
+	}
+	if mode == captureOff {
+		return mode, captureChipText(mode, false, false, false)
+	}
+	active, pending := false, pendingMode == mode
+	switch mode {
+	case captureSystem:
+		active = a.sysProxyOn.Load()
+	case captureGlobalTUN:
+		active = a.tunOn.Load()
+		pending = pending || a.tunPending.Load()
+	case captureAppCapture:
+		active = a.resourceTUNActive()
+	}
+	ready, _ := a.captureReady(mode)
+	return mode, captureChipText(mode, active, pending, ready)
+}
+
 // captureChip 是顶栏的「状态 + 切接管」胶囊与它的下拉。
 func (a *app) captureChip(c *ui.Context) {
 	t := c.Theme()
 	// 下拉里每一行都用这一个样式：选项和底部入口是同类，入口不是按钮。
-	row := func(onClick func(), children func()) {
-		item := ui.Row(c).Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
-			OnClick(onClick)
+	row := func(label string, onClick func(), children func()) {
+		item := ui.ButtonBase(c).Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).Label(label)
 		if item.Hovered() {
 			item = item.Background(t.SurfaceHover)
 		}
+		if item.Pressed() {
+			item = item.Background(t.SurfacePressed)
+		}
 		item.Children(children)
+		if item.Clicked() {
+			onClick()
+		}
 	}
 	online, _, _ := a.mgr.Counts()
-	dot := t.TextMuted
-	if online > 0 {
-		dot = t.Success
-	}
-	mode := a.captureMode()
-	chip := ui.Row(c).Padding(5, 9).Radius(6).Background(t.Surface).
+	dot := captureChipDotColor(t, online)
+	mode, chipText := a.captureChipStatus()
+	chip := ui.ButtonBase(c).Padding(5, 9).Radius(6).Background(t.Surface).
 		Border(1, t.Border).AlignItems(ui.Center).Gap(6).
 		Tooltip("切换接管方式").
-		OnClick(func() {
-			a.captureMenuOpen = !a.captureMenuOpen
-			if a.captureMenuOpen {
-				// 下拉里没出现的档位要能查到原因。
-				a.logHiddenCaptureModes()
-			}
-			a.invalidate()
-		})
+		Label("切换接管方式，当前：" + chipText)
+	if chip.Hovered() {
+		chip = chip.Background(t.SurfaceHover)
+	}
+	if chip.Pressed() {
+		chip = chip.Background(t.SurfacePressed)
+	}
 	chip.Children(func() {
 		ui.Row(c).Size(6, 6).Radius(3).Background(dot)
-		ui.Text(c, captureChipLabel(mode)).FontSize(12).TextColor(t.Text)
+		ui.Text(c, chipText).FontSize(12).TextColor(t.Text)
 		ui.Text(c, "▾").FontSize(10).TextColor(t.TextMuted)
 	})
+	if chip.Clicked() {
+		a.captureMenuOpen = !a.captureMenuOpen
+		if a.captureMenuOpen {
+			// 下拉里没出现的档位要能查到原因。
+			a.logHiddenCaptureModes()
+		}
+		a.invalidate()
+	}
 	ui.Popover(c, chip, &a.captureMenuOpen, func() {
 		panel := ui.Column(c).Width(200).Padding(5).Gap(1).Radius(12).
 			Background(t.Surface).Border(1, t.Border).
@@ -56,7 +125,7 @@ func (a *app) captureChip(c *ui.Context) {
 		panel.Children(func() {
 			for _, label := range a.captureModes() {
 				option := label
-				row(func() {
+				row("切换到 "+option, func() {
 					a.applyCaptureMode(option)
 					a.captureMenuOpen = false
 					a.invalidate()
@@ -66,11 +135,11 @@ func (a *app) captureChip(c *ui.Context) {
 					} else {
 						ui.Row(c).Width(11)
 					}
-					ui.Text(c, option).FontSize(11)
+					ui.Text(c, captureChipLabel(option)).FontSize(11)
 				})
 			}
 			ui.Divider(c)
-			row(func() {
+			row(captureSettingsEntry, func() {
 				a.captureMenuOpen = false
 				a.openSettingsAt(settingNetwork)
 			}, func() {

@@ -334,3 +334,165 @@ func TestCaptureSwitchCancelIsRaceFree(t *testing.T) {
 	close(stop)
 	reader.Wait()
 }
+
+// 四档 × 四态的纯函数矩阵：不改运行时状态也能把后缀规则与圆点颜色钉死。
+func TestCaptureChipStatesMatrix(t *testing.T) {
+	theme := appTheme(themeBlue, false)
+	states := []struct {
+		name                 string
+		active, pending, rdy bool
+		suffix               string
+	}{
+		{"已生效", true, false, true, "已生效"},
+		{"切换中", true, true, false, "切换中…"},
+		{"未生效", true, false, false, "未生效"},
+		{"不使用", false, false, false, ""},
+	}
+	for _, mode := range allCaptureModes {
+		for _, st := range states {
+			t.Run(mode+"/"+st.name, func(t *testing.T) {
+				wantSuffix := st.suffix
+				if mode == captureOff {
+					wantSuffix = ""
+				}
+				if got := captureChipSuffix(mode, st.active, st.pending, st.rdy); got != wantSuffix {
+					t.Errorf("captureChipSuffix(%q) = %q, want %q", mode, got, wantSuffix)
+				}
+				wantText := mode
+				if wantSuffix != "" {
+					wantText = mode + " · " + wantSuffix
+				}
+				if got := captureChipText(mode, st.active, st.pending, st.rdy); got != wantText {
+					t.Errorf("captureChipText(%q) = %q, want %q", mode, got, wantText)
+				}
+				// 圆点只表连接状态，与接管档位和后缀无关。
+				if got := captureChipDotColor(theme, 0); got != theme.TextMuted {
+					t.Errorf("离线圆点 = %v, want TextMuted %v", got, theme.TextMuted)
+				}
+				if got := captureChipDotColor(theme, 2); got != theme.Success {
+					t.Errorf("在线圆点 = %v, want Success %v", got, theme.Success)
+				}
+			})
+		}
+	}
+}
+
+// 芯片文案跟着真实运行时标志走：生效 / 切换中 / 未生效 / 不使用。
+func TestCaptureChipShowsRuntimeState(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*testing.T) *app
+		want  string
+	}{
+		{
+			name:  "不使用",
+			setup: func(t *testing.T) *app { return testApp(t) },
+			want:  captureOff,
+		},
+		{
+			name: "系统代理已生效",
+			setup: func(t *testing.T) *app {
+				a := testApp(t)
+				a.cfg.Settings.AggregateEnabled = true
+				a.cfg.Settings.AggregatePort = freePorts(t, 1)[0]
+				a.mgr.Apply(a.cfg)
+				a.mgr.Start()
+				a.sysProxyOn.Store(true)
+				return a
+			},
+			want: captureSystem + " · 已生效",
+		},
+		{
+			name: "系统代理切换中",
+			setup: func(t *testing.T) *app {
+				a := testApp(t)
+				a.captureSwitch.Store(&captureSwitch{target: captureSystem, at: time.Now()})
+				return a
+			},
+			want: captureSystem + " · 切换中…",
+		},
+		{
+			name: "系统代理未生效",
+			setup: func(t *testing.T) *app {
+				a := testApp(t)
+				// 系统代理标志还开着，但统一入口没监听：captureReady 不成立。
+				a.sysProxyOn.Store(true)
+				return a
+			},
+			want: captureSystem + " · 未生效",
+		},
+		{
+			name: "全局 TUN 已生效",
+			setup: func(t *testing.T) *app {
+				a := onlineGatewayApp(t)
+				a.tunOn.Store(true)
+				return a
+			},
+			want: captureGlobalTUN + " · 已生效",
+		},
+		{
+			name: "全局 TUN 切换中",
+			setup: func(t *testing.T) *app {
+				a := testApp(t)
+				a.tunPending.Store(true)
+				return a
+			},
+			want: captureGlobalTUN + " · 切换中…",
+		},
+		{
+			name: "全局 TUN 未生效",
+			setup: func(t *testing.T) *app {
+				a := testApp(t)
+				// 没有在线的 aTrust 接入点：TUN 标志在，但前置条件不满足。
+				a.tunOn.Store(true)
+				return a
+			},
+			want: captureGlobalTUN + " · 未生效",
+		},
+		{
+			name: "应用接管已生效",
+			setup: func(t *testing.T) *app {
+				a := testApp(t)
+				ctrl := stampResourceTUN(t, a)
+				ctrl.Start()
+				waitController(t, ctrl, func(s resourceTUNStatus) bool { return s.Running })
+				return a
+			},
+			want: captureAppCapture + " · 已生效",
+		},
+		{
+			name: "应用接管切换中",
+			setup: func(t *testing.T) *app {
+				a := testApp(t)
+				a.captureSwitch.Store(&captureSwitch{target: captureAppCapture, at: time.Now()})
+				return a
+			},
+			want: captureAppCapture + " · 切换中…",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := tc.setup(t)
+			tt := ui.NewTester(a.view, 1120, 780)
+			tt.Frame()
+			found := false
+			for _, text := range tt.Texts() {
+				if text == tc.want {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("芯片文案缺少 %q；texts = %s", tc.want, strings.Join(tt.Texts(), "|"))
+			}
+			// 圆点仍然只看接入点是否在线，不跟着接管状态变色。
+			theme := appTheme(themeBlue, false)
+			if got := captureChipDotColor(theme, 0); got != theme.TextMuted {
+				t.Errorf("离线圆点 = %v, want TextMuted %v", got, theme.TextMuted)
+			}
+			if got := captureChipDotColor(theme, 1); got != theme.Success {
+				t.Errorf("在线圆点 = %v, want Success %v", got, theme.Success)
+			}
+		})
+	}
+}

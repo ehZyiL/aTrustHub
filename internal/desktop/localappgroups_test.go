@@ -40,7 +40,7 @@ func TestLocalAppsGroupedByPoint(t *testing.T) {
 	}
 
 	// 点分组头收起“公司主网关”，未选中的 OA 门户应当从列表里消失。
-	if err := tt.Click("公司主网关"); err != nil {
+	if err := tt.Click("折叠 公司主网关"); err != nil {
 		t.Fatalf("点击分组头: %v", err)
 	}
 	tt.Frame()
@@ -53,7 +53,7 @@ func TestLocalAppsGroupedByPoint(t *testing.T) {
 	}
 
 	// 再点一次展开，组内项目回来。
-	if err := tt.Click("公司主网关"); err != nil {
+	if err := tt.Click("展开 公司主网关"); err != nil {
 		t.Fatalf("再次点击分组头: %v", err)
 	}
 	tt.Frame()

@@ -161,6 +161,9 @@ func TestCaptureMenuFitsNarrowWindow(t *testing.T) {
 func TestCaptureMenuRowsAreLeftAligned(t *testing.T) {
 	a := testApp(t)
 	withATrustPoint(a)
+	// 让胶囊带上「· 未生效/已生效」后缀：当前档位名和下拉选项同名，
+	// 否则 tt.Find 会先命中胶囊上的「不使用」，量到的不是菜单行。
+	a.sysProxyOn.Store(true)
 	a.captureMenuOpen = true
 	tt := ui.NewTester(a.view, 1120, 780)
 	tt.Frame()

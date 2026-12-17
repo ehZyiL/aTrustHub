@@ -81,6 +81,10 @@ func TestUpdateScriptQuotesPathsAndReportsStages(t *testing.T) {
 		"script-error",
 		"WaitForExit(600000)",
 		"-ArgumentList '/S'",
+		// 第一件事是写就绪标记：客户端等到它才确认脚本真跑了。
+		updateReadyName,
+		// 装好之后把安装包从「下载」文件夹里删掉。
+		"Remove-Item -LiteralPath $result.artifact",
 		psQuote(updateResultPath()),
 		fmt.Sprintf("-Id %d", os.Getpid()),
 	} {

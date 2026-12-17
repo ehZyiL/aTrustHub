@@ -1,10 +1,34 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 )
+
+// updateReadyName 是升级脚本的「已启动」标记，写在脚本自己所在的目录里。
+// 客户端等它出现才确认脚本真的跑起来了。
+const updateReadyName = "connect-hub-update.ready"
+
+// waitForUpdateScript 等脚本写出就绪标记。拿不到就说明 PowerShell 根本没执行
+// 脚本：曾经用 DETACHED_PROCESS 启动时就以退出码 0 秒退，一行都没跑。
+// 这种情况必须让调用方知道，而不是照旧退出应用。
+func waitForUpdateScript(dir string, timeout time.Duration) error {
+	path := filepath.Join(dir, updateReadyName)
+	deadline := time.Now().Add(timeout)
+	for {
+		if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("升级脚本未启动")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
 
 // 这段脚本内容与平台无关（纯字符串生成），放在不带构建标签的文件里：
 // 这样在 Linux/macOS 上也能测试编码、引号转义与阶段码，而不是只能等 Windows 实机。
@@ -26,6 +50,8 @@ func windowsScriptBytes(script string) []byte {
 // 不重开就永远看不到那句提示。
 func updateScript(installer, version string) string {
 	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+# 先把就绪标记写出来：客户端等到它才确认脚本真跑了，才退出应用。
+try { Set-Content -Path (Join-Path $PSScriptRoot '%s') -Value 'ready' -Encoding ASCII } catch { }
 $result = [ordered]@{ ok = $false; stage = 'start'; exitCode = $null; message = ''; version = %s; artifact = %s }
 try {
     $target = Get-Process -Id %d -ErrorAction SilentlyContinue
@@ -46,6 +72,8 @@ try {
     if ($installer.ExitCode -eq 0) {
         $result.stage = 'done'
         $result.ok = $true
+        # 装好了就把安装包删掉：成功后不必在「下载」文件夹里留一份安装器。
+        try { Remove-Item -LiteralPath $result.artifact -Force -ErrorAction SilentlyContinue } catch { }
     } else {
         $result.stage = 'installer-exit'
         $result.message = "安装程序退出码 $($installer.ExitCode)"
@@ -67,7 +95,7 @@ if (-not $result.ok) {
         [System.Windows.Forms.MessageBox]::Show($dialog, 'Connect Hub 升级未完成') | Out-Null
     } catch { }
 }
-`, psQuote(version), psQuote(installer), os.Getpid(), psQuote(installer), psQuote(updateResultPath()))
+`, updateReadyName, psQuote(version), psQuote(installer), os.Getpid(), psQuote(installer), psQuote(updateResultPath()))
 }
 
 // psQuote 把值包成 PowerShell 单引号字面量（内部单引号写成两个）。

@@ -30,7 +30,8 @@ type updateAttemptResult struct {
 	Artifact string `json:"artifact"`
 }
 
-// updateResultPath 放在系统临时目录：与安装包同一个目录，失败时能一起定位。
+// updateResultPath 放在系统临时目录：安装包已经在用户的「下载」文件夹里，
+// 结果文件不进那里，免得给用户添一堆看不懂的中间文件。
 func updateResultPath() string {
 	return filepath.Join(os.TempDir(), updateResultName)
 }

@@ -218,6 +218,9 @@ type app struct {
 	applyUpdateFn   func(string, *updateInfo) error
 	manualInstallFn func(string, *updateInfo) string
 	autoInstallFn   func(*updateInfo) bool
+	// downloadDirFn 决定安装包落盘目录；测试里指向临时目录，免得往真实的
+	// 「下载」文件夹里写东西。
+	downloadDirFn func() (string, error)
 	// tunPoints is the online-point snapshot the helper was started with.
 	tunPoints string
 	// tunDiag rate-limits the rebuild diagnostics to state changes.

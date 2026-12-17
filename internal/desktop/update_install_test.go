@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -101,31 +102,57 @@ func TestDownloadArtifactRejectsWrongDigestAndRemovesFile(t *testing.T) {
 	info.URL = server.URL + "/artifact"
 	info.SHA256 = strings.Repeat("a", 64)
 	a := testApp(t)
+	// 用独立的下载目录：下面的断言要看它里面到底剩了什么。
+	downloads := t.TempDir()
+	a.downloadDirFn = func() (string, error) { return downloads, nil }
 
-	before := updateTempDirs(t)
 	if _, err := a.downloadArtifact(context.Background(), info); err == nil {
 		t.Fatal("摘要不匹配应当失败")
 	} else if !strings.Contains(err.Error(), "摘要") {
 		t.Fatalf("错误信息应说明摘要问题：%v", err)
 	}
-	for dir := range updateTempDirs(t) {
-		if !before[dir] {
-			t.Errorf("未通过校验的安装包留下了目录：%s", dir)
-		}
-	}
-}
-
-func updateTempDirs(t *testing.T) map[string]bool {
-	t.Helper()
-	dirs, err := filepath.Glob(filepath.Join(os.TempDir(), "connect-hub-update-*"))
+	left, err := os.ReadDir(downloads)
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := make(map[string]bool, len(dirs))
-	for _, dir := range dirs {
-		set[dir] = true
+	for _, entry := range left {
+		t.Errorf("未通过校验的安装包留下了文件：%s", entry.Name())
 	}
-	return set
+}
+
+// 安装包默认落在用户目录下的 Downloads，不是 %TEMP%：自动升级成功后由
+// 升级脚本删掉，失败时用户能直接在那里找到安装包。
+func TestDefaultDownloadDirUsesDownloadsFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	dir, owned, err := defaultDownloadDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owned {
+		t.Fatal("已有主目录时不应退回临时目录")
+	}
+	if want := filepath.Join(home, "Downloads"); dir != want {
+		t.Fatalf("落盘目录 = %q，期望 %q", dir, want)
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		t.Fatalf("下载目录没有建好：%v", err)
+	}
+}
+
+// 脚本没写就绪标记时，客户端必须报错（回退手动安装），而不是当成启动成功。
+func TestWaitForUpdateScriptRequiresReadyMarker(t *testing.T) {
+	dir := t.TempDir()
+	if err := waitForUpdateScript(dir, 150*time.Millisecond); err == nil {
+		t.Fatal("没有就绪标记时应当失败")
+	}
+	if err := os.WriteFile(filepath.Join(dir, updateReadyName), []byte("ready"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitForUpdateScript(dir, time.Second); err != nil {
+		t.Fatalf("标记已存在时不应失败：%v", err)
+	}
 }
 
 // 下载被截断（实际字节数少于清单声明）时同样不能拿去安装。

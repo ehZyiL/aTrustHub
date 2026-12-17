@@ -175,6 +175,9 @@ func (a *app) quitForUpdate() {
 
 // downloadArtifact 下载并校验安装包，返回本地路径。校验失败一律删除：留着
 // 一个摘要不对的文件，只会被下一次「打开安装包」误用。
+//
+// 落盘位置是用户的「下载」文件夹：自动升级成功时由升级脚本删掉，失败时
+// 用户能直接在那里找到安装包，而不是埋在 %TEMP%\connect-hub-update-xxxx。
 func (a *app) downloadArtifact(ctx context.Context, info *updateInfo) (string, error) {
 	if info.FileName == "" || !validArtifactName(info.FileName) {
 		return "", errors.New("安装包文件名不合法")
@@ -194,14 +197,17 @@ func (a *app) downloadArtifact(ctx context.Context, info *updateInfo) (string, e
 		return "", fmt.Errorf("HTTP %d", response.StatusCode)
 	}
 
-	dir, err := os.MkdirTemp("", "connect-hub-update-")
+	dir, owned, err := a.updateDownloadDir()
 	if err != nil {
 		return "", err
 	}
-	// 失败时整目录清掉，不留空壳目录：临时目录里堆几十个空文件夹，
-	// 下次排错时根本分不清哪个是这次留下的。
+	// 失败时只删自己刚下的那个文件（以及自己建的临时目录），绝不删整个
+	// 目标目录：现在默认落盘位置是用户的「下载」文件夹。
 	fail := func(cause error) (string, error) {
-		os.RemoveAll(dir)
+		_ = os.Remove(filepath.Join(dir, info.FileName))
+		if owned {
+			_ = os.RemoveAll(dir)
+		}
 		return "", cause
 	}
 	path := filepath.Join(dir, info.FileName)
@@ -230,6 +236,32 @@ func (a *app) downloadArtifact(ctx context.Context, info *updateInfo) (string, e
 		return fail(errors.New("安装包摘要不匹配，已丢弃"))
 	}
 	return path, nil
+}
+
+// updateDownloadDir 返回本次安装包的落盘目录，第二返回值表示这个目录是不是
+// 我们临时建的（失败时整目录清掉，不留空壳）。测试里替换成临时目录。
+func (a *app) updateDownloadDir() (string, bool, error) {
+	if a.downloadDirFn != nil {
+		dir, err := a.downloadDirFn()
+		return dir, false, err
+	}
+	return defaultDownloadDir()
+}
+
+// defaultDownloadDir 就是用户默认的下载文件夹。拿不到主目录（或建不出来）时
+// 退回系统临时目录，至少还能下载成功，不至于整个更新链路直接失效。
+func defaultDownloadDir() (string, bool, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		dir, err := os.MkdirTemp("", "connect-hub-update-")
+		return dir, true, err
+	}
+	dir := filepath.Join(home, "Downloads")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		tmp, tmpErr := os.MkdirTemp("", "connect-hub-update-")
+		return tmp, true, tmpErr
+	}
+	return dir, false, nil
 }
 
 // progressWriter 只在百分比变化时才回调，避免每 32KB 就重绘一次。

@@ -90,6 +90,8 @@ func testApp(t *testing.T) *app {
 		dir:   dir,
 		bus:   vpn.NewLogBus(100),
 		icon:  loadAppIcon(),
+		// 安装包默认落在用户真实的「下载」文件夹；测试不能往那里写东西。
+		downloadDirFn: func() (string, error) { return dir, nil },
 	}
 	a.cfg = st.Config()
 	a.autoCapture.enabled = a.cfg.Settings.AutoRestoreAppCapture

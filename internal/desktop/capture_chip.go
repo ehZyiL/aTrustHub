@@ -39,20 +39,6 @@ func (a *app) captureChipStatus() (mode, text string) {
 // captureChip 是顶栏的「状态 + 切接管」胶囊与它的下拉。
 func (a *app) captureChip(c *ui.Context) {
 	t := c.Theme()
-	// 下拉里每一行都用这一个样式：选项和底部入口是同类，入口不是按钮。
-	row := func(label string, onClick func(), children func()) {
-		item := ui.ButtonBase(c).Padding(4, 8).Radius(radiusControl).Gap(8).AlignItems(ui.Center).Label(label)
-		if item.Hovered() {
-			item = item.Background(t.SurfaceHover)
-		}
-		if item.Pressed() {
-			item = item.Background(t.SurfacePressed)
-		}
-		item.Children(children)
-		if item.Clicked() {
-			onClick()
-		}
-	}
 	online, _, _ := a.mgr.Counts()
 	dot := captureChipDotColor(t, online)
 	mode, chipText := a.captureChipStatus()
@@ -79,14 +65,12 @@ func (a *app) captureChip(c *ui.Context) {
 		}
 		a.invalidate()
 	}
-	ui.Popover(c, chip, &a.captureMenuOpen, func() {
-		panel := ui.Column(c).Width(200).Padding(4).Gap(4).Radius(radiusCard).
-			Background(t.Surface).Border(1, hairline(t)).
-			Shadow(0, 8, 24, 0, cardShadow(t))
+	ui.PopoverBase(c, chip, &a.captureMenuOpen, func(panel ui.Element) {
+		panel = menuPanel(c, panel)
 		panel.Children(func() {
 			for _, label := range a.captureModes() {
 				option := label
-				row("切换到 "+option, func() {
+				menuRow(c, "切换到 "+option, func() {
 					a.applyCaptureMode(option)
 					a.captureMenuOpen = false
 					a.invalidate()
@@ -100,7 +84,7 @@ func (a *app) captureChip(c *ui.Context) {
 				})
 			}
 			divider(c)
-			row(captureSettingsEntry, func() {
+			menuRow(c, "打开"+captureSettingsEntry, func() {
 				a.captureMenuOpen = false
 				a.openSettingsAt(settingNetwork)
 			}, func() {

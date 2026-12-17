@@ -360,25 +360,61 @@ func (a *app) pointCardRow(c *ui.Context, v vpn.View) {
 }
 
 func (a *app) pointMoreMenu(c *ui.Context, v vpn.View) {
+	t := c.Theme()
 	addr := addrOf(v)
-	ui.PopoverMenuButton(c, "更多", func(m *ui.Menu) {
-		if m.Item("编辑配置").Chosen() {
-			a.openEditor(v)
+	// 自绘菜单面板：宽度按内容收拢、行内容左对齐，和接管方式下拉同一套样式。
+	// 框架自带的 PopoverMenuButton 会把面板撑到最小宽度，并且默认居中。
+	more := ui.Button(c, "更多").Label("更多操作 " + v.Name).Tooltip("更多操作").FontSize(fontSizeMeta)
+	more.Children(func() {
+		ui.Icon(c, chevronDownIcon).Size(16, 16).TextColor(t.TextMuted)
+	})
+	if more.Clicked() {
+		if a.pointMenuID == v.ID {
+			a.pointMenuID = ""
+		} else {
+			a.pointMenuID = v.ID
 		}
-		if a.libraryCommands() != nil {
-			pinned := a.librarySnapshot().IsPinned(v.ID)
-			label := "置顶"
-			if pinned {
-				label = "取消置顶"
+		a.invalidate()
+	}
+	open := a.pointMenuID == v.ID
+	ui.PopoverBase(c, more, &open, func(panel ui.Element) {
+		panel = menuPanel(c, panel)
+		panel.Children(func() {
+			menuRow(c, "编辑配置", func() {
+				a.pointMenuID = ""
+				a.openEditor(v)
+				a.invalidate()
+			}, func() {
+				ui.Text(c, "编辑配置").FontSize(fontSizeMeta)
+			})
+			if a.libraryCommands() != nil {
+				pinned := a.librarySnapshot().IsPinned(v.ID)
+				label := "置顶"
+				if pinned {
+					label = "取消置顶"
+				}
+				menuRow(c, label, func() {
+					a.pointMenuID = ""
+					a.pinPoint(v.ID, !pinned)
+					a.invalidate()
+				}, func() {
+					ui.Text(c, label).FontSize(fontSizeMeta)
+				})
 			}
-			if m.Item(label).Chosen() {
-				a.pinPoint(v.ID, !pinned)
-			}
-		}
-		if m.Item("复制地址").Chosen() {
-			a.copyText(addr)
-		}
-	}).Label("更多操作 " + v.Name).Tooltip("更多操作").FontSize(fontSizeMeta)
+			menuRow(c, "复制地址", func() {
+				a.pointMenuID = ""
+				a.copyText(addr)
+				a.invalidate()
+			}, func() {
+				ui.Text(c, "复制地址").FontSize(fontSizeMeta)
+			})
+		})
+	})
+	// 点外面或按 Esc：PopoverBase 把 open 置为 false，这里同步收起状态，
+	// 否则下一帧会按 pointMenuID 又弹开。
+	if !open && a.pointMenuID == v.ID {
+		a.pointMenuID = ""
+	}
 }
 
 func (a *app) pointEvidence(c *ui.Context, v vpn.View) {

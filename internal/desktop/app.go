@@ -112,6 +112,8 @@ type app struct {
 	localQuery string
 	// captureMenuOpen 是顶栏接管胶囊的下拉是否展开。
 	captureMenuOpen bool
+	// pointMenuID 是当前展开「更多」菜单的接入点，一次只开一个。
+	pointMenuID string
 	// localCollapsed remembers which access points' project groups are folded
 	// (true = folded). A group starts out open.
 	localCollapsed map[string]bool

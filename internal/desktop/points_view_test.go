@@ -194,6 +194,18 @@ func TestPointPinLivesInMoreMenuNotInline(t *testing.T) {
 			t.Errorf("更多菜单缺少 %q", item)
 		}
 	}
+	// 菜单按内容定宽并从触发按钮左边缘展开，不能为了对齐右边缘而往左甩出去。
+	trigger, ok := tt.Find("更多操作 " + v.Name)
+	if !ok {
+		t.Fatalf("找不到触发按钮“更多操作 %s”", v.Name)
+	}
+	first, ok := tt.Find("编辑配置")
+	if !ok {
+		t.Fatal("更多菜单缺少编辑配置")
+	}
+	if first.X < trigger.X-0.5 {
+		t.Errorf("更多菜单应从触发按钮左边缘展开：菜单 x=%.1f，按钮 x=%.1f", first.X, trigger.X)
+	}
 	if err := tt.Click("置顶"); err != nil {
 		t.Fatalf("点击置顶：%v", err)
 	}

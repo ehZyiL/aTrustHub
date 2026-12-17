@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -151,6 +152,31 @@ func TestCaptureMenuFitsNarrowWindow(t *testing.T) {
 			if r.X < -0.5 || r.Y < -0.5 || r.X+r.W > float32(size.w)+0.5 || r.Y+r.H > float32(size.h)+0.5 {
 				t.Errorf("%dx%d 的 %q 越出窗口 rect=%+v", size.w, size.h, label, r)
 			}
+		}
+	}
+}
+
+// 接管方式下拉每行都从同一列开始：勾选标记占位一致，文字必须左对齐。
+// ButtonBase 默认把内容居中，之前几行文字会随行宽左右飘。
+func TestCaptureMenuRowsAreLeftAligned(t *testing.T) {
+	a := testApp(t)
+	withATrustPoint(a)
+	a.captureMenuOpen = true
+	tt := ui.NewTester(a.view, 1120, 780)
+	tt.Frame()
+	labels := append(slices.Clone(a.captureModes()), captureSettingsEntry)
+	var left float32
+	for i, label := range labels {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("下拉里找不到 %q；texts = %v", label, tt.Texts())
+		}
+		if i == 0 {
+			left = r.X
+			continue
+		}
+		if math.Abs(float64(r.X-left)) > 0.5 {
+			t.Errorf("%q 未与首行左对齐：x=%.1f，首行 x=%.1f", label, r.X, left)
 		}
 	}
 }

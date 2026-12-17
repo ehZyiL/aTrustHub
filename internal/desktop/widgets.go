@@ -51,6 +51,33 @@ func selectBox(c *ui.Context, selected *string, options []string) ui.Element {
 	return ui.Select(c, selected, options).Width(selectWidth)
 }
 
+// menuPanel 给自绘下拉面板套统一外观：按内容定宽，圆角、发丝描边与投影
+// 与卡片一致。配合 ui.PopoverBase 使用，避免框架默认面板再包一圈边框。
+func menuPanel(c *ui.Context, panel ui.Element) ui.Element {
+	t := c.Theme()
+	return panel.Margin(t.Space(1), 0, 0, 0).Padding(t.Space(1)).Gap(t.Space(1)).
+		Radius(radiusCard).Background(t.Surface).Border(1, hairline(t)).
+		Shadow(0, 8, 24, 0, cardShadow(t))
+}
+
+// menuRow 画自绘下拉菜单里的一行：整行可点、内容左对齐。ButtonBase 默认
+// 把子元素居中，菜单行必须显式靠左，否则勾选列与文字会随行长摆来摆去。
+func menuRow(c *ui.Context, label string, onClick func(), children func()) {
+	t := c.Theme()
+	item := ui.ButtonBase(c).Padding(4, 8).Radius(radiusControl).Gap(8).
+		AlignItems(ui.Center).Justify(ui.Start).Label(label)
+	if item.Hovered() {
+		item = item.Background(t.SurfaceHover)
+	}
+	if item.Pressed() {
+		item = item.Background(t.SurfacePressed)
+	}
+	item.Children(children)
+	if item.Clicked() && onClick != nil {
+		onClick()
+	}
+}
+
 // quietButton 是次要动作使用的无描边按钮：保留文字、悬停底色与键盘可达，
 // 去掉默认那圈描边，避免页面里每个动作都套一个圆框。
 func quietButton(c *ui.Context, label string) ui.Element {

@@ -34,7 +34,7 @@ SOCKS4 在需认证的监听上直接拒绝；非回环无口令的旧配置在�
 
 原状：`workeripc.Config` 无该字段，`resourceCaptureConfigs` 不过滤 → EasyConnect 与应用接管两条路径开关无效；
 toast 却声称会生效。
-现状：worker 协议 **v7** 的 `IPRule`/`DomainRule` 带上 `AppId`（附加字段），Hub 在 `endpoint.publishResourcesLocked`
+现状：worker 协议 **v8** 的 `IPRule`/`DomainRule` 带上 `AppId`（附加字段），Hub 在 `endpoint.publishResourcesLocked`
 单点过滤（`filterDisabledAppsSnapshot`），无归属的规则保守保留；开关改动在 `Manager.Apply` 里即时重发快照，
 **无需重登**；映射身份的 `Version` 仍取自未过滤快照，避免 DNS 池被误判为换绑。
 已建立的连接不被打断，只影响新决策。
@@ -47,7 +47,7 @@ toast 却声称会生效。
 ### A6. IPC 协议单源化 —— 已修复（B5）
 
 `internal/workeripc/cmd/protogen` 是唯一生成器：`go generate ./internal/workeripc` 从 worker 仓库复制并重写包名，
-`-check` 模式代替了两处 `sed + diff`，并接进两个打包脚本与 CI。协议现为 **v7**（规则带 `AppId`）。
+`-check` 模式代替了两处 `sed + diff`，并接进两个打包脚本与 CI。协议现为 **v8**（规则带 `AppId`，支持验证码图片刷新）。
 
 ### A7. 后台 goroutine 的数据竞争 —— 已修复（B4）
 
@@ -215,7 +215,7 @@ Windows 防火墙的运行时行为（提权接受/取消、中文/空格路径�
 | `go test ./... -count=1` | 17 个包全绿（含只在 Linux 编译的 `internal/capture`、`internal/resolved`） |
 | `go test -race ./... -count=1` | 全绿，无 DATA RACE（根包 36s、`internal/vpn` 17s） |
 | worker（`GOWORK=off`）desktop/resolve/dial | 全绿 |
-| worker v7 探针 | 无效配置→status 1 + 带 version 的 error 帧；版本 6/8、未知类型→status 1 且无输出 |
+| worker v8 探针 | 无效配置→status 1 + 带 version 的 error 帧；非 v8、未知类型→status 1 且无输出 |
 | `tests/e2e`（含 `-race`） | 全绿 |
 | `scripts/test-helper-setup-linux.sh` | 10 项隔离用例全 PASS（含"旧候选协议在停旧服务前被拒绝"）；宿主 systemd 服务保持未安装 |
 | 两个打包脚本 `bash -n` | 通过 |
@@ -239,7 +239,7 @@ Linux 侧顺带修掉一个真实缺陷：`resource_proxy_linux.go` / `resource_
 
 | 项目 | 证据 |
 |---|---|
-| worker IPC v7 + `strict_vpn` / `flow_prepare` / `flow_cancel` | `internal/workeripc/protocol.go`，`processSession.configureReady` 校验能力组合 |
+| worker IPC v8 + `captcha_refresh` / `strict_vpn` / `flow_prepare` / `flow_cancel` | `internal/workeripc/protocol.go`，`processSession.configureReady` 校验能力组合 |
 | Windows helper v7 / Linux helper v11，两侧都拒绝混装 | 常量 + 打包脚本 `--protocol-version` 自检 + 安装脚本候选校验 |
 | 独立 `internal/routing` 决策层（归属/授权/策略/预算） | `Decide` / `DecideDNS` / `applyPolicy` |
 | 不可变资源快照 + 代次隔离 | `Manager.routeSnapshot` / `currentRoute` 的 gen+endpoint+sess 三元校验 |

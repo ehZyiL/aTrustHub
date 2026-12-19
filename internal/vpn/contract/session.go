@@ -13,6 +13,8 @@ type Challenge struct {
 	ID    string
 	Kind  string
 	Image []byte
+	// Refresh obtains another image without restarting the current login.
+	Refresh func(context.Context) ([]byte, error)
 	// Tip is what the server said when it sent the code, e.g. "验证码
 	// 已发送到您的手机：138****0000，请查收！". Empty when it said nothing.
 	Tip string

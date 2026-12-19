@@ -45,13 +45,13 @@ function Assert-WorkerRefused([Diagnostics.Process]$worker) {
     }
 }
 
-$expectedVersion = 7
+$expectedVersion = 8
 
-# 1) Credential-free capability probe: proves the bundle speaks protocol v7 and
+# 1) Credential-free capability probe: proves the bundle speaks protocol v8 and
 #    that the release Worker carries the embedded desktop license trust.
 $worker = Start-BundleWorker $WorkerPath
 try {
-    $worker.StandardInput.WriteLine('{"version":7,"session":"bundle-check","type":"capabilities_probe"}')
+    $worker.StandardInput.WriteLine('{"version":8,"session":"bundle-check","type":"capabilities_probe"}')
     $worker.StandardInput.Close()
     $discarded = $worker.StandardError.ReadToEndAsync()
     $line = Read-WorkerLine $worker
@@ -64,7 +64,7 @@ try {
     }
     $reply = $line | ConvertFrom-Json
     if ($reply.version -ne $expectedVersion -or $reply.session -ne 'bundle-check' -or $reply.type -ne 'capabilities' -or
-        $reply.capabilities -notcontains 'worker_v7' -or $reply.capabilities -notcontains 'desktop_license_v1') {
+        $reply.capabilities -notcontains 'worker_v8' -or $reply.capabilities -notcontains 'desktop_license_v1') {
         throw "Worker capability reply mismatch: $line"
     }
 } finally {
@@ -76,7 +76,7 @@ try {
 #    VPN connection is involved.
 $worker = Start-BundleWorker $WorkerPath
 try {
-    $worker.StandardInput.WriteLine('{"version":7,"session":"bundle-check","type":"license_begin"}')
+    $worker.StandardInput.WriteLine('{"version":8,"session":"bundle-check","type":"license_begin"}')
     $discarded = $worker.StandardError.ReadToEndAsync()
     $line = Read-WorkerLine $worker
     if (-not $line) {

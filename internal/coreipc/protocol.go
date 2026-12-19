@@ -1,5 +1,5 @@
 // Package coreipc implements the private host/application control protocol.
-// It is independent of the per-session Worker v7 protocol.
+// It is independent of the per-session Worker v8 protocol.
 package coreipc
 
 import (

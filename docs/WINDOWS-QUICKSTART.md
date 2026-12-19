@@ -42,7 +42,7 @@ Connect Hub 在 Windows 平台提供两种分发形式：
    ConnectHub/
    ├── connect-hub.exe              # 主程序（双击运行此文件）
    ├── core/
-   │   ├── connect-hub-worker.exe   # VPN 协议处理引擎（IPC v7）
+   │   ├── connect-hub-worker.exe   # VPN 协议处理引擎（IPC v8）
    │   ├── connect-hub-capture.exe  # 提权网络与抓包助手（协议 v7）
    │   ├── connect-hub-relay.exe    # 局域网分享 / 导入 / DNS-SD 边车（relay-process-v3）
    │   └── connect-hub-cleanup.exe   # 清理任务 CLI（协议 v3，仅 Windows）
@@ -70,7 +70,7 @@ Connect Hub 支持同时登录多个不同单位的网关：
 编辑离线接入点后仍保持离线。在线接入点的连接参数变化后会重新连接，期间手动断开会取消本次重连。
 
 ### 3.2 身份认证方式
-- **EasyConnect**：输入用户名与密码。网关要求短信、动态口令或图形验证码时，连接过程会弹窗。
+- **EasyConnect**：输入用户名与密码。网关要求短信、动态口令或图形验证码时，连接过程会弹窗；图形验证码看不清时点击图片即可刷新。
 - **aTrust**：账号密码可选登录域或 TOTP。企业微信认证提供手机扫码和客户端确认入口。
 - **aTrust 第三方单点登录（SSO / CAS / IDaaS）**：用 Chrome 或 Edge 的独立浏览器配置完成认证，客户端用返回的授权码建立会话。
 

@@ -87,7 +87,7 @@ func CheckWorker(ctx context.Context, options WorkerOptions, expectedSHA256 stri
 		return errors.New("Worker protocol preflight failed")
 	}
 	for _, capability := range reply.Capabilities {
-		if capability == "worker_v7" {
+		if capability == "worker_v8" {
 			return nil
 		}
 	}

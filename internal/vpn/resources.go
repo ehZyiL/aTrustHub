@@ -53,7 +53,7 @@ func networkResources(ips []zcclient.IPResource, domains zcclient.DomainResource
 
 // filterDisabledAppsSnapshot drops the rules that belong to applications the
 // user switched off. The application id travels inside the snapshot (worker
-// protocol v7), so this one function covers every protocol: aTrust in-process and
+// protocol v8), so this one function covers every protocol: aTrust in-process and
 // the EasyConnect worker alike.
 //
 // A rule without an app id is kept: dropping what cannot be attributed would

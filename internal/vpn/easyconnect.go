@@ -36,7 +36,7 @@ func NewProtocolConnector(options ZJUOptions, optional ...Registration) Connecto
 }
 
 // WorkerOptions fixes executable identity and non-secret platform routing
-// options. Credentials remain confined to the original Worker v7 pipe.
+// options. Credentials remain confined to the Worker IPC pipe.
 type WorkerOptions struct {
 	Path         string
 	UIDExcluded  bool
@@ -198,7 +198,13 @@ func NewEasyConnectConnectorWithOptions(options WorkerOptions) Connector {
 					if creds.Challenge == nil {
 						return nil, errors.New("此网关需要验证码，请在桌面界面连接")
 					}
-					answer, err := creds.Challenge(ctx, Challenge{ID: m.ChallengeID, Kind: m.Kind, Image: m.Image})
+					challenge := Challenge{ID: m.ChallengeID, Kind: m.Kind, Image: m.Image}
+					if m.Kind == "captcha" {
+						challenge.Refresh = func(refreshCtx context.Context) ([]byte, error) {
+							return s.refreshCaptcha(refreshCtx, m.ChallengeID)
+						}
+					}
+					answer, err := creds.Challenge(ctx, challenge)
 					if err != nil {
 						return nil, err
 					}
@@ -236,25 +242,82 @@ func NewEasyConnectConnectorWithOptions(options WorkerOptions) Connector {
 }
 
 type processSession struct {
-	cmd           *exec.Cmd
-	stdin         io.WriteCloser
-	encoder       *json.Encoder
-	outgoing      chan workerWrite
-	session       string
-	events        chan workeripc.Message
-	licenseEvents chan workeripc.Message
-	done          chan struct{}
-	stopping      chan struct{}
-	closeOnce     sync.Once
-	errMu         sync.Mutex
-	err           error
-	info          SessionInfo
-	dialer        proxy.ContextDialer
-	dnsMu         sync.Mutex
-	dnsSequence   uint64
-	dnsPending    map[string]chan workeripc.Message
-	dnsSlots      chan struct{}
-	flows         atomic.Pointer[flowDials]
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser
+	encoder        *json.Encoder
+	outgoing       chan workerWrite
+	session        string
+	events         chan workeripc.Message
+	licenseEvents  chan workeripc.Message
+	done           chan struct{}
+	stopping       chan struct{}
+	closeOnce      sync.Once
+	errMu          sync.Mutex
+	err            error
+	info           SessionInfo
+	dialer         proxy.ContextDialer
+	dnsMu          sync.Mutex
+	dnsSequence    uint64
+	dnsPending     map[string]chan workeripc.Message
+	dnsSlots       chan struct{}
+	flows          atomic.Pointer[flowDials]
+	refreshMu      sync.Mutex
+	refreshPending map[string]chan workeripc.Message
+}
+
+func (s *processSession) refreshCaptcha(ctx context.Context, challengeID string) ([]byte, error) {
+	result := make(chan workeripc.Message, 1)
+	s.refreshMu.Lock()
+	if s.refreshPending == nil {
+		s.refreshPending = make(map[string]chan workeripc.Message)
+	}
+	if s.done == nil {
+		s.refreshMu.Unlock()
+		return nil, errors.New("验证码所属连接已结束")
+	}
+	if _, exists := s.refreshPending[challengeID]; exists {
+		s.refreshMu.Unlock()
+		return nil, errors.New("验证码正在刷新")
+	}
+	s.refreshPending[challengeID] = result
+	s.refreshMu.Unlock()
+	defer func() {
+		s.refreshMu.Lock()
+		delete(s.refreshPending, challengeID)
+		s.refreshMu.Unlock()
+	}()
+	if err := s.send(ctx, workeripc.Message{Type: "captcha_refresh", ChallengeID: challengeID}); err != nil {
+		return nil, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.done:
+		return nil, s.Err()
+	case m := <-result:
+		if m.Error != "" {
+			return nil, errors.New(m.Error)
+		}
+		if len(m.Image) == 0 || len(m.Image) > 512<<10 {
+			return nil, errors.New("网关返回的验证码图片无法显示")
+		}
+		return m.Image, nil
+	}
+}
+
+func (s *processSession) deliverCaptchaRefresh(m workeripc.Message) bool {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	pending := s.refreshPending[m.ChallengeID]
+	if pending == nil {
+		return false
+	}
+	select {
+	case pending <- m:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *processSession) configureReady(m workeripc.Message, password string) error {
@@ -369,6 +432,10 @@ func (s *processSession) read(r io.Reader) {
 		received = true
 		if m.Type == "error" {
 			s.setError(errors.New(m.Error))
+			continue
+		}
+		if m.Type == "captcha_refreshed" {
+			s.deliverCaptchaRefresh(m)
 			continue
 		}
 		if s.licenseEvents != nil && (m.Type == "license_challenge" || m.Type == "license_ready") {

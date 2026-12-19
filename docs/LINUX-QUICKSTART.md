@@ -46,7 +46,7 @@ connect-hub-linux-amd64/
 ├── start.sh                   # 启动包装脚本（支持单实例唤醒）
 ├── install-desktop-entry.sh   # 桌面图标与菜单注册脚本
 ├── core/
-│   ├── connect-hub-worker     # VPN 协议引擎 (IPC v7)
+│   ├── connect-hub-worker     # VPN 协议引擎 (IPC v8)
 │   ├── connect-hub-capture    # 提权助手 (IPC v11；安装后位于 /usr/local/libexec/)
 │   └── connect-hub-relay      # 局域网分享/导入/DNS-SD 边车 (relay-process-v3)
 ├── connect-hub-capture@.service / connect-hub-capture@.socket   # 服务与按需启动的套接字单元
@@ -124,7 +124,7 @@ Connect Hub 支持同时登录多个不同单位的网关，代码层面支持�
 1. **添加接入点**：点击左侧导航栏的 **「添加接入点」**，输入网关地址及协议类型。
    编辑离线接入点后仍保持离线。在线接入点的连接参数变化后会重新连接，期间手动断开会取消本次重连。
 2. **认证方式**：
-   - **EasyConnect**：填写账号密码。网关要求短信、动态口令或图形验证码时，连接过程会弹窗。
+   - **EasyConnect**：填写账号密码。网关要求短信、动态口令或图形验证码时，连接过程会弹窗；图形验证码看不清时点击图片即可刷新。
    - **aTrust**：账号密码可选登录域与 TOTP。企业微信认证提供扫码与客户端确认入口。
    - **aTrust 单点登录（SSO / CAS）**：从 `PATH` 查找 Chrome、Chromium、Edge 或 Brave，使用独立浏览器配置完成认证，客户端用返回的授权码建立会话。
 3. **网关证书安全提示**：EasyConnect 提示证书异常时，点 **「查看网关证书」** 读取指纹，核实后手动信任。

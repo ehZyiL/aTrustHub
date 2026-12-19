@@ -59,7 +59,7 @@ Connect Hub.app/
     ├── MacOS/
     │   ├── connect-hub              # 主程序
     │   └── core/
-    │       ├── connect-hub-worker   # VPN 协议引擎（IPC v7）
+    │       ├── connect-hub-worker   # VPN 协议引擎（IPC v8）
     │       └── connect-hub-relay    # 局域网分享 / 导入 / DNS-SD 边车（relay-process-v3）
     └── Resources/
         ├── icon.png                 # 图标
@@ -105,7 +105,7 @@ macOS 包**不含** `connect-hub-capture`：macOS 没有「应用接管」这一
 
 1. 点 **「添加接入点」**，填名称、协议（aTrust / EasyConnect）、网关地址（如 `vpn.example.com:443`）。
    编辑离线接入点后仍保持离线。在线接入点的连接参数变化后会重新连接，期间手动断开会取消本次重连。
-2. EasyConnect 使用账号密码，网关要求短信、动态口令或图形验证码时会弹窗。aTrust 提供账号密码、企业微信扫码或客户端确认、浏览器第三方单点登录（SSO / CAS / IDaaS）。单点登录需要 `/Applications` 下受支持的 Chrome、Edge、Chromium 或 Brave。
+2. EasyConnect 使用账号密码，网关要求短信、动态口令或图形验证码时会弹窗；图形验证码看不清时点击图片即可刷新。aTrust 提供账号密码、企业微信扫码或客户端确认、浏览器第三方单点登录（SSO / CAS / IDaaS）。单点登录需要 `/Applications` 下受支持的 Chrome、Edge、Chromium 或 Brave。
 3. EasyConnect 提示证书异常时，用错误卡片上的 **「查看网关证书」** 读出 SHA-256 指纹，核对后手动信任。
 
 **连接状态**。登录中可以取消，手动断开后回到「未登录」。会话检测超时会保留「在线」，并提示「暂时无法确认会话」。接入点意外断开后，首页卡片会显示原因。启用「连接断开时自动重连」且故障允许重试时，卡片显示「等待重连」，可以立即重连或取消。自动登录失败后，恢复网络再点「登录」。

@@ -126,6 +126,27 @@ func init() {
 	os.Exit(0)
 }
 
+func TestDeliverCaptchaRefreshMatchesPendingChallenge(t *testing.T) {
+	s := &processSession{refreshPending: make(map[string]chan workeripc.Message)}
+	pending := make(chan workeripc.Message, 1)
+	s.refreshPending["captcha-1"] = pending
+	if s.deliverCaptchaRefresh(workeripc.Message{ChallengeID: "stale", Image: []byte("wrong")}) {
+		t.Fatal("stale captcha refresh was delivered")
+	}
+	want := workeripc.Message{ChallengeID: "captcha-1", Image: []byte("fresh")}
+	if !s.deliverCaptchaRefresh(want) {
+		t.Fatal("current captcha refresh was dropped")
+	}
+	if got := <-pending; got.ChallengeID != want.ChallengeID || string(got.Image) != "fresh" {
+		t.Fatalf("delivered refresh = %+v", got)
+	}
+	unbuffered := make(chan workeripc.Message)
+	s.refreshPending["captcha-2"] = unbuffered
+	if s.deliverCaptchaRefresh(workeripc.Message{ChallengeID: "captcha-2", Image: []byte("fresh")}) {
+		t.Fatal("refresh dispatch blocked on a non-reading caller")
+	}
+}
+
 func TestEasyConnectRejectedLoginPreservesSafeGatewayCode(t *testing.T) {
 	t.Setenv("EASYCONNECT_TEST_WORKER", "login-rejected")
 	exe, err := os.Executable()

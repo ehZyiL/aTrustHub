@@ -6,7 +6,7 @@
 普通用户权限
 ├── connect-hub（GUI 主程序，单实例）
 │   ├── aTrust 协议栈 —— 进程内（import 固定子模块内的 zju-connect）
-│   └── EasyConnect —— 子进程 core/connect-hub-worker，stdio JSON-RPC v7
+│   └── EasyConnect —— 子进程 core/connect-hub-worker，stdio JSON-RPC v8
 └── 经提权拉起的网络助手
     ├── Windows: core/connect-hub-capture.exe（UAC），命名管道 v7
     └── Linux:  /usr/local/libexec/connect-hub-capture（systemd），Unix socket v11
@@ -52,7 +52,7 @@ Hub 和 Worker 独立编译，但内核及 patched uTLS 来自同一子模块。
 | `internal/relay` | 局域网分享：协议 v1 服务端/客户端（严格出口、指纹钉扎、租约、防火墙规则簿记） |
 | `internal/relay/discovery` | DNS-SD 发布/浏览、候选装配与缓存上限（不读凭据，平台边界是 `Backend`） |
 | `internal/lanname` | 公开名称规则的唯一实现（保存/发布/接收共用） |
-| `internal/workeripc` | 与 worker 的 v7 协议类型与流结果校验 |
+| `internal/workeripc` | 与 worker 的 v8 协议类型与流结果校验 |
 | `internal/splitdns` | 本地回环 DNS 入口（UDP/TCP）+ 缓存 |
 | `internal/dnsmapping` | 会话级 DNS 映射池（合成地址）与别名生命周期 |
 | `internal/netpolicy` | 地址区间基础操作（合并、容量、冲突判定） |

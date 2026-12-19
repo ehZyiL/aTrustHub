@@ -38,7 +38,7 @@ flowchart TB
     end
 
     subgraph Layer2 ["2. 协议核心层"]
-        Worker["VPN 协议核心 (connect-hub-worker)<br/>Stdio IPC v7 · 隔离运行 · 内存优化"]
+        Worker["VPN 协议核心 (connect-hub-worker)<br/>Stdio IPC v8 · 隔离运行 · 内存优化"]
         aTrustProto["aTrust 协议栈<br/>(Hub 进程内；P4 未做网关实测)"]
         EasyConnectProto["EasyConnect 协议栈<br/>(L3/L4 封装、定制 uTLS)"]
     end
@@ -97,7 +97,7 @@ Hub 的 `go.mod` 同时替换内核和 uTLS；Worker 的 `go.mod` 替换其本�
 
 ## 3. 核心进程与 IPC 通信规范
 
-### 3.1 Worker IPC 协议（当前版本：v7）
+### 3.1 Worker IPC 协议（当前版本：v8）
 
 - **载体**：标准输入输出（`stdin` / `stdout`），以单行 JSON 格式交互。
 - **两端代码**：
@@ -108,7 +108,7 @@ Hub 的 `go.mod` 同时替换内核和 uTLS；Worker 的 `go.mod` 替换其本�
 #### 交互流程：
 1. **启动与握手**：主程序拉起 `core/connect-hub-worker`，并监听其 stdout。
 2. **连接初始化**：主程序下发 `action: "connect"` 指令，包含目标网关 URL、凭据。
-3. **认证挑战回调**：若需要二次认证（动态口令 TOTP、短信验证码 SMS、图形验证码 CAPTCHA），Worker 发送 `challenge` 消息；主程序弹窗提示用户输入后发送 `response` 消息。
+3. **认证挑战回调**：若需要二次认证（动态口令 TOTP、短信验证码 SMS、图形验证码 CAPTCHA），Worker 发送 `challenge` 消息。图形验证码弹窗点击图片时发送 `captcha_refresh`，Worker 使用当前会话重取图片并返回 `captcha_refreshed`，普通答案仍通过 `answer` 提交。
 4. **状态与通道建立**：认证成功后，Worker 在本地随机端口启动专用回环 SOCKS5 代理服务，并向主程序回复带有随机认证 Token 的接入点信息。
 5. **保活与探针**：支持基于空请求/证书探针（`certificate`）与定时 Keepalive 探活。
 
@@ -452,7 +452,7 @@ bash ./scripts/package-linux.sh
 - `connect-hub-linux-amd64.tar.gz`：包含主程序、`core/`（Worker / 抓包助手 / relay 边车）、多分辨率图标、`connect-hub-capture@.service`、`connect-hub-capture@.socket` 与安装/卸载脚本。
 
 打包时会自动校验组件协议（capture 必须是 11、relay 必须是 `relay-process-v3`），并跑
-`test-worker.sh`：先 `capabilities_probe` 确认 Worker 说 v7 且带 `desktop_license_v1`（包内置了
+`test-worker.sh`：先 `capabilities_probe` 确认 Worker 说 v8 且带 `desktop_license_v1`（包内置了
 许可公钥），再 `license_begin` 确认它发出挑战、并拒绝没有签名的会话——两步都不涉及凭据、DNS 与
 VPN 连接，所以「拒绝发生在触网之前」由脚本本身证明。
 

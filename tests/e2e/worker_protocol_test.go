@@ -114,12 +114,12 @@ func decode(t *testing.T, raw string) reply {
 // an invalid configuration is rejected locally, before any network access.
 func TestInvalidConfigurationIsRejectedWithoutNetwork(t *testing.T) {
 	bin := buildWorker(t)
-	code, raw := runWorker(t, bin, `{"version":7,"session":"e2e-empty","type":"start","config":{}}`)
+	code, raw := runWorker(t, bin, `{"version":8,"session":"e2e-empty","type":"start","config":{}}`)
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1 (reply %q)", code, raw)
 	}
 	got := decode(t, raw)
-	if got.Version != 7 || got.Session != "e2e-empty" || got.Type != "error" || got.Error == "" {
+	if got.Version != 8 || got.Session != "e2e-empty" || got.Type != "error" || got.Error == "" {
 		t.Fatalf("reply = %+v", got)
 	}
 }
@@ -130,7 +130,7 @@ func TestInvalidConfigurationIsRejectedWithoutNetwork(t *testing.T) {
 // outside, so the test pins the silence, not an error frame.
 func TestProtocolVersionMismatchIsRefused(t *testing.T) {
 	bin := buildWorker(t)
-	for _, version := range []string{"6", "8"} {
+	for _, version := range []string{"7", "9"} {
 		code, raw := runWorker(t, bin, `{"version":`+version+`,"session":"e2e-mismatch","type":"start","config":{}}`)
 		if code != 1 {
 			t.Fatalf("version %s: exit code = %d, want 1 (reply %q)", version, code, raw)
@@ -144,7 +144,7 @@ func TestProtocolVersionMismatchIsRefused(t *testing.T) {
 // An unknown message type is rejected the same way: exit 1, no frame.
 func TestUnknownMessageTypeIsRefused(t *testing.T) {
 	bin := buildWorker(t)
-	code, raw := runWorker(t, bin, `{"version":7,"session":"e2e-unknown","type":"no-such-command","config":{}}`)
+	code, raw := runWorker(t, bin, `{"version":8,"session":"e2e-unknown","type":"no-such-command","config":{}}`)
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1 (reply %q)", code, raw)
 	}

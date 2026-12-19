@@ -23,7 +23,7 @@ func TestWorkerProtocolContract(t *testing.T) {
 	if !bytes.Equal(normalize(hub), normalize(worker)) {
 		t.Fatal("Hub/worker protocol contract differs")
 	}
-	if Version != 7 {
-		t.Fatalf("resource attribution and flow preparation require protocol v7, got %d", Version)
+	if Version != 8 {
+		t.Fatalf("captcha refresh requires protocol v8, got %d", Version)
 	}
 }

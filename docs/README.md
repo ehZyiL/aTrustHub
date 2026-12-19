@@ -12,7 +12,7 @@
 
 | 项 | 值 | 出处 |
 |---|---|---|
-| Worker IPC | **v7** | `internal/workeripc/protocol.go` `Version = 7`。授权桌面版在 `start` 前依次交换 `license_begin`、`license_challenge`、`license_grant`、`license_ready`，授权版与旧握手组合会拒绝业务启动 |
+| Worker IPC | **v8** | `internal/workeripc/protocol.go` `Version = 8`。验证码弹窗可用 `captcha_refresh` 请求当前会话的新图片；授权桌面版在 `start` 前依次交换 `license_begin`、`license_challenge`、`license_grant`、`license_ready` |
 | Windows 提权助手 | **v7** | `internal/wincapture/protocol.go` `ProtocolVersion = 7` |
 | Linux 提权助手 | **v11** | `internal/capture/protocol_linux.go` `ProtocolVersion = 11` |
 | 局域网分享协议 | **v1** | `internal/relay/protocol.go` `ProtocolVersion = 1`。桌面授权版在 `internal/relay/peer_license.go` 额外要求 `/v3/runtime-license` 与 `Hub-Runtime-Channel` |

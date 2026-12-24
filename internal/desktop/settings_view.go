@@ -447,12 +447,12 @@ func (a *app) captureStatusGroup(c *ui.Context) {
 	a.captureStatus(c)
 }
 
-// aboutSection 是「关于」：版本、更新、项目主页、数据目录与退出。
+// aboutSection 是「关于」：版本、许可证、更新、项目主页、数据目录与退出。
 func (a *app) aboutSection(c *ui.Context) {
 	t := c.Theme()
 	d := &a.settings
 	settingsGroup(c, "版本与链接", func() {
-		ui.Text(c, appName+" "+appBuild).FontSize(fontSizeBody).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, appName+" "+appBuild+" · 源码许可证：GNU AGPL v3").FontSize(fontSizeBody).TextColor(t.TextMuted).Wrap()
 		ui.Column(c).Gap(4).Children(func() {
 			if ui.Checkbox(c, &d.autoCheckUpdate, "自动检查更新（启动时及之后每天检查一次，发现新版本时在状态栏提示）").Changed() {
 				a.applySettingsIfChanged()
@@ -466,11 +466,13 @@ func (a *app) aboutSection(c *ui.Context) {
 			if ui.Button(c, checkLabel).FontSize(fontSizeMeta).Clicked() {
 				go a.checkForUpdate(true)
 			}
+			if ui.Button(c, "查看许可证").FontSize(fontSizeMeta).Clicked() {
+				a.openLicenseNotice()
+			}
 			if ui.Button(c, "使用说明").FontSize(fontSizeMeta).Clicked() {
 				a.openQuickstart()
 			}
-			// 授权构建不再把人带去 GitHub：项目可能已经闭源，那里只会装错包。
-			// 换成同一个域名下的历史版本页，下载不再要求登录。
+			// 授权发行包提供对应发行渠道的版本入口，避免将用户带到不匹配的下载源。
 			if a.projectPageVisible() {
 				if ui.Button(c, "项目主页").FontSize(fontSizeMeta).Clicked() {
 					a.openProject()

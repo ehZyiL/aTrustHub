@@ -77,6 +77,8 @@ internal fun HubSettingsPage(state: CoreSnapshot, probe: ProbeSnapshot, enabled:
             HubActionRow(if (tools) "收起开发工具" else "开发工具", "平台状态与路由预览", onClick = { tools = !tools }, icon = Icons.Outlined.Settings)
             // 更新检查：启动时静默查一次，这里给出「当前版本」和手动入口。
             Text("当前版本 v$currentVersion", style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
+            Text("源码许可证：GNU AGPL v3 · 独立第三方客户端，不代表 VPN 厂商的官方支持。",
+                style = MaterialTheme.typography.bodySmall, color = HubColors.Muted)
             if (updateUi.message.isNotEmpty()) {
                 Text(updateUi.message, style = MaterialTheme.typography.bodySmall)
             }

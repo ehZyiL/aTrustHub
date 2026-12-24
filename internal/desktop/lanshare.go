@@ -315,7 +315,7 @@ func (a *app) relayLicenseHintFor(features []string, action string) string {
 		return ""
 	}
 	if a.desktopAuth.config.Trust == nil {
-		return "此安装包的授权配置无效，无法" + action + "。请联系管理员获取正式安装包。"
+		return "此安装包的授权配置无效，无法" + action + "。请联系管理员获取与此配置匹配的安装包。"
 	}
 	unavailable := "桌面许可当前不可用。请先在「桌面授权」完成登录与设备授权。"
 	run := a.desktopAuth.live.Load()

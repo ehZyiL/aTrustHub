@@ -28,7 +28,7 @@ func (a *app) maintenanceSection(c *ui.Context) {
 			ui.Text(c, "当前许可无法执行扫描与清理。请联系管理员开通，再到「桌面授权」点「检查授权」。").
 				FontSize(fontSizeMeta).TextColor(t.Warning).Wrap()
 		default:
-			ui.Text(c, "扫描和清理按任务运行。先卸载官方客户端，再检查残留；深度项默认不选。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
+			ui.Text(c, "扫描和清理按任务运行。先通过原厂商客户端或其卸载入口卸载，再检查残留；深度项默认不选。").FontSize(fontSizeMeta).TextColor(t.TextMuted).Wrap()
 		}
 		ui.Row(c).Gap(8).Children(func() {
 			// 恢复面板复用这一段，那里不摆扫描按钮。

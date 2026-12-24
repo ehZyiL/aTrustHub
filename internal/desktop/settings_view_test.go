@@ -7,8 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// 授权构建也要能检查更新，但不再把人带去 GitHub：那个仓库以后可能是闭源的，
-// 用户从那里装到的包也不一定匹配公司授权。入口换成同域名下的历史版本页。
+// 授权发行包也要能检查更新，但入口使用发行渠道自己的版本页，
+// 避免用户从公开仓库下载到产品配置或更新渠道不匹配的安装包。
 //
 // 直接渲染 aboutSection：伪装成授权模式会让主视图切到授权页（见
 // desktopBusinessAllowed），那测的就不是「关于」页了。
@@ -18,7 +18,7 @@ func TestAboutUpdateEntriesFollowDistribution(t *testing.T) {
 		t.Fatal("普通构建应当显示项目主页")
 	}
 	texts := strings.Join(ui.NewTester(a.aboutSection, 900, 700).Texts(), "|")
-	for _, want := range []string{"检查更新", "项目主页", "自动检查更新"} {
+	for _, want := range []string{"检查更新", "项目主页", "自动检查更新", "查看许可证", "GNU AGPL v3"} {
 		if !strings.Contains(texts, want) {
 			t.Fatalf("普通构建缺少 %q：%q", want, texts)
 		}
@@ -30,7 +30,7 @@ func TestAboutUpdateEntriesFollowDistribution(t *testing.T) {
 	}
 	managedTexts := strings.Join(ui.NewTester(a.aboutSection, 900, 700).Texts(), "|")
 	// 更新入口保留：现在它查的是 cf-auth 的签名清单，与 GitHub 无关。
-	for _, want := range []string{"检查更新", "自动检查更新", "历史版本"} {
+	for _, want := range []string{"检查更新", "自动检查更新", "历史版本", "查看许可证", "GNU AGPL v3"} {
 		if !strings.Contains(managedTexts, want) {
 			t.Fatalf("授权构建缺少 %q：%q", want, managedTexts)
 		}

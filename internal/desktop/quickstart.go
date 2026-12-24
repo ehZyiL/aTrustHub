@@ -76,6 +76,40 @@ func (a *app) openQuickstart() {
 	}
 }
 
+// openLicenseNotice 打开随包或仓库中的项目许可证；找不到时说明可能的查看位置。
+func (a *app) openLicenseNotice() {
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		exeDir = filepath.Dir(exe)
+	}
+	resources, _ := mygo.App.Path(mygo.PathResources)
+	var paths []string
+	if exeDir != "" {
+		paths = append(paths,
+			filepath.Join(exeDir, "LICENSE"),
+			filepath.Join(exeDir, "LICENSES", "aTrustHub-AGPL-3.0.txt"),
+			filepath.Join(exeDir, "..", "Resources", "LICENSE"),
+			filepath.Join(exeDir, "..", "Resources", "LICENSES", "aTrustHub-AGPL-3.0.txt"),
+			filepath.Join(exeDir, "..", "..", "..", "LICENSES", "aTrustHub-AGPL-3.0.txt"),
+		)
+	}
+	if resources != "" {
+		paths = append(paths,
+			filepath.Join(resources, "LICENSE"),
+			filepath.Join(resources, "LICENSES", "aTrustHub-AGPL-3.0.txt"),
+		)
+	}
+	paths = append(paths, "LICENSE")
+	path := firstExisting(paths)
+	if path == "" {
+		a.toast = "未找到随包许可证，请查看安装目录的 LICENSES 或项目仓库中的 LICENSE。"
+		return
+	}
+	if err := openDocFile(path); err != nil {
+		a.toast = "打不开许可证：" + err.Error()
+	}
+}
+
 // openDocFile 用平台默认方式打开说明文档。Windows 上 .md 没有关联程序时
 // ShellExecute 会弹「选择一个应用」，所以固定用记事本。
 func openDocFile(path string) error {

@@ -78,7 +78,7 @@ func NewWebDAV(cfg WebDAVConfig) (*WebDAV, error) {
 
 // newHTTPClient 固定用 HTTP/1.1。
 //
-// 实测（file.520217.xyz 那类服务端）在 HTTP/2 上会握手超时、PUT 返回 409、
+// 实测部分 WebDAV 服务端在 HTTP/2 上会握手超时、PUT 返回 409、
 // MOVE 直接 404；同一台服务器换成 HTTP/1.1 就一切正常。WebDAV 服务端实现
 // 千差万别，这里宁可用最保守的协议版本。
 func newHTTPClient() *http.Client {

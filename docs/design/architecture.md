@@ -1,4 +1,4 @@
-# 架构（核实版）
+# 架构
 
 ## 1. 进程模型
 
@@ -6,39 +6,35 @@
 普通用户权限
 ├── connect-hub（GUI 主程序，单实例）
 │   ├── aTrust 协议栈 —— 进程内（import 固定子模块内的 zju-connect）
-│   └── EasyConnect —— 子进程 core/connect-hub-worker，stdio JSON-RPC v8
+│   └── EasyConnect —— 子进程 core/connect-hub-worker，stdio JSON 协议（worker IPC v8）
 └── 经提权拉起的网络助手
     ├── Windows: core/connect-hub-capture.exe（UAC），命名管道 v7
-    └── Linux:  /usr/local/libexec/connect-hub-capture（systemd），Unix socket v11
+    └── Linux:  /usr/local/libexec/connect-hub-capture（systemd socket 按需激活），Unix socket v11
 ```
 
-### 需要纠正的一个长期误解
-
-旧版开发手册曾把 aTrust 与 EasyConnect 都放在 worker 里；P4 已修正文档，当前模型是：
+### 协议栈进程归属
 
 - `internal/vpn/zju.go` 直接 `import` `client/atrust`、`stack/gvisor`、`resolve`、`dial`，在 GUI 进程内建立 aTrust 隧道；
 - `zju-connect/internal/desktop`（worker 侧）只处理 EasyConnect 类型，协议里没有协议选择字段。
 
-后果（都在代码里能直接看到，不需要实机）：
+由此带来的代码与维护约束：
 
-| 后果 | 位置 |
+| 约束 | 位置 |
 |---|---|
 | 同一套栈接线写两遍 | `vpn/zju.go` `connectZJU` 与 worker 侧 `desktop/run.go` |
-| 加固只覆盖一半 | worker 有 `internal/pinnedcert` 强制校验；进程内 aTrust 用 `InsecureSkipVerify: true` |
+| 证书加固只覆盖一半 | worker 有 `internal/pinnedcert` 强制校验；进程内 aTrust 用 `InsecureSkipVerify: true` |
 | 栈崩溃会带走 UI | `connectZJU` 只能靠 `recover()` 兜 |
 | 能力只在一侧实现 | `CheckAlive` / `ClientData` 只有进程内版本，worker 侧靠 `flow_prepare`、`ExchangeCaptureDNS` 等特化消息补齐 |
 
-## 2. 构建上下文：P4 统一内核来源
+## 2. 构建上下文与内核来源
 
-`third_party/zju-connect` 是固定提交的 Git 子模块，归并 Hub 的 aTrust 补丁与 Worker fork。
+`third_party/zju-connect` 是固定提交的 Git 子模块，统一提供 Hub 的 aTrust 实现与 EasyConnect Worker。
 Hub 和 Worker 独立编译，但内核及 patched uTLS 来自同一子模块。
-`scripts/buildtool` 核对 Go 版本、gitlink、锁文件、干净工作树、IPC 和模块清单；
-默认构建无需外层目录，拒绝外部 Worker 覆盖路径。全部命令显式 `GOWORK=off`。
+`scripts/buildtool` 核对 Go 版本、gitlink、锁文件、干净工作树（非开发构建）、IPC 和模块清单；
+默认构建无需外层目录，拒绝外部 Worker 覆盖路径。正式构建与验收均显式 `GOWORK=off`。
 
-`tests/e2e` 已纳入产品模块，执行 `go test ./...` 会运行真实 Worker 的黑盒 IPC 测试；
-缺少子模块直接失败。旧的 multi_gateway_router / tier1 harness 未在本轮恢复。
-
-详见 [P4 归并及验收](../plans/p4-kernel-2026-11-26.md) 和子模块 `PATCHES.md`。
+`tests/e2e` 属于产品模块，执行 `go test ./...` 会运行真实 Worker 的黑盒 IPC 测试；
+缺少子模块会直接失败。
 
 ## 3. 模块边界
 
@@ -88,10 +84,7 @@ Hub 和 Worker 独立编译，但内核及 patched uTLS 来自同一子模块。
   见 [logs_unified.go](../../internal/desktop/logs_unified.go)、[tunlog_tail.go](../../internal/desktop/tunlog_tail.go)、
   [启动装配](../../internal/desktop/window_lifecycle.go)、[日志写入](../../internal/vpn/logbus.go)。
 
-## 5. 与旧文档的差异
+## 5. 子模块补丁与测试边界
 
-见 [review/errata.md](../review/errata.md)。与本文件直接相关的三条：
-
-1. aTrust 不在 worker 内（旧架构图错）。
-2. P4 已归并两份 fork，以固定子模块作为唯一默认源码来源。
-3. `tests/e2e` 已纳入产品模块；历史多网关 harness 仍不存在。
+- 子模块自身的补丁与构建说明见 `third_party/zju-connect/PATCHES.md`。
+- `tests/e2e` 覆盖真实 Worker 的无凭据黑盒 IPC 用例（版本不匹配、非法配置、未知消息拒绝等），不代替多网关真实业务验收。

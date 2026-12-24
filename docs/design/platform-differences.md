@@ -1,10 +1,9 @@
 # 桌面与 Android：功能、体验与数据格式差异
 
-核查日期：**2026-12-01**；初次源码基线：`9ab874fae180d41174f055497716d7f0b43128a4`；PC 界面对齐更新至 `b1879c1`，审查范围见[实施记录 §11](../plans/cross-platform-experience-data-2026-12-01.md#11-pc-网站与内网服务对齐手机2026-12-01)。
-本文维护当前实现的对照，后续功能变化应直接更新对应行，不追加另一份重复记录。
+本文维护当前实现的对照，后续功能变化应直接更新对应行，不另加重复记录。
 
-“已实现”表示存在代码与入口；“有实机记录”只适用于记录中的设备、协议和链路；两者均不等于完整发布验收通过。
-验收证据见 §7。§8 逐项标记体验改进的实施状态，未完成项不属于当前功能。
+「已实现」表示存在代码与入口；「有实机记录」只适用于记录中的设备、协议和链路；两者均不等于完整发布验收通过。
+验收边界见 §7，两端体验差异见 §8。
 
 ## 1. 共用核心与宿主边界
 
@@ -38,9 +37,9 @@
 | 启动后恢复系统代理 | 有 | 无 | 不自动恢复 | 不适用 |
 | 启动后恢复应用接管 | 不支持；助手启动需 UAC | 有；systemd socket 按需启动助手 | 无应用接管 | 显式恢复意图、网络稳定窗口、有限退避重试 |
 
-依据：[平台矩阵](../README.md#平台能力矩阵已核实)、[档位判定](../../internal/desktop/capture_mode.go)、
+依据：[平台能力矩阵](../README.md#平台能力矩阵)、[档位判定](../../internal/desktop/capture_mode.go)、
 [资源接管支持范围](../../internal/desktop/resource_tun.go#L175)、[Linux 恢复](../../internal/desktop/auto_capture_linux.go)、
-[其他桌面平台恢复限制](../../internal/desktop/auto_capture_other.go)、[macOS 默认包](../MACOS-QUICKSTART.md#3-接管方式只有两档--一个历史选项)、
+[其他桌面平台恢复限制](../../internal/desktop/auto_capture_other.go)、[macOS 默认包](../MACOS-QUICKSTART.md)、
 [Android 恢复协调](../../android/app/src/main/java/io/github/ehzyil/connecthub/recovery/RecoveryCoordinator.kt)。
 
 ### 2.2 Android 的准确边界
@@ -173,23 +172,22 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 | 范围 | 已有证据 | 不能扩大解释的部分 |
 |---|---|---|
 | 桌面 | Windows / Linux 有专项记录，跨端分享另见 Android 后续记录 | macOS 未逐项实机验收；不能把三个桌面平台统一标成“全部验证通过” |
-| Android 连接与分享 | 2026-11-29 的 NX721J / Android 14：Android 主机 → Linux 客户端业务、mDNS、Linux 桌面 v2 配对、Windows 主机 → Android 接收端页面访问 | 不是所有网关、所有方向、所有 Android 版本与多网关并发的完整验收 |
-| 锁屏 / Doze / 升级 | 同一设备有锁屏等待解锁、升级数据一致性、息屏与强制深睡记录；主机业务保持，深睡 mDNS 发现降级 | 不能推广成所有厂商长期后台可靠 |
-| Android → Windows 接收端 | 后续检查表记有用户实机确认 | 记录明确没有在仓库设备上复现，应保留证据等级 |
-| 发布 | Android 候选打包、外部签名入口与收据校验已实现；`release_approved=false` | 实际外部签名与干净来源证据、Android 10/16 与 16 KiB 等完整矩阵尚缺；Always-on / 锁定模式未完成 |
-| 本次跨端体验（2026-12-01） | 三轮 Standards / Spec review 共确认 7 项问题，修复复测通过；Go 全量单测/build/vet、8 包 race、Windows/macOS 交叉编译；官方锁定环境下 Android 102 项 JVM、两种 lint、两种 APK/测试 APK/收据校验通过；Linux 实际窗口与 Chrome 的隔离冒烟通过 | 使用 development 模式；Linux 冒烟采用测试连接器和回环页面，不代替真实网关及完整交互验收；ADB 无设备，Android 与 Windows/macOS 实机验收待完成 |
+| Android 连接与分享 | Android 14 实机（arm64）：Android 主机 → Linux 客户端业务、mDNS、Linux 桌面 v2 配对、Windows 主机 → Android 接收端页面访问 | 不是所有网关、所有方向、所有 Android 版本与多网关并发的完整验收 |
+| 锁屏 / Doze / 升级 | 同一设备有锁屏、升级数据一致性、息屏与强制深睡记录；主机业务保持，深睡 mDNS 发现降级 | 不能推广成所有 ROM 的长期后台可靠性 |
+| Android → Windows 接收端 | 有用户实机确认记录 | 未在仓库测试设备上复现 |
+| 发布 | Android 候选打包、外部签名入口与收据校验已实现；`release_approved=false` | 外部签名包的实机覆盖升级、Android 10/16 与 16 KiB 页矩阵尚缺；Always-on / 锁定模式未完成 |
+| 跨端资料库与体验 | Go 单测与竞态、Android JVM 单测/lint、Linux 隔离窗口冒烟均通过 | 多基于 development 构建与回环页面测试，Android 与 Windows/macOS 的部分新入口实机体验待验 |
 
-依据：[桌面专项](lan-relay-discovery-2026-11-24.md)、[macOS 边界](../MACOS-QUICKSTART.md#connect-hub--macos-用户快速入门手册)、
-[Android 后续实机记录 §八点二至八点四](../review/android-lan-sharing-2026-11-29.md#八点二最终设备验收2026-11-29-深夜nx721j--android-14)、
+依据：[局域网分享与发现设计](lan-relay-sharing.md)、[macOS 边界](../MACOS-QUICKSTART.md)、
 [Android 当前交付边界](../../android/README.md#1-现状与边界)、[签名与收据](../../android/app/build.gradle.kts#L146)。
-历史记录按具体链路和时间引用；早先“HTTP 403，原因未定”不能覆盖后续 `/login` 返回 200 或另一条分享链路的页面访问证据。
+引用具体验证结果时按链路与时间范围表述，不要用早期某一次未通过的记录否定后续已验证的链路。
 
 ## 8. 能直接改善体验的差异
 
 以下按减少重复操作、缩短失败后的处理路径梳理。已落地项目注明当前实现，后续建议不作为已支持能力。
 
-已选定的 PC 最近使用、常用点置顶、统一搜索，以及 Android 业务失败详情和共同数据格式，见
-[跨端体验与统一数据格式实施方案](../plans/cross-platform-experience-data-2026-12-01.md)。两端已接入同一资料库、迁移器和核心命令；PC 置顶、收藏/最近与统一搜索、Android 业务详情均已接入。[离线转换](../../internal/appcore/portable_draft.go) 与 [往返测试](../../internal/androidcore/portable_test.go) 已覆盖稳定引用及待确认指纹；尚无正式导入/同步 UI，设备验收仍待进行。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[后台搜索](../../internal/desktop/catalog_view.go)、[服务操作](../../internal/desktop/catalog_actions.go)、[交互测试](../../internal/desktop/catalog_view_test.go)、[Android 资料命令](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/CoreController.kt)。
+两端已接入同一资料库、迁移器和核心命令，覆盖 PC 置顶、收藏/最近与统一搜索，以及 Android 业务失败详情。
+[离线转换](../../internal/appcore/portable_draft.go) 与 [往返测试](../../internal/androidcore/portable_test.go) 已覆盖稳定引用及待确认指纹；尚无正式导入/同步 UI，部分设备体验验收仍待进行。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[后台搜索](../../internal/desktop/catalog_view.go)、[服务操作](../../internal/desktop/catalog_actions.go)、[交互测试](../../internal/desktop/catalog_view_test.go)、[Android 资料命令](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/CoreController.kt)。
 
 | 体验能力 | 现有差异 | 可借鉴方向与用户收益 |
 |---|---|---|

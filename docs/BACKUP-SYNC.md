@@ -1,12 +1,11 @@
 # 备份与同步（WebDAV）
 
-状态：已实现，桌面与 Android 都有入口；核心逻辑在 `internal/backup`。
-真实服务器（`file.520217.xyz`）已跑通上传、覆盖写、条件 GET、两设备同步与恢复预览。
+状态：已实现，桌面与 Android 都有入口；核心逻辑在 `internal/backup`。已在真实 WebDAV 服务端跑通上传、覆盖写、条件 GET、两设备同步与恢复预览。
 
 ## 目标与约束
 
-- 服务器一律不可信：**整包加密**，明文只留列表要显示的元数据。
-- 部署方不接受把用户数据托管在我们的服务器上：备份落到**用户自己的 WebDAV**。
+- 服务端一律按不可信处理：**整包加密**，明文只留列表需要显示的元数据。
+- 不依赖官方运营的中转服务：备份落在**用户自己配置的 WebDAV**。},{
 - 换机要能救：口令由用户设定，只要记得口令，新设备就能解开旧备份。
 - 不做实时双向同步：配置只有几十个接入点、一天改一两次，整包 + 三方合并足够。
 
@@ -46,13 +45,13 @@
 
 实测踩出来的约束，改动前先看这几条：
 
-1. **固定 HTTP/1.1**。`file.520217.xyz` 这类服务端在 HTTP/2 上会握手超时、PUT 返回 409、MOVE 直接 404；同一台服务器换 HTTP/1.1 一切正常。
+1. **固定 HTTP/1.1**。部分 WebDAV 服务端在 HTTP/2 上会出现握手超时、PUT 返回 409 或 MOVE 返回 404；切换到 HTTP/1.1 后恢复正常。代码因此固定使用 HTTP/1.1。
 2. **覆盖写不能就地 PUT**。有服务端（Netcatty #2223）覆盖时不截断，新内容更短就留下旧尾巴。流程是：PUT 到临时文件 → MOVE 覆盖；MOVE 不支持（405/501）→ DELETE + PUT；DELETE 也失败 → **中止**，绝不就地覆盖。
 3. **上传后回读校验**：GET 回来比对 sha256，不信 201，也不信 Content-Length。
 4. 逐级 `MKCOL`，已存在返回 405/301 都算成功。
 5. 条件 GET 用 `If-None-Match`，命中返回 304。
 6. 网络层失败重试 2 次（500ms、1000ms）；另外对 MKCOL/GET/PROPFIND/PUT/DELETE 的 **502/503/504 也重试**（这台服务端会偶发网关抖动），MOVE 不重试。
-7. `resolve()` 必须保留 endpoint 自带的路径前缀（`/dav/ser8/webdav`），直接覆盖会写到服务器根目录。
+7. `resolve()` 必须保留 endpoint 自带的路径前缀（如 `/dav/user/webdav`），直接拼绝对路径会写到服务器根目录。
 
 ## 合并规则（`internal/backup/merge.go`）
 
@@ -84,7 +83,7 @@
 - `internal/backup`：信封、合并、WebDAV 客户端（含「覆盖不截断」「MOVE 不支持」「DELETE 403」「上传被篡改」四种坏服务端）、滚动备份、服务编排。
 - `internal/desktop`：分区渲染、远端表单、恢复预览、凭据不落 `config.json`、以及「点按钮 → 后台跑 → 状态回写」的整条路径。
 - `internal/androidcore`：`backup.*` 命令与状态。
-- Android 真机：debug 候选包在 NX721J（Android 14 / arm64）上确认设置页入口与独立页面渲染、页面内字段与按钮齐全。
+- Android 真机：debug 候选包在 Android 14（arm64）测试设备上确认设置页入口与独立页面渲染、页面内字段与按钮齐全。
 - 真实服务器（需环境变量打开）：`internal/backup/backup_live_test.go`、`internal/desktop/backup_panel_test.go` 的 `TestBackupPanelLiveWebDAV`。
 
 ```sh
@@ -93,22 +92,20 @@ CONNECT_HUB_BACKUP_USER=<user> CONNECT_HUB_BACKUP_PASSWORD=<pass> \
 go test ./internal/backup -run TestLive -v
 ```
 
-## 真机验证记录（NX721J / Android 14 / arm64）
+## 真机验证摘要（Android 14 / arm64）
 
-用 debug 候选包在真机上跑完整链路（本机起一个带 Basic 认证的 WebDAV，用 adb reverse 暴露给手机）：
+测试方法：在本机启动一个带 Basic 认证的 WebDAV 服务，用 `adb reverse` 映射给 Android 14 测试设备，跑完整链路。
 
-| 步骤 | 证据 |
+| 步骤 | 观察结果 |
 |---|---|
-| 设置页入口与独立页面 | UI 树里有「打开备份与同步」「WebDAV 地址」「备份口令」「本地备份/同步/从云端恢复」 |
-| 保存远端（含连接测试） | 诊断里 `backup.configure` accepted；测试不过不落盘，通过后页面转为「账号 u」并显示地址 |
-| 本地备份 | 状态行变为「版本 2 · 1 份本地备份」，数据目录出现 `backups/20261212T133247.enc.json` |
-| 同步 | 服务端依次收到 `GET → MKCOL → PUT(临时文件) → MOVE → GET(回读)`，落盘 1191 字节信封 |
-| 跨端解密 | 把手机上传的那份拷回桌面，用同一口令解出 `设备=Android 版本=1 接入点=0` |
-| 恢复预览 | 页面出现「恢复预览 · WebDAV · connect-hub.enc.json」与「确认恢复/取消」 |
+| 设置页入口与独立页面 | UI 树包含「备份与同步」「WebDAV 地址」「备份口令」「本地备份/同步/恢复」入口 |
+| 保存远端（含连接测试） | 连接测试通过后落盘；测试失败时不写配置 |
+| 本地备份与同步 | 生成 `backups/*.enc.json`；服务端按顺序收到 `GET → MKCOL → PUT(临时文件) → MOVE → GET(回读)` |
+| 跨端解密与恢复预览 | 手机上传的信封拷到桌面后可用同一口令解密；手机端可展示恢复预览并确认 |
 
 ## 已知限制
 
-- 只支持 Basic 认证；需要 Digest 的服务端尚未支持。
-- 没有实时双向同步，也没有「改完立刻推」的 debounce 推送。
-- 口令丢失无法恢复，这是端到端加密的必然结果。
-- Android 没有「记住口令」，因此手机端没有自动同步。
+- 只支持 Basic 认证；需要 Digest 认证的服务端尚不支持。
+- 不做实时双向同步；开启自动同步时按静默期防抖延迟推送（不是改完立即上传）。
+- 口令丢失无法恢复，这是端到端加密的设计结果。
+- Android 端不持久化备份口令，每次操作需输入口令，因此手机端不提供后台自动同步。

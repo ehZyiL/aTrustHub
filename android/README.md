@@ -1,15 +1,15 @@
 # Connect Hub · Android
 
-Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Windows/Linux/macOS，这里负责 Android。
-本目录只服务 Android 构建，不参与桌面打包；Go 侧与桌面**共用**
+Android 端与桌面端共用 Go 核心，外层使用独立的 Kotlin + Compose 原生界面。
+本目录只服务 Android 构建，不参与桌面打包；Go 侧与桌面共用
 `vpn`、`appcore`、`workeripc`、`netpolicy`、`routing`、`dnsmapping` 等实现，
 另由 `androidcore` 和 `coreipc` 提供移动宿主装配与控制通信。
-功能、体验及数据兼容边界见[桌面与 Android 对照](../docs/design/platform-differences.md)。
+功能、体验及数据兼容边界见[桌面与 Android 对照](../docs/design/platform-differences.md)。联网与本地数据说明见[隐私与联网行为](../docs/PRIVACY.md)。
 
 - 应用 ID：`io.github.ehzyil.connecthub`
-- `versionCode 4` / `versionName 0.2.4`（`android/app/build.gradle.kts`）
+- 版本：`versionCode` / `versionName` 当前为 `14` / `0.3.9`，以 `android/app/build.gradle.kts` 为准
 - 构建输入唯一真源：[`packaging/build-inputs.json`](../packaging/build-inputs.json)（Go、JDK、SDK、Gradle 及依赖版本）
-- 当前定位：**开发 / 候选构建**。所有 APK 收据均 `release_approved=false`，不构成发行批准。
+- 当前定位：**开发／候选构建**。收据中的 `release_approved=false` 表示该构建尚未获得发行批准。
 
 ---
 
@@ -24,29 +24,29 @@ Android 端是**同一套 Go 核心 + 独立原生壳**：桌面端负责 Window
 | 连接 | 启动自动加载已保存接入点；保存并连接；凭据直接重连；系统按需申请 VPN 授权（`vpn/HubVpnService.kt`） |
 | 内网服务 | 分页读取网关发布服务（每页 32 条）、搜索、详情与开关；服务 TCP 检查（最多 4 个明确目标，不验证 HTTP 或应用接管）；收藏与最近使用网站、临时地址访问、浏览器范围检查及确认后调整（`ui/ServicesPage.kt`、`ui/SiteStore.kt`、`ui/WebsiteLauncher.kt`） |
 | 用户资料 | 与桌面共用 `user-library.json` schema 1，由 Go 核心单一写入；收藏/编辑/删除、最近/清空最近、多个点置顶，旧 `website-shortcuts.json` 和 `pinned-point` 迁移后只保留备份。核心未就绪只读预览，未知版本或损坏不覆盖原文件，错误可重试（`core/UserLibrary.kt`、`core/CoreController.kt`）。没有后台同步任务 |
-| 业务失败详情 | 连接页最近三条受管失败；详情有 DNS/路由/映射/连接/限额类别、计划出口与尝试、当前接入点及网络规则入口。失败与切换后成功分开，主动取消不进失败列表；最多 200 条失败与 50 条切换成功仅存内存，额度内优先保留受管事件，公网错误不会挤掉内网失败。前台每 3 秒有界读取，核心重启、清空与淘汰缺口可见。复制/下载导出独立于操作诊断，默认去除目标，包含目标需显式选择（`internal/accesslog`、`ui/AccessFailuresPage.kt`）。不采集 HTTP/TLS 结果、URL query 或包名；实际设备待验 |
+| 业务失败详情 | 连接页显示最近的受管访问失败及 DNS/路由/连接阶段、出口尝试和处理建议。失败与切换后成功分开；记录保存在内存中。导出默认移除目标地址，包含目标地址需用户显式选择（`internal/accesslog`、`ui/AccessFailuresPage.kt`）。不会据此推断 HTTP 状态、登录结果或访问所属应用；真实 TUN 与设备体验仍待验 |
 | 接管 | IPv4 + 映射 DNS；范围可为「全部应用」「仅选择的应用」「排除选择的应用」，对所有已连接网关共同生效；共享 UID 一起生效，工作资料单独配置（`ui/CapturePage.kt`、`ui/ApplicationPicker.kt`） |
 | 路由预览 | 开发工具中查询 TCP/UDP/DNS 的动作、目标、原因和归属；另有资源规则快照；没有桌面的完整策略编辑界面（`ui/Diagnostics.kt`、`ui/ResourceRulesPage.kt`、`internal/androidcore/preview.go`） |
-| 安全存储 | 密码/TOTP/会话默认只在 Service 内存；可分别显式选择设备密钥（Keystore）加密（`security/SecretVault.kt`） |
+| 安全存储 | 密码、TOTP 和会话凭据在 Service 内存中使用；可选择通过设备密钥（Keystore）加密保存（`security/SecretVault.kt`） |
 | 恢复 | 物理网络/DNS 变化终止旧核心并在稳定窗口后恢复；仅明确网络错误有限重试；跨 Service 恢复需显式勾选保存意图（`recovery/`、`network/UnderlayMonitor.kt`） |
-| 诊断 | 入口在设置里打开**独立弹窗页面**（不内联撑长设置页），最多 200 条：界面按 `HH:mm:ss`（非当天带日期）显示，操作名/结果码本地化为中文（原码以括号保留）；同类记录聚合为 `×N`；失败 `✕` 红、自愈类（`stale`/`busy`/`timeout`/`canceled`/`network_transient`）`⚠` 琥珀（暗色主题 `primary` 与正文同色，故用独立 warning 色）；可“仅失败”筛选，最新失败被挤出窗口时置顶；点一组看详情（原始值、次数与最早时间、一句处理建议、复制该组全部原始记录）；导出写到系统 **下载/ConnectHub/**（MediaStore，无需存储权限）并显示文件名（只有这一个出口）；导出内容只含逐条原始 `time/operation/code`（`ui/Diagnostics.kt`、`ui/DiagnosticText.kt`） |
+| 诊断导出 | 最多保留 200 条本机诊断记录，可由用户主动导出；导出仅含逐条 `time/operation/code` 字段，不含密码、token、分享口令或目标地址（`ui/Diagnostics.kt`、`ui/DiagnosticText.kt`） |
 | 局域网分享接收端 | 发现浏览（仅私网候选、过滤本机与已添加的分享）+ v2 邀请码配对（核对码 → 对方批准 → 先保存凭据再 Ack）+ v1 口令导入（解析预览、已添加提示、拒绝用口令覆盖配对节点）：进程内 relay 客户端、按分享身份去重、token/设备私钥经 Keystore 密钥加密后存私有文件、资源历史写 `relay-known/`（写失败拒绝授权、丢失后保持历史门）、启动先灌历史；接收端资源进入 VpnService 捕获，映射 DNS 复用桌面路径（`internal/androidcore/relay_*.go`、`ui/RelayDiscoveryPage.kt`、`ui/RelayImportPage.kt`） |
 | 局域网分享（主机侧） | 手机作主机把已登录网关分享给同网段设备：进程内 `relay.Controller` + TLS/CONNECT 服务、v1 口令、DNS-SD 发布、v2 邀请配对与设备撤销；分享证书私钥与 v1 token 使用 `noBackupFilesDir/app-core/lan-share` 的私有文件后端，不走接收端 vault（`internal/androidcore/share_identity.go`、`ui/SharePage.kt`、`network/LanMonitor.kt`）。已有 Android 14 实机链路记录，完整发布验收未完成，见 §5 |
 | 打包与校验 | debug 与 release APK、GitHub Actions 签名、两层原生完整性校验、来源收据（见 §3） |
 
-未实现或未验收（不要按"已支持"引用）：
+未实现或未完成验证的项目：
 
 - **局域网分享的发布验收（剩余部分）**：真机上已通过主机监听与 v1 口令跨设备业务、mDNS 发现、
   v2 配对、Windows 主机 → Android 接收端业务、接收端 TUN（2161 条资源路由）、覆盖升级一致性、
   锁屏与 Doze（深睡下监听与业务保持，组播通告不可靠）、启动诊断归零。仍缺：Android 10/16、
   16 KiB、外部签名与干净来源收据（T09/L5）、配对限流/断流、域名资源的映射 DNS 样例。
   Android → Windows 接收端有用户确认，仓库设备未复现；Android 14 / 4 KiB 的局部通过不等于完整矩阵通过。
-  记录见[实施与验证边界](../docs/review/android-lan-sharing-2026-11-29.md) §四、§六–§八。
-- **Android 接收端的跨设备验收与 T11**：发现浏览、v2 邀请码配对、v1 口令导入的代码都已落地并有单测；
+  局域网分享协议与验收边界另见 [局域网分享与发现](../docs/design/lan-relay-sharing.md)。
+- **Android 接收端的跨设备验收**：发现浏览、v2 邀请码配对、v1 口令导入的代码都已落地并有单测；
   Windows 主机 → Android 接收端的 v2 配对及内网页面已有记录。Android→Android 业务、完整发现/配对故障场景，
-  以及 T11 的映射 DNS/重叠网段/旧 alias 矩阵仍待验。`lan_relay` 接入点依旧不能再被分享（禁止回环）。
-- **Always-on / 系统锁定模式、完整设备与实网矩阵**：G0–G6 未整体通过，见 [W13 记录](../docs/plans/android-w13-delivery-2026-11-28.md)。
-- **实网目标页验收**：早期记录中的 HTTP 403 不代表后续全部链路失败；同日后续记录已有 Android 主机业务目标 `/login` 返回 200，以及 Windows 分享的内网页面在手机正常渲染。应按具体链路引用[后续记录 §八点二](../docs/review/android-lan-sharing-2026-11-29.md)，完整目标与多网关矩阵仍待验。
+  以及重叠网段与映射 DNS 矩阵仍待验。`lan_relay` 接入点不能再被分享（禁止回环）。
+- **Always-on / 系统锁定模式与完整实机矩阵**：尚未整体通过；`HubVpnService` 未声明 `SERVICE_META_DATA_SUPPORTS_ALWAYS_ON`。
+- **实网目标页验收**：已有 Android 主机业务页面正常返回与 Windows 分享内网页面在手机正常渲染的记录；完整目标与多网关矩阵仍待验。
 - **签名发布验收**：本地签名构建已通过验签。仍需验证 GitHub 构建收据与签名包的实机覆盖升级。
 - **覆盖率**：没有采集，不报告覆盖率数字。
 - **IPv6、公网 UDP、Private DNS、IPv6-only 网络**：明确不支持或被拒绝；浏览器 SSO 仍是"外部浏览器 + 手工回填"实验路径。
@@ -215,23 +215,22 @@ CI 在 [`.github/workflows/android-core.yml`](../.github/workflows/android-core.
 
 ---
 
-## 5. 已记录的结果（2026-11-29）
+## 5. 验证记录摘要
+
+以下是最近一次完整验证周期的结果摘要（用例数会随代码演进变化，复测时以实际输出为准）：
 
 | 检查 | 结果 |
 |---|---|
-| Android 本地单元测试 | 90 / 90 通过，0 失败 0 跳过（18 个测试类；含分享快照/页面/网卡、接收端导入/发现/配对、诊断文案/严重级/聚合测试） |
-| 局域网分享设备用例（2026-11-29，本机 Wi-Fi） | `LanShareNetworkTest` 2/2、`LanShareHostTest` 2/2 通过（真实 LAN 观察、组播+锁、真实 app-core 的文件身份/启动转暂停/换网失效/关闭清理）；详见[实施与验证边界](../docs/review/android-lan-sharing-2026-11-29.md) §六 |
-| 真实分享（2026-11-29 晚，NX721J / Android 14） | 手机登录网关后分享真实监听 `192.168.1.101:34355`；Linux 客户端 v1 口令五段全通（含业务目标 `192.168.61.38:8080` → Jenkins 403/`/login`）；Linux 桌面 v2 配对成功；开发机 mDNS 发现 `测试安卓` 且 `pair=opaque-ed25519-v2`。期间修复了 Android 沙箱禁止 netlink 导致的发现失败（改用 `ioctl(SIOCGIFINDEX)`）与恢复后公告代次为 0 的问题，见同文档 §六点一 |
-| 构建/设备脚本测试 | 15 / 15 通过 |
-| `go test -race`（共用核心） | 全部通过 |
-| debug 构建、测试 APK、lint | 成功；lint 0 error / 4 warning |
-| 基础真机回归（NX721J / Android 14） | 31 / 31 通过，0 跳过（**本轮未重跑**；本轮无设备） |
-| 真实 TUN 专项 | 1 / 1 通过，0 跳过（**上一轮记录**，本轮未重跑） |
-| 覆盖安装数据一致性 | 4 个文件与安装前备份逐字节一致 |
+| Android 本地 JVM 单元测试 | 90 / 90 通过，0 失败 0 跳过（18 个测试类，含分享、接收端导入/发现/配对与诊断测试） |
+| 局域网分享设备用例（本机 Wi-Fi） | `LanShareNetworkTest`、`LanShareHostTest` 通过（真实 LAN 网卡观察、组播与 MulticastLock、app-core 文件身份/启动转暂停/换网暂停/关闭清理） |
+| 跨设备分享与配对（Android 14 实机） | Android 主机分享后，Linux 客户端 v1 口令全链路（TCP/证书指纹/认证/资源/授权业务目标）通过；Linux 桌面 v2 配对成功；mDNS 发现正确公告 `pair=opaque-ed25519-v2`；Windows 主机 → Android 接收端可打开授权内网页面 |
+| 构建与设备脚本单测（`test_android.py`） | 全部通过 |
+| `go test -race`（共用核心） | 通过，无 DATA RACE |
+| debug 构建、测试 APK、lint | 成功；lint 0 error（警告数以当次 lint 报告为准） |
+| 基础真机回归与真实 TUN 专项（Android 14） | 基础 instrumentation 用例全通过、无跳过；`AndroidVPNTest` 真实 TUN 专项通过（属于此前轮次记录） |
+| 覆盖安装数据一致性 | 私有数据文件与安装前备份逐字节一致 |
 
-复测时本地用例数会随代码增长，以上数字是当时的记录，不是"当前一定是这些条"。所有结论均不替代实际网关与目标页验收，详见
-[易用性审查](../docs/review/android-usability-review-2026-11-29.md) 与
-[真机记录](../docs/review/android-device-validation-2026-11-29.md)。
+Android 上 mDNS 组播收发使用自有的 socket 实现（读取网卡索引使用 `ioctl(SIOCGIFINDEX)`，以兼容 Android 沙箱对 netlink 的限制）。以上结果只代表被测设备与链路，不替代其他 Android 版本、16 KiB 页设备和所有网关组合的验收。
 
 ---
 
@@ -251,14 +250,6 @@ CI 在 [`.github/workflows/android-core.yml`](../.github/workflows/android-core.
 | 文档 | 内容 |
 |---|---|
 | [桌面与 Android 对照](../docs/design/platform-differences.md) | 实际功能、体验、数据格式与验收边界；收藏、配置和凭据不能直接按目录互拷 |
-| [android-support-2026-11-26.md](../docs/plans/android-support-2026-11-26.md) | 战略方案与 A0–A5 |
-| [android-core-implementation-2026-11-27.md](../docs/plans/android-core-implementation-2026-11-27.md) | 最小核心重构与 W00–W14 工作包、门禁 |
-| [android-w07-host](../docs/plans/android-w07-host-2026-11-27.md) … [w12-ui](../docs/plans/android-w12-ui-2026-11-27.md) | 各工作包的实现与验证边界 |
-| [android-w13-delivery-2026-11-28.md](../docs/plans/android-w13-delivery-2026-11-28.md) | 打包、签名入口、CI 与收据 |
-| [android-w14-refactor-evaluation-2026-11-28.md](../docs/plans/android-w14-refactor-evaluation-2026-11-28.md) | 双 gVisor 栈的体积/依赖采样与保留决策 |
-| [android-usability-2026-11-28.md](../docs/plans/android-usability-2026-11-28.md) | 易用性改造方案 |
-| [android-lan-sharing-2026-11-28.md](../docs/plans/android-lan-sharing-2026-11-28.md) | 局域网分享设计（首批主机 L0–L3 代码已实现，实机待验） |
-| [android-usability-review-2026-11-29.md](../docs/review/android-usability-review-2026-11-29.md) | 三轮代码/规格审查与修复 |
-| [android-lan-sharing-2026-11-29.md](../docs/review/android-lan-sharing-2026-11-29.md) | 局域网分享 T01–T08 实施记录、门禁结果与待实机清单 |
-| [android-device-validation-2026-11-29.md](../docs/review/android-device-validation-2026-11-29.md) | 真机回归与实网验收状态 |
+| [局域网分享与自动发现](../docs/design/lan-relay-sharing.md) | v1 口令、v2 邀请配对、DNS-SD 协议与严格出口边界 |
 | [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md) | 桌面与共用核心的开发、测试、打包手册 |
+| [docs/roadmap.md](../docs/roadmap.md) | 尚未完成的代码项与待实机验收清单 |

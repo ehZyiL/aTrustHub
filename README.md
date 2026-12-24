@@ -1,149 +1,209 @@
-# Connect Hub（桌面 + Android）
+# Connect Hub
 
-[![Build & Release](https://github.com/ehzyil/aTrustHub/actions/workflows/build.yml/badge.svg)](https://github.com/ehzyil/aTrustHub/actions/workflows/build.yml)
-[![Android core](https://github.com/ehzyil/aTrustHub/actions/workflows/android-core.yml/badge.svg)](https://github.com/ehzyil/aTrustHub/actions/workflows/android-core.yml)
+[![Build & Release](https://github.com/ehZyiL/aTrustHub/actions/workflows/build.yml/badge.svg)](https://github.com/ehZyiL/aTrustHub/actions/workflows/build.yml)
+[![Android core](https://github.com/ehZyiL/aTrustHub/actions/workflows/android-core.yml/badge.svg)](https://github.com/ehZyiL/aTrustHub/actions/workflows/android-core.yml)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 [![Go Version](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go)](https://go.dev/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-lightgrey)](https://github.com/ehzyil/aTrustHub/releases)
 
-**Connect Hub**（原 aTrustHub）是聚合多套企业/高校 VPN 接入点的跨平台客户端：桌面端在一个窗口里**同时登录并保持多个深信服 aTrust 零信任网关与 EasyConnect VPN 接入点**，按资源归属做智能分流；Android 端用同一套 Go 核心，提供原生 Compose 壳。
+**Connect Hub**（原名 aTrustHub）是一款开源的多网关 VPN 客户端，支持 Windows、Linux、macOS 和 Android。它用于同时管理和连接多个企业或高校的 EasyConnect、aTrust 接入点，并在本地统一处理分流、路由和 DNS，把内网服务分享或投影到常用工具和设备上。
 
-> [!NOTE] 文档说明与免责声明
-> 本项目的说明文档与开发手册主要由 **AI 辅助分析与整理生成**。**若文档表述与程序实际运行逻辑、代码实现存在细微出入或更新滞后，请一律以最新源代码（Source Code）及实际运行时表现为主**。欢迎提交 PR 协助修正文档。
+> 网关协议支持现状：EasyConnect 已完成桌面与 Android 的主要实机验证；aTrust 协议实现来自上游 `zju-connect`，本项目尚未对 aTrust 网关做完整的实机回归，相关能力以「未回归验证」看待。
+>
+> 本项目是独立开发的开源项目，不代表 EasyConnect、aTrust、深信服或任何网关厂商的官方支持与认可；相关名称仅用于说明兼容对象。
 
----
+## 界面预览
+
+桌面端（接入点管理、接管切换、本机软件接管与资源视图）：
+
+![多接入点管理](docs/assets/screenshot.png)
+
+![接管模式切换](docs/assets/screenshot-capture-menu.png)
+
+Android 端（原生 Compose 界面，连接与内网服务）：
+
+| 连接页 | 内网服务 | 深色模式 |
+|---|---|---|
+| ![Android 连接](docs/assets/android-connections.png) | ![Android 内网服务](docs/assets/android-services.png) | ![Android 深色模式](docs/assets/android-connections-dark.png) |
+
+更多界面与底层说明见 [Android 说明](android/README.md) 和 [Windows 实现说明](docs/WINDOWS-IMPLEMENTATION.md)。
+
+## 核心特性
+
+- **多网关并发与统一分流**：同时连接多个单位的网关，按资源声明自动选择出口。同一目标被多个在线网关声明时，优先使用加入统一入口的网关当前声明，也可以通过用户策略指定网关；只有历史归属而没有在线出口的资源会被拦截保护，不盲目直连。
+- **多种网络接管方式（按平台提供，互斥）**：
+  - **不使用**：只监听本机 SOCKS5/HTTP 端口（每个接入点独立端口 + 默认 `127.0.0.1:1080` 的统一聚合入口），不改系统代理或路由。非回环监听强制用户名/口令认证。
+  - **系统代理**：托管 Windows 或 macOS 的系统代理设置；带事务恢复日志和进程看门狗，退出或异常后尽量恢复原值。
+  - **应用接管**：Windows 用 Wintun + 内网网段路由 + NRPT 域名解析策略（支持按进程 Job Object 定向接管本机软件）；Linux 用原生 TUN + 策略路由 + systemd-resolved 分域 DNS + cgroup 标记。只注入内网资源网段，不修改 `0.0.0.0/0` 默认网关。
+  - 另保留仅用于 aTrust 的历史「全局 TUN」选项（需另行部署 `zju-connect-multitun` 助手，默认包不携带）。
+- **内网服务工作台**：浏览网关发布的应用服务并做 TCP 连通性检查；集中管理常用网站收藏、最近使用与多个常用接入点置顶，支持统一搜索和按网关筛选。桌面与 Android 使用同一套资料格式。
+- **局域网分享与自动发现**：把一个已登录接入点的授权 TCP 资源转发给同网段设备，仅走严格 VPN 出口、不代转公网流量。支持限时 8 位邀请码配对（v2，逐台设备授权与撤销）、v1 完整口令，以及基于 DNS-SD/mDNS 的局域网自动发现。
+- **证书指纹核验**：EasyConnect 网关证书异常时可查看并核对 SHA-256 指纹后手动信任；登录过程中的图形验证码、短信与动态口令（TOTP）均有交互支持。
+- **端到端加密的 WebDAV 备份**：配置与凭据可通过用户口令加密（Argon2id + AES-256-GCM）备份到自建或第三方 WebDAV 服务，支持冲突合并与恢复预览，不依赖官方云存储。
+- **最小权限与异常自恢复**：GUI 以普通用户权限运行，系统级网络配置交给独立提权助手（Windows UAC / Linux systemd socket 按需拉起，空闲自动退出）。Windows 的系统代理、NRPT 与路由通过事务日志和看门狗处理强杀恢复；同时提供周期保活探测、自动重连退避与托盘空闲内存修剪。
+- **Android 原生体验**：基于 Kotlin + Compose 的三页界面（连接 / 内网服务 / 设置），通过 VpnService 接管资源网段与映射 DNS，支持按应用选择范围、Keystore 加密保存凭据与手机作分享主机/接收端。
 
 ## 平台支持
 
-| | Windows 10/11 | Linux | macOS 11+ | Android |
+| 能力 | Windows 10/11 | Linux | macOS 11+ | Android |
 |---|---|---|---|---|
-| 分发形态 | 便携包 `.zip` + 安装包 `Setup.exe` | 便携包 `.tar.gz`（含 systemd 助手与桌面图标脚本） | `Connect Hub.app` / `.dmg` / `.tar.gz` | APK（debug / 签名 release，配置见 [Android 构建说明](android/README.md#github-actions-签名)） |
-| 架构 | amd64 | x86_64（随本机 `GOARCH`，可交叉编译） | arm64、amd64 | arm64 |
-| 构建入口 | `scripts/package-windows.sh` | `scripts/package-linux.sh` | `scripts/package-mac.sh` | `scripts/android.sh` |
-| 验收状态 | 已实机验证；少数项见 [roadmap](docs/roadmap.md) B 类 | 已实机验证（应用接管 + 分享） | 构建与打包可用，功能未逐项实机验收 | 开发/候选版，G0–G6 未整体通过 |
+| 架构 | amd64 | x86_64（amd64） | arm64、amd64 | arm64（API 29+） |
+| 本地 SOCKS5/HTTP 代理 | ✅ | ✅ | ✅ | ❌（不提供用户代理端口） |
+| 系统代理托管 | ✅（可自动恢复） | ❌ 不提供 | ✅（每次切换需授权，不自动恢复） | — |
+| 应用接管（资源 TUN） | ✅（进程 Job Object） | ✅（cgroup） | ❌ | ✅（VpnService，按应用范围） |
+| 历史全局 TUN（仅 aTrust） | ✅（需另备 multitun 助手） | ❌ 不提供 | ✅（默认包不含助手） | ❌（使用 VpnService 资源接管） |
+| 局域网分享（主机 / 接收端） | ✅ / ✅ | ✅ / ✅ | ✅ / ✅（未逐项实机验收） | ✅ / ✅ |
+| 凭据存储 | 系统凭据库 | 系统凭据库 | 系统凭据库 | Keystore 加密或内存 |
+| 分发包形态 | `.zip` 便携包 / `Setup.exe` | `.tar.gz`（含助手安装脚本） | `.app` / `.dmg` / `.tar.gz` | debug / 签名 release APK |
+| 实机验收状态 | Windows、Linux 有应用接管与分享实机记录，剩余待验项见 [roadmap](docs/roadmap.md) | 同左 | 构建打包可用，功能未逐项实机验收 | Android 14 有主要链路实机记录，发布验收未整体完成 |
 
-桌面与 Android 共用 `internal/` 里的 VPN、配置、IPC、路由等 Go 包；两边各自有独立的构建门禁与收据，互不替代验收。
+协议能力边界：业务 IPv4 TCP 是基线能力；非 DNS 的内网 IPv4 UDP 仅在特定 EasyConnect L3 会话且协商成功时启用（公开代理端口不支持 UDP ASSOCIATE）；内网 IPv6、公网 IPv6 接管与 ICMP 转发不支持（不接管的部分保持原路径）。
 
-Linux 已修复 GVFS 元数据服务无响应时，图标加载阻塞首个窗口的问题。启动后没有窗口可先查看
-`~/.config/connect-hub/stderr.log`；更换便携包前从托盘正常退出旧实例，再打开新包。
+## 快速开始
 
----
+### 前置准备
 
-## 核心特性（桌面）
-
-- **桌面授权**：正式安装包首次启动时，在浏览器登录并申请设备。自动审批启用且有名额时直接进入，人工审批通过后客户端自动继续。日常续期在后台完成，网站授权与 VPN 网关登录是两个步骤。换机时通过「管理我的设备」解绑旧机，解绑或管理员开通权限后，回「桌面授权」点「检查授权」。开启分享、加入分享和 Windows 清理可以分别授权。正式授权桌面的 LAN 分享需要双方支持许可握手，当前 Android 无法与正式授权桌面相互分享。「关于」页的「检查更新」查的是 cf-auth 的签名清单，不再去 GitHub：Windows 安装包会在确认后静默升级并重启，macOS 与 Linux 的安装包下载并校验后交给用户完成安装；受管安装包不提供「项目主页」，换成同一域名下的「历史版本」页，下载不要求登录。该页按版本列出安装包，并显示该版本的更新日志（CI 从 `docs/releases/v<tag>.md` 登记），客户端「更新说明」直接跳到对应版本。cf-auth 的「我的设备」页也有「下载客户端」入口。「使用说明」优先打开产品声明的在线文档，没有配置时打开安装目录里的 `README.md`。
-- **默认简单模式**：全新安装首屏只有一张连接卡和一个内网网址输入框，专业设置收进设置页；关掉「简单模式」回到完整模式的分页界面。已存完整模式设置的配置升级后保持原样。
-- **多网关并发**：同时连接多个不同单位/客户的 aTrust 或 EasyConnect 网关，隧道互相独立（*aTrust 为上游原有实现，本分支未做实机回归*）。
-- 对同等范围的资源声明，自动分流优先采用在线且加入统一入口的接入点的当前声明。只有历史归属且没有可用出口的内网资源会被拦截。多个在线接入点同时声明同一目标时，可用用户策略指定网关。
-- **接入点编辑**：编辑离线接入点后仍保持离线。在线接入点的连接参数变化后会重新连接，期间手动断开会取消本次重连。
-- **常用接入点置顶**：卡片支持多个置顶，离线仍保留快捷连接入口；置顶资料独立保存，不改变网络配置。新入口已通过视图测试，三桌面平台实机体验待验。
-- **常用网站**：首页无筛选，收藏与最近网站一起展示，最多 8 项；从「查看全部内网服务」进入完整管理。浏览器成功启动后记录本机最近使用，收藏、编辑、删除与清空最近分别操作。
-- **统一内网搜索**：「内网服务」只有「收藏与最近使用」「网关发布」两个内容区，共用一个搜索框和与 Android 一致的「全部／收藏／最近／已启用」筛选。网站行右侧下拉箭头提供收藏、编辑和删除，删除需确认；发布服务按接入点分组，保留详情、启停和 TCP 检查，组内可整组启停。非 Web 服务不猜测网页地址。
-- **按网关协议认证**：EasyConnect 使用账号密码，按网关要求弹出验证码。aTrust 另提供企业微信扫码或客户端确认、浏览器单点登录（SSO / CAS / IDaaS）。Linux 单点登录需要主程序能从 `PATH` 找到兼容的 Chromium 系浏览器。
-- **分类日志**：访问日志合并至「设置 → 日志」，按全部、访问、运行、TUN／接管查看。访问保留成功／失败筛选和路由详情；分页查看缓存，按筛选复制或清空。接管状态与旧 TUN 助手日志统一显示，清空窗口不删除磁盘日志。
-- **三种互斥接管方式**（按平台提供）：
-  - **不使用**：纯本地 SOCKS5/HTTP 监听，不碰系统网络栈；每个接入点独立端口，另有统一聚合入口（默认 `127.0.0.1:1080`，含故障转移、延迟优先、哈希策略）。
-  - **系统代理**：托管系统 HTTP/SOCKS 代理；异常退出会自动关掉，绝不把系统留在失效代理下。Windows 支持启动后自动恢复；macOS 每次都要管理员授权，故意不做自动恢复；Linux 不提供该模式。
-  - **应用接管**：特权助手 + TUN 设备 + 网关下发的私有 IPv4 网段路由 + 内网域名 DNS 规则（Windows 用 NRPT，Linux 用专用 systemd-resolved 链路 + `ip rule` 策略路由，不修改 `/etc/resolv.conf`），不修改默认网关。Windows 还支持按进程（Job Object）精确接管本机软件；Linux 支持按 cgroup 标记，并能勾选「启动后自动恢复应用接管」（systemd 常驻助手，无需交互授权）。macOS 没有应用接管，只保留系统代理与历史保留的「全局 TUN」（仅 aTrust）。
-- **证书指纹核验**：自签名或格式异常的网关证书可用 SHA-256 指纹核对后手动信任。
-- **局域网分享与自动发现**：把本机已登录网关的**授权资源**分享给同网段同事。口令含 256 位分享令牌与证书指纹。可选的 DNS-SD 自动发现在列表里显示分享名称与地址，加入仍需授权。通过分享加入的接入点支持应用接管及映射 DNS，范围严格跟随分享方的授权。桌面端会提示主机拒绝连接、分享会话已过期等原因。
-- 启用桌面产品授权的安装包将普通 SOCKS/HTTP 代理固定在 `127.0.0.1`。启动时会提示并迁移旧局域网监听地址，保留网关配置和端口。配置无法写入时，当次运行仍限定在本机。同网段设备通过「局域网分享」接入。
-- **连接恢复**：会话检测超时会保留在线状态并提示暂时无法确认。接入点意外断开后，首页显示原因。等待自动重连时可立即重连或取消，重连失败后可手动登录。
-- **保活与清理**：支持周期保活和健康探测。退出时按顺序拆除规则、路由和代理，硬杀后由助手租约超时兜底回滚。
-- **内存优化**：托盘闲置且无流量时自动修剪工作集；异常膨胀线固定为 128MB。
-- **可选组件按需启停**：抓包助手、relay 边车、清理 CLI 都是独立进程，Hub 启动它们、空闲后退出，不在前台常驻。
-
-## 核心特性（Android）
-
-- **三页界面**：连接 / 内网服务 / 设置，深色与浅色主题可切换并持久化。
-- **日常使用**：启动自动加载已保存接入点、保存并连接、凭据直接重连；按需申请系统 VPN 授权。
-- **内网工作台**：分页读取网关发布服务（每页 32 条）并搜索、开关；收藏与最近使用的网站、临时地址访问、打开前检查浏览器接管范围。
-- **共同资料格式**：Android 和桌面由同一 Go 资料库保存网站、多个常用点置顶和本机最近记录；Android 自动迁移旧网站文件和单置顶，原文件保留备份。核心未就绪只读预览，失败可重试。尚未提供跨设备同步，凭据与本机授权不随资料迁移。
-- **业务失败详情**：Android 连接页可查看最近三条内网失败，以及 DNS/连接阶段、出口尝试和处理建议；切换出口后成功单独展示。记录仅在内存保留，容量不足时优先保留受管访问，复制与导出默认去除目标地址。不会推断 HTTP 状态、登录结果或访问所属应用；真实 TUN 与设备体验仍待验收。
-- **接管范围**：全部应用或仅选择的应用（共享 UID 一起生效，工作资料单独配置）；IPv4 + 映射 DNS，公网 UDP 与 IPv6 不支持。
-- **局域网分享（主机 + 接收端）**：手机可作主机把已登录网关分享给同网段设备（v1 口令 + DNS-SD 发布 + v2 邀请码配对与设备撤销），也可作接收端发现/配对/导入口令加入别人的分享；分享资源进入 VpnService 捕获与映射 DNS，范围严格跟随分享方授权，`lan_relay` 接入点不能再被分享。
-- **安全**：密码/TOTP/会话默认只在 Service 内存，可分别显式选择设备密钥加密；跨 Service 恢复需显式勾选恢复意图；诊断最多 200 条且可显式导出，不含秘密。
-- 细节、边界与验证状态见 **[android/README.md](android/README.md)**。
-
-> [!WARNING] 协议支持与测试状态
-> 代码保留了上游对**深信服 aTrust 零信任网关**的完整支持，但本分支的迭代与实机验证集中在 **EasyConnect 网关**、抓包接管与 TUN 模式；**aTrust 未做实机回归**。Android 的局域网分享（主机与接收端）代码已落地并有部分真机记录，但**发布验收未通过**：Android 10/16、4/16 KiB 页大小、外部签名与干净来源收据、Android → Windows 接收端仍未验证，详见 [android/README.md](android/README.md)。
-
----
-
-## 软件功能界面展示
-
-### 1. 多接入点管理主界面
-一个窗口统一管理多网关，实时展示连接状态、延迟与独立代理端口：
-![多接入点管理](docs/assets/screenshot.png)
-
-### 2. 顶栏接管模式快速切换
-直观的顶栏胶囊下拉菜单，可在各平台支持的接管方式间就地切换：
-![接管模式切换](docs/assets/screenshot-capture-menu.png)
-
-### 3. 本机软件接管（进程级定向分流）
-将特定工具关联至指定网关，免配代理直接互通：
-![本机软件接管](docs/assets/screenshot-localapps.png)
-
-### 4. 网关资源与私有网段
-直观呈现下发的网段资源并支持一键连通性测试：
-![网关资源列表](docs/assets/screenshot-resources.png)
-
----
-
-## 相关文档索引
-
-用户文档：
-
-- Windows 快速入门：[WINDOWS-QUICKSTART.md](docs/WINDOWS-QUICKSTART.md)
-- Linux 快速入门：[LINUX-QUICKSTART.md](docs/LINUX-QUICKSTART.md)
-- macOS 快速入门：[MACOS-QUICKSTART.md](docs/MACOS-QUICKSTART.md)
-- Android 构建与使用：[android/README.md](android/README.md)
-
-开发与实现：
-
-- 开发/测试/打包手册：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
-- AI agent 协作约定（构建、门禁、禁忌、发版）：[AGENTS.md](AGENTS.md)
-- 文档总索引、协议基线与平台能力矩阵：[docs/README.md](docs/README.md)
-- 进程模型与模块边界：[docs/design/architecture.md](docs/design/architecture.md)
-- 接管方式、路由与 DNS 归属：[docs/design/networking.md](docs/design/networking.md)
-- 退出顺序、事务日志与硬杀矩阵：[docs/design/recovery.md](docs/design/recovery.md)
-- Windows 底层技术实现：[docs/WINDOWS-IMPLEMENTATION.md](docs/WINDOWS-IMPLEMENTATION.md)
-- 局域网分享（协议、生命周期、严格出口边界）：[docs/design/lan-relay-sharing-implementation-2026-11-24.md](docs/design/lan-relay-sharing-implementation-2026-11-24.md)
-- 局域网分享自动发现（DNS-SD、缓存上限、实测记录）：[docs/design/lan-relay-discovery-2026-11-24.md](docs/design/lan-relay-discovery-2026-11-24.md)
-- 还差什么（代码可判定 / 必须实机）：[docs/roadmap.md](docs/roadmap.md)
-- 旧文档勘误：[docs/review/errata.md](docs/review/errata.md)
-
----
-
-## 本地构建
-
-所有命令都在仓库根目录执行，构建输入统一锁在 [`packaging/build-inputs.json`](packaging/build-inputs.json)
-（Go、内核提交、JDK/SDK/Gradle 等）。`scripts/buildtool` 会校验 Go 版本、内核 gitlink、
-`protogen` 一致性和 capture DNS 别名契约；不匹配就直接失败，不会"自动降级"。
+所有构建都要求内核子模块就位，并使用 [`packaging/build-inputs.json`](packaging/build-inputs.json) 指定的**精确 Go 版本**（当前 `1.27.4`，`go env GOVERSION` 需逐字匹配）：
 
 ```bash
 git submodule update --init --recursive
-# 默认 go 与锁不一致时显式指定，例如 GO=/absolute/path/to/go1.27.4/bin/go
-
-# 桌面开发构建（本机平台）：输出 build/debug/ 与 core/ 配套组件
-bash scripts/build.sh -development          # Windows: ./scripts/build.ps1 -development
-
-# 桌面发行包
-bash scripts/package-linux.sh               # → build/connect-hub-linux-amd64(.tar.gz)
-bash scripts/package-windows.sh             # → build/connect-hub-windows-amd64.zip（+NSIS 出 Setup.exe）
-bash scripts/package-mac.sh                 # → Connect Hub.app / .tar.gz / .dmg
-
-# Android（需要 JDK 17 + SDK platform 36 + build-tools 36.0.0）
-export JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk
-./scripts/android.sh check
-./scripts/android.sh build                  # debug APK + 原生收据
-./scripts/android.sh test --variant all     # 两种候选 + 本地测试 + lint
+# 若系统默认 go 版本或发行版定制后缀不符，指定官方工具链路径：
+export GO=/path/to/go1.27.4/bin/go   # Windows PowerShell: $env:GO = "C:\path\to\go1.27.4\bin\go.exe"
 ```
 
-细节见 [DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+### 方式一：prod 自用正式构建（默认推荐）
 
----
+个人自用或正常分发**统一使用 `prod` 模式**：正式编译参数、干净源码门禁、`build-manifest.json` 记录 `development: false`，所有组件都不嵌入桌面运行许可，启动后无需账号登录、设备审批或许可检查，更新检查走本项目的 GitHub Releases。
 
-## 开源协议
+直接编译主程序与配套核心组件（输出到 `build/prod/`）：
 
-本项目遵循 [AGPL-3.0 License](LICENSE) 协议。
+```bash
+# Windows（PowerShell 7）
+./scripts/build.ps1 -prod
+
+# Linux / macOS（Bash）
+bash scripts/build.sh -prod
+./build/prod/connect-hub
+```
+
+打出完整分发包（便携包 / DMG / 安装包，默认就是 `prod` 自用模式）：
+
+```bash
+bash scripts/package-windows.sh             # → build/connect-hub-windows-amd64.zip（配合 NSIS 出 Setup.exe）
+bash scripts/package-linux.sh               # → build/connect-hub-linux-amd64(.tar.gz)
+GOARCH=arm64 bash scripts/package-mac.sh    # → build/connect-hub-macos-arm64/Connect Hub.app、.tar.gz、.dmg
+```
+
+`prod` 模式要求产品和内核子模块工作树干净（有未提交改动请先提交，或用下面的调试构建）；打包脚本还会核验所有组件都不携带许可门禁、Worker 自检符合自用契约。Linux 下若本机曾安装过旧的授权版提权助手，请在界面中重新点一次「安装 / 更新辅助服务」换成配套的无许可助手。
+
+> 注意：仓库根目录没有 `main` 包，不要用 `go run .`。
+
+### 方式二：development 本地调试构建
+
+代码还没提交、只想在本地快速编一版调试时使用 `-development`：
+
+```bash
+./scripts/build.ps1 -development           # Windows，输出 build/debug/
+bash scripts/build.sh -development         # Linux / macOS，输出 build/debug/
+```
+
+`-development` 允许带未提交改动，会在 `build-manifest.json` 中记录 `development: true`，默认也不嵌入许可配置（显式传 `-desktop-license-config` 可用于调试授权流程）。打包脚本对应的模式是 `EASYCONNECT_BUILD_MODE=development`（或旧变量 `EASYCONNECT_DEVELOPMENT_BUILD=1`）。调试构建不建议作为正式发布包分发。
+
+### 方式三：licensed 渠道授权发行（可选）
+
+仓库保留了原有的渠道授权能力（账号登录、设备审批、运行许可与签名更新清单）。只有**显式选择 `licensed` 模式**或显式传入 `-desktop-license-config`（在非 `-prod`、非 `-development` 构建下）才会嵌入授权配置并启用这些限制：
+
+```bash
+EASYCONNECT_BUILD_MODE=licensed bash scripts/package-linux.sh
+# 自定义授权配置：
+EASYCONNECT_DESKTOP_LICENSE_CONFIG=/path/to/license.json bash scripts/package-linux.sh
+```
+
+仓库内的 [`packaging/desktop-license/hub-license.json`](packaging/desktop-license/hub-license.json) 仅作为 `licensed` 模式的默认授权配置保留，字段说明见 [`packaging/desktop-license/README.md`](packaging/desktop-license/README.md)。GitHub Actions（`build.yml`）默认以 `prod` 自用模式打包并只发布 GitHub Release；只有手动触发并勾选 `publish_r2` 时才会额外上传自建 R2 渠道。
+
+### Android 构建
+
+Android 端与桌面共用 `internal/` 的 Go 核心，使用 Kotlin + Compose 原生界面，需要 JDK 17、Android SDK platform 36 / build-tools 36.0.0：
+
+```bash
+export JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk
+export GO=/path/to/go1.27.4/bin/go
+./scripts/android.sh check          # 校验 JDK / SDK / Go 与内核提交
+./scripts/android.sh build          # 生成 debug APK 并输出原生构建收据
+```
+
+默认 debug 构建也不启用 release 的自动签名清单更新检查。签名 release APK、外部签名环境变量与 CI Secrets 配置见 [Android 构建与使用说明](android/README.md#github-actions-签名)。
+
+## 安装使用手册
+
+- [Windows 快速入门](docs/WINDOWS-QUICKSTART.md)（也作为 Windows 发行包内的 `README.md`）
+- [Linux 快速入门](docs/LINUX-QUICKSTART.md)（也作为 Linux 发行包内的 `README.md`）
+- [macOS 快速入门](docs/MACOS-QUICKSTART.md)
+- [Android 构建与使用说明](android/README.md)
+
+## 文档索引
+
+**使用与政策**
+- [备份与同步说明](docs/BACKUP-SYNC.md)：WebDAV 加密信封、合并规则与恢复流程
+- [隐私与联网行为](docs/PRIVACY.md)：本地存储数据、授权/更新/分享/备份各自的网络请求
+- [安全策略](SECURITY.md)：漏洞私下报告方式与安全信任边界
+- [贡献指南](CONTRIBUTING.md) 与 [第三方组件及许可证](docs/THIRD_PARTY.md)
+- [版本发布说明](docs/releases/) 与 [未完成事项（roadmap）](docs/roadmap.md)
+
+**开发与架构**
+- [开发手册](docs/DEVELOPMENT.md)：工具链、调试、测试矩阵、打包与 CI/CD 细节
+- [文档总索引与能力矩阵](docs/README.md)
+- 设计文档：
+  - [架构与模块边界](docs/design/architecture.md)
+  - [网络接管、路由与 DNS](docs/design/networking.md)
+  - [生命周期、事务日志与崩溃恢复](docs/design/recovery.md)
+  - [TCP 传输选择与吞吐边界](docs/design/tcp-transport.md)
+  - [局域网分享与自动发现](docs/design/lan-relay-sharing.md)
+  - [桌面与 Android 差异对照](docs/design/platform-differences.md)
+  - [Windows 残留清理与维护](docs/design/maintenance.md)
+  - [Windows 底层实现说明](docs/WINDOWS-IMPLEMENTATION.md)
+- [AGENTS.md](AGENTS.md)：面向 AI 编码助手的协作与门禁约定
+
+## 参与贡献与本地验证
+
+欢迎提交 Issue、实机验证反馈或 PR。提交前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+提交代码时的基础检查（要求与 CI 一致）：
+
+```bash
+export GOWORK=off
+go build ./... && go vet ./...
+go test -mod=readonly ./...
+go -C third_party/zju-connect test -mod=readonly ./...
+
+# 格式与协议生成一致性检查
+gofmt -l $(git ls-files '*.go' | grep -v '^third_party/')   # 必须无输出
+go run ./internal/workeripc/cmd/protogen -check \
+  -src third_party/zju-connect/internal/desktop/protocol.go -out ./internal/workeripc/protocol.go
+```
+
+注意不要为了让检查通过而放宽 `scripts/buildtool` 的版本、内核提交或协议一致性门禁；内核改动需要先推到对应 fork 再更新 `packaging/build-inputs.json` 与 gitlink（详见 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)）。
+
+## 隐私、安全与网络合规提醒
+
+- **本地数据**：接入点配置与日志保存在本机数据目录（默认 `os.UserConfigDir()/connect-hub`，可用 `CONNECT_HUB_HOME` 覆盖）。密码、TOTP 等凭据默认存系统凭据库（Android 默认内存，显式开启后经 Keystore 加密）。日志可能包含网关地址或内网目标，反馈问题时请先脱敏。
+- **主动联网行为**：应用只连接你配置的 VPN 网关，以及功能所需的服务（显式 `licensed` 模式嵌入发行配置的包会连发行授权与签名更新服务；默认的 prod 自用包与开发构建按设置查询 GitHub Releases / 镜像；开启备份时连你配置的 WebDAV）。完整的联网数据流向见 [隐私与联网行为](docs/PRIVACY.md)。
+- **漏洞报告**：请不要在公开 Issue 中粘贴密码、token、私钥、完整分享口令或未脱敏日志，按 [SECURITY.md](SECURITY.md) 通过 GitHub 私密漏洞报告渠道提交。
+- **使用合规**：VPN 登录权限由你的网关账号决定，开源许可证不授予任何第三方网关资源的访问权。启用「局域网分享」会把你的接入权限扩展给同网段其他设备，启用前请确认所在组织的网络和数据安全规定允许。
+
+## 开源协议与命名说明
+
+本仓库源码以 [GNU AGPL v3](LICENSE) 授权；EasyConnect/aTrust 内核来自 `third_party/zju-connect` 子模块（上游 `github.com/mythologyli/zju-connect`，同样为 AGPL v3），其中补丁版 uTLS 为 BSD 3-Clause 许可证。Windows 包内的 Wintun 驱动有其自身的再分发许可条款，完整清单见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) 与发行包内 `LICENSES/` 目录。
+
+AGPL-3.0 保障你对源码的使用、研究、修改与再分发权利，它与发行渠道自行提供的账号审批、运行许可或 VPN 网关授权是两回事。项目不限制你依据 AGPL 使用和修改已公开的源码。
+
+仓库中几类名称的由来与对应关系：
+
+| 名称 | 值 | 说明 |
+|---|---|---|
+| 产品名 | Connect Hub（原 aTrustHub） | 当前界面与文档使用的产品名；部分兼容标识（如旧计划任务名 `aTrustHubTUN`、User-Agent `aTrustHub/...`）为保持兼容仍保留旧名 |
+| GitHub 仓库 | `ehZyiL/aTrustHub` | 代码托管地址（原仓库改名后保留的路径） |
+| Go 模块路径 | `github.com/ehzyil/connect-hub` | `go.mod` 中的模块名（全小写） |
+| Android 应用 ID | `io.github.ehzyil.connecthub` | Android `applicationId` 与 Kotlin 包名 |
+| 内核子模块 | `third_party/zju-connect` | 指向 `github.com/ehZyiL/zju-connect` 的固定提交 |
+
+EasyConnect、aTrust、Windows、Android、macOS 和 Linux 等商标均归各自权利人所有。

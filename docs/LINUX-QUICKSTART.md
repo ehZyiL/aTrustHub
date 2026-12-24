@@ -1,189 +1,126 @@
-# Connect Hub · Linux 用户快速入门手册
+# Connect Hub Linux 快速入门
 
-欢迎使用 **Connect Hub**！本手册介绍 Linux 平台下的解压部署、桌面环境集成、特权辅助服务配置以及网络接管模式的使用方法。
+本文介绍 Connect Hub 在 Linux 上的部署、托盘依赖、特权助手安装、网络接管与常见问题排查。Connect Hub 是独立的第三方客户端，不代表 EasyConnect、aTrust 或其他网关厂商的官方支持。
 
----
+> 本文件在打包时会被复制为发行包根目录的 `README.md`，内容保持自包含。
 
-## 1. 运行环境与依赖要求
+## 1. 系统与桌面依赖
 
-Connect Hub 支持主流 x86_64 Linux 发行版（如 Ubuntu 22.04+、Fedora 38+、Debian 12+、Arch Linux 等）。
+支持主流 x86_64 发行版（如 Ubuntu 22.04+、Debian 12+、Fedora 38+、Arch Linux 等），系统需具备：
 
-### 1.1 系统托盘依赖（推荐安装）
-客户端退出窗口时默认隐藏到系统托盘并在后台保持连接。托盘功能基于 `libayatana-appindicator3`：
+- 图形桌面环境（X11 或 XWayland）及 GTK/WebKit 运行环境（MyGo 窗口依赖）。
+- **托盘图标支持（可选但建议安装）**：客户端默认在关闭窗口时隐藏到托盘，托盘基于 `libayatana-appindicator3`：
+  - Ubuntu / Debian：`sudo apt install libayatana-appindicator3-1`
+  - Fedora / RHEL：`sudo dnf install libayatana-appindicator-gtk3`
+  - Arch Linux：`sudo pacman -S libayatana-appindicator`
+  - GNOME 桌面默认不显示第三方托盘图标，如需托盘可安装并启用「AppIndicator and KStatusNotifierItem Support」扩展。检测不到托盘时，关闭窗口的行为按当前设置执行。
+- **单点登录（可选）**：aTrust 的 SSO / CAS / IDaaS 浏览器认证需要系统 `PATH` 中能找到 Chrome、Chromium、Edge 或 Brave。
 
-- **Fedora / RHEL**：
-  ```bash
-  sudo dnf install libayatana-appindicator-gtk3
-  ```
-- **Ubuntu / Debian**：
-  ```bash
-  sudo apt install libayatana-appindicator3-1
-  ```
-- **Arch Linux**：
-  ```bash
-  sudo pacman -S libayatana-appindicator
-  ```
+## 2. 解压与启动
 
-> [!TIP]
-> **GNOME 桌面环境特别说明**：GNOME 默认不显示第三方托盘图标。建议在应用商店或通过包管理器安装并启用 **AppIndicator and KStatusNotifierItem Support** 扩展。若系统未安装托盘支持，程序在关闭窗口时会自动安全退出，杜绝隐式后台残留。
-
----
-
-## 2. 解压与桌面启动
-
-### 2.1 解压便携包
-将下载的发布包解压至当前用户的本地目录（例如 `~/apps/connect-hub`）：
+下载或自行构建后，把 `.tar.gz` 完整解压到本地目录（如 `~/apps/`）：
 
 ```bash
 tar -zxvf connect-hub-linux-amd64.tar.gz
 cd connect-hub-linux-amd64
 ```
 
-包内目录结构如下：
+包内主要文件：
+
 ```text
 connect-hub-linux-amd64/
-├── connect-hub                # 主程序（普通权限运行）
-├── start.sh                   # 启动包装脚本（支持单实例唤醒）
-├── install-desktop-entry.sh   # 桌面图标与菜单注册脚本
+├── connect-hub                  # 主程序（以当前用户运行）
+├── start.sh                     # 启动包装脚本（带单实例唤醒）
+├── install-desktop-entry.sh     # 注册桌面菜单图标脚本
 ├── core/
-│   ├── connect-hub-worker     # VPN 协议引擎 (IPC v8)
-│   ├── connect-hub-capture    # 提权助手 (IPC v11；安装后位于 /usr/local/libexec/)
-│   └── connect-hub-relay      # 局域网分享/导入/DNS-SD 边车 (relay-process-v3)
-├── connect-hub-capture@.service / connect-hub-capture@.socket   # 服务与按需启动的套接字单元
-├── install-capture-helper.sh / uninstall-capture-helper.sh
-├── test-worker.sh             # 打包时自检 Worker 的脚本，可手动复跑
-├── share/icons/hicolor/       # 各尺寸高清应用图标
-├── resources/                 # 运行时静态资源
-├── LICENSES/                  # 开源协议清单
-├── COMPONENTS.txt / SHA256SUMS / build-manifest.json
-└── README.md                  # 本手册
+│   ├── connect-hub-worker       # EasyConnect 引擎（Worker IPC v8）
+│   ├── connect-hub-capture      # 提权网络助手（助手协议 v11）
+│   └── connect-hub-relay        # 分享 / 导入 / DNS-SD 边车（relay-process-v3）
+├── connect-hub-capture@.service / connect-hub-capture@.socket  # systemd 按需激活单元
+├── install-capture-helper.sh / uninstall-capture-helper.sh     # 助手安装/卸载脚本
+├── LICENSES/                    # 开源许可证文本
+├── COMPONENTS.txt / SHA256SUMS / build-manifest.json           # 组件与校验清单
+└── README.md                    # 本手册
 ```
 
-三个 `core/` 组件都**按需启动**。Linux 抓包助手由安装后的 `connect-hub-capture@<uid>.socket` 按需激活。请使用同包配套组件，协议版本不匹配时客户端会提示拒绝连接。
+- **启动**：双击桌面图标，或在目录下运行 `./start.sh`。若程序已在后台运行，再次运行 `./start.sh` 会唤醒已有窗口而不是启动第二个实例。
+- **安装菜单图标**：运行 `./install-desktop-entry.sh`，会把 `.desktop` 和图标写入用户私有目录 `~/.local/share/applications/`（不需要 root）；移除用 `./install-desktop-entry.sh --remove`。
+- **升级前请退出旧实例**：从托盘菜单「退出」旧版本再启动新包，否则新包启动请求会被旧进程接管。
 
-### 2.2 安装桌面图标（无需 root 权限）
-运行随包附带的安装脚本，将图标与 `.desktop` 启动器写入用户私有目录（`~/.local/share/applications/`）：
+若双击后没有窗口，先看 `~/.config/connect-hub/stderr.log` 和 `app.log`（桌面版把进程输出重定向到了日志文件）。历史版本曾在 GVFS 元数据服务无响应时因 GTK 图标加载阻塞窗口，当前版本在窗口初始化期间使用 GIO 本地文件后端（若用户显式设置了 `GIO_USE_VFS` 则保留用户设置）。
 
-```bash
-./install-desktop-entry.sh
-```
+### 自用包与授权助手匹配
 
-安装完成后，即可在系统的“应用程序菜单”或“活动视图”中通过应用图标搜索并启动 **Connect Hub**。如需从菜单注销，执行 `./install-desktop-entry.sh --remove` 即可。
+- GitHub Releases 上的正式包以及默认 `scripts/package-linux.sh` 打出的包都是 `prod` 自用模式：不嵌入运行许可，无需发行账号登录；`scripts/build.sh -development` 的本地调试包同样不带运行许可。
+- **注意**：Linux 应用接管使用系统级助手 `/usr/local/libexec/connect-hub-capture`，主程序与系统助手必须许可模式一致（都无许可，或都有许可）。如果本机以前安装过旧的授权版助手，请按 §3 用当前包重装一次「安装 / 更新辅助服务」，否则会提示许可要求不一致并停止自动重试。
 
-### 2.3 终端直接启动
-在终端执行：
-```bash
-./start.sh
-```
-> **单实例唤醒支持**：若程序已在后台运行但主窗口被隐藏，再次执行 `./start.sh` 会自动唤起并置顶已有窗口，避免重复启动。
+## 3. 特权助手与应用接管
 
-更换版本时请先从托盘正常退出旧实例，再打开新包；否则启动请求会交给旧程序。
-若一直没有窗口，先查看 `~/.config/connect-hub/stderr.log`（自定义数据目录则看该目录）。
-旧版遇到失效的 GVFS 元数据服务时，GTK 图标加载会连续等待约 100 秒；本次修复在窗口初始化期间
-默认使用 GIO 本地文件后端，随后恢复环境，避免影响外部浏览器。显式设置的 `GIO_USE_VFS` 仍会保留。
-实现见 `internal/desktop/runtime_environment.go`；开发验收方法见仓库 `docs/DEVELOPMENT.md` §9.5。
+应用接管（资源网段 + 内网域名 DNS）需要 root 权限操作 TUN 网卡、策略路由和 cgroup 流量标记；主界面和普通代理始终以普通用户运行。
 
----
+1. 在界面中进入「本机软件」或「设置 → 网络与接管」，找到「Linux 软件接管助手」。
+2. 点击「安装 / 更新辅助服务」，在 PolicyKit 弹窗中输入管理员密码。
+   - 若当前终端环境没有 PolicyKit 认证代理，可在解压目录手动执行 `sudo ./install-capture-helper.sh`；彻底移除用 `sudo ./uninstall-capture-helper.sh`。
+3. 助手生命周期由 `connect-hub-capture@<uid>.socket` 管理：
+   - 开机/启用时只运行 socket 监听单元，**不常驻 root 进程**；主程序首次连接时由 systemd 拉起 `/usr/local/libexec/connect-hub-capture`。
+   - 停止使用约 25 秒后助手自行退出，退出时由 `ExecStopPost` 调用 `--recover` 回收网络规则。因此查看 `systemctl status connect-hub-capture@$(id -u).service` 看到 `inactive (dead)` 在空闲时属于正常状态。
+   - 空闲超时可由环境变量 `CONNECT_HUB_CAPTURE_IDLE_EXIT`（Go duration 格式，如 `30s`）调整；设为 `0`、留空或非法值会关闭自动退出。
+   - 卸载或异常强杀助手后，如需手动回收网络规则，可执行 `sudo /usr/local/libexec/connect-hub-capture --uid=$(id -u) --recover`。
 
-## 3. 辅助服务与特权安装
+## 4. 接管模式说明
 
-Connect Hub 遵循**最小权限原则**：
-- **主界面与基础代理**：全程以**当前登录用户权限**运行。
-- **应用接管（整机内网资源或单项软件）**：需要特权助手管理 TUN 设备、`ip rule` / `ip route` 路由表及 cgroup 流量标记。
+Linux 不提供「系统代理」托管（系统内没有统一、可靠的免提权系统代理接口），提供两档互斥模式：
 
-### 安装 / 更新辅助服务
-1. 打开 Connect Hub 主界面，进入 **「本机软件」**，查看 **「Linux 软件接管助手」**。
-2. 界面会提示「辅助服务未安装」或「检测到新版本辅助服务（需要协议 v11）」。
-3. 点击 **「安装 / 更新辅助服务」**，系统将弹出 PolicyKit 认证对话框，输入管理员密码完成配置。
-4. 安装后由 `connect-hub-capture@<uid>.socket` 持有生命周期：开机只启动这个监听单元，**没有常驻的 root 进程**；主程序第一次连接时 systemd 才拉起 `connect-hub-capture@<uid>.service`（二进制在 `/usr/local/libexec/connect-hub-capture`），主程序停止使用约 25 秒后助手自行退出，网络规则由 `ExecStopPost` 调用 `--recover` 回收。
-   - 空闲窗口可用 `CONNECT_HUB_CAPTURE_IDLE_EXIT`（systemd `Environment=` 或环境变量，Go duration 语法）调整；设为 `0` 或留空表示不自动退出，非法值同样按关闭处理。
-   - 前台手动运行 `sudo /usr/local/libexec/connect-hub-capture --uid=<uid>` 时会一直驻留，直到收到 SIGINT/SIGTERM。
+| 模式 | 工作机制 | 适用场景 |
+|---|---|---|
+| **不使用** | 仅监听本机 SOCKS5/HTTP 端口：每个接入点独立端口，另有统一入口（默认 `127.0.0.1:1080`） | 给终端工具、数据库客户端、浏览器代理插件手动填 `127.0.0.1:端口` |
+| **应用接管** | 原生 TUN + `ip rule`/`ip route` 策略路由（经专用 systemd-resolved 分域 DNS 与 `ip rule` 配置，不改 `/etc/resolv.conf`）+ cgroup 流量标记 | 内网 IP 与私有域名透明访问，或对「本机软件」中的特定程序做进程级分流 |
 
-> 没有认证窗口的终端环境（或 PolicyKit 不可用）时，在解压目录手动执行：
-> `sudo ./install-capture-helper.sh`；要彻底移除则 `sudo ./uninstall-capture-helper.sh`。重装包后用 `systemctl status connect-hub-capture@$(id -u).socket` 确认监听单元状态；`systemctl status connect-hub-capture@$(id -u).service` 在空闲时显示 `inactive (dead)` 是正常的。
+其他说明：
+- 应用接管只注入内网资源网段，不接管默认路由 `0.0.0.0/0`。
+- 开启「启动后自动恢复应用接管」后，由 systemd socket 在后台按需拉起助手，无需每次手动输密码（Linux 特有；前提是助手已安装）。
+- 多个网关声明同一目标时，优先采用在线且加入统一入口的网关当前声明；冲突时可在策略设置中指定网关。
 
----
+## 5. 接入点、内网服务与日志
 
-## 4. 接入点管理与认证
+### 5.1 接入点与认证
 
-正式安装包首次启动时，点「在浏览器中登录」申请设备。自动审批启用且有名额时直接进入，人工审批时在桌面等待即可。换机时用「管理我的设备」解绑旧机，再在新机点「检查授权」。日常续期在后台完成，网关登录和安装系统接管助手仍按以下步骤进行。
+支持同时添加并连接多个网关（EasyConnect 与 aTrust；aTrust 协议来自上游，尚未在本分支做完整实机回归，当前实测以 EasyConnect 为主）：
 
-常用网关可在卡片上点击「置顶」，支持多个接入点。置顶点即使离线仍显示在常用入口，点击「连接」即可开始登录；
-「取消置顶」只改变展示。资料保存失败会显示重试入口，原有连接操作仍可使用。新增体验目前已通过视图测试，实机待验。
+- 添加与编辑：在左侧点击「添加接入点」，填写名称、协议与服务器地址（如 `vpn.example.com:443`）。编辑离线接入点后保持离线；在线接入点修改连接参数会触发重连，期间手动断开可取消重连。
+- 置顶：接入点卡片支持多个「置顶」，离线仍保留快捷连接入口。置顶保存在数据目录的 `user-library.json`。
+- 认证：EasyConnect 用账号密码登录，按网关要求处理图形验证码（可点击图片刷新）、短信或动态口令；aTrust 支持密码/TOTP、企业微信扫码确认或基于本地 Chromium 系浏览器的 SSO / CAS / IDaaS。
+- 证书异常：EasyConnect 网关证书异常时，点「查看网关证书」读取 SHA-256 指纹，经可信渠道核实后再手动信任。
+- 重连与恢复：会话检测超时保留「在线」并提示暂时无法确认；意外断开后卡片显示原因，启用自动重连时按退避策略重试，可立即重连或取消。
 
-首页「常用网站」将收藏与最近网站一起展示，最多 8 项，不提供筛选；「查看全部内网服务」进入网站管理与网关服务。
+### 5.2 内网服务与常用网站
 
-日志统一在「设置 → 日志」，主导航不再单列访问日志。选择「访问」可按成功/失败筛选并查看路由详情；「TUN／接管」显示启动、恢复、清理及旧助手诊断。「全部」按时间混合展示，「运行」查看登录、浏览器等运行消息。每页最多 60 条，可翻页；复制/清空涵盖筛选后的所有缓存页。窗口显示本次运行的缓存（最多 600 条），清空不删除 `app.log` 等文件；历史文件从设置的「关于 → 打开数据目录」查找。
-同一网址的不同保存记录各自显示并独立打开、收藏或编辑。点击行右侧下拉箭头打开管理菜单：已保存网站提供收藏／取消收藏、编辑与删除，删除需确认；最近访问的网站可收藏或编辑保存。打开方式过长时可滚动选择。
-「内网服务」只保留「收藏与最近使用」「网关发布」两个内容区，共用搜索框与「全部／收藏／最近／已启用」筛选。收藏、最近仅显示对应网站；已启用保留个人网站，只过滤停用的发布服务。网关服务直接按接入点分组，保留单项及整组启停、详情和 TCP 检查；网站、服务各按 32 条分页。搜索不发起连接或检查。
-首次使用会从原浏览器项目提取合法网址，保留项目本身。打开时可选原项目或普通代理浏览器；项目地址变化后需核对或重新关联。
-最近记录只表示浏览器成功启动，清空最近不会删除收藏；取消收藏仍保留网站，删除网站也不会删除本机项目。
+- 「内网服务」分为「收藏与最近使用」「网关发布」两个区，共用搜索框和「全部 / 收藏 / 最近 / 已启用」筛选。网关发布的服务按接入点分组，支持单项/整组启停、详情与 TCP 检查。
+- 首页「常用网站」展示收藏和最近网站（最多 8 项），完整列表在「内网服务」中管理。浏览器成功启动后才计入「最近」；收藏、取消收藏、删除网站和清空最近互不影响。原浏览器项目的网址会迁入收藏，原项目仍保留为可选启动方式。
 
-Connect Hub 支持同时登录多个不同单位的网关，代码层面支持深信服 **aTrust** 与 **EasyConnect** 两种网关协议（*注：aTrust 继承自上游代码，本分支 Fork 以后未做实机测试与验证，当前实测完全基于 EasyConnect*）：
+### 5.3 日志
 
-1. **添加接入点**：点击左侧导航栏的 **「添加接入点」**，输入网关地址及协议类型。
-   编辑离线接入点后仍保持离线。在线接入点的连接参数变化后会重新连接，期间手动断开会取消本次重连。
-2. **认证方式**：
-   - **EasyConnect**：填写账号密码。网关要求短信、动态口令或图形验证码时，连接过程会弹窗；图形验证码看不清时点击图片即可刷新。
-   - **aTrust**：账号密码可选登录域与 TOTP。企业微信认证提供扫码与客户端确认入口。
-   - **aTrust 单点登录（SSO / CAS）**：从 `PATH` 查找 Chrome、Chromium、Edge 或 Brave，使用独立浏览器配置完成认证，客户端用返回的授权码建立会话。
-3. **网关证书安全提示**：EasyConnect 提示证书异常时，点 **「查看网关证书」** 读取指纹，核实后手动信任。
+入口在「设置 → 日志」，按全部、访问、运行、TUN／接管分类查看。窗口只保留本次运行的内存缓存（最多 600 条，分页显示），清空只清缓存，不删除 `~/.config/connect-hub/app.log`。
 
-**连接状态**。登录中可以取消，手动断开后回到「未登录」。会话检测超时会保留「在线」，并提示「暂时无法确认会话」。接入点意外断开后，首页卡片会显示原因。启用「连接断开时自动重连」且故障允许重试时，卡片显示「等待重连」，可以立即重连或取消。自动登录失败后，恢复网络再点「登录」。
+## 6. 局域网分享与自动发现
 
----
+开启某接入点的「局域网分享」后，本机会把该接入点授权范围内的 TCP 资源转发给同网段设备，公网流量仍走接收端本地网络。**启用前请确认组织规则允许此类转发。** 只有显式以 `licensed` 模式打包的授权包才要求分享双方完成发行许可握手；默认的 prod 自用包与开发构建不使用发行许可门槛。
 
-## 5. Linux 接管模式说明（支持「不使用」与「应用接管」）
+- 同事可在发现列表中找到主机后使用 8 位限时邀请码配对（支持逐台设备撤销），或粘贴完整分享口令加入。完整口令含令牌与证书指纹，请私下传递。
+- **防火墙**：Linux 发行版防火墙差异较大（firewalld / ufw / nftables），程序不会自动修改防火墙。同事连不上时，请放行当前分享 TCP 端口并限制来源网段；用 `ss -ltnp | grep <端口>` 确认监听状态。
+- **自动发现**：需要 5353/UDP 双向可达且双方同网段；不开自动发现也可以直接用口令加入。
+- **暂停与关闭**：暂停保留已配对设备并使当前邀请码失效；关闭共享删除分享身份，使所有旧口令和设备授权失效。
 
-受限于 Linux 桌面环境多样性与权限模型，Connect Hub 在 Linux 平台**不提供系统代理托管功能**（`supportsSystemProxy() = false`，下拉菜单中不展示「系统代理」选项）。
+## 7. 常见问题
 
-顶栏接管胶囊下拉菜单（以及「设置」→「网络与接管」）提供两种接入模式：
+**Q1：「关于」页的使用说明、更新和许可证？**
+「使用说明」在配置了在线文档地址时优先打开在线文档，否则打开安装目录旁的 `README.md`；「查看许可证」打开随包 `LICENSE` 或 `LICENSES/` 目录。默认 prod 自用包与开发构建检查 GitHub Releases 更新；显式 `licensed` 模式嵌入发行配置的构建查询发行服务签名清单，下载校验安装包后由用户解压覆盖（升级后若系统助手也更新了，需重跑一次 `install-capture-helper.sh`）。
 
-| 模式 | 运行机制 | 适用场景与配置方法 |
-| :--- | :--- | :--- |
-| **「不使用」** | 纯本地 SOCKS5/HTTP 端口监听，程序完全不触碰系统网络栈与路由表 | 适合习惯手动配置代理的用户。终端工具（curl/Git）、数据库客户端（DBeaver/Navicat）或浏览器代理扩展（如 SwitchyOmega），手动将代理填为 `127.0.0.1:<统一入口或独立接入点端口>` 即可。 |
-| **「应用接管」** | 借助特权助手、Linux 原生 TUN 网卡与策略路由，实现内网私有网段与域名 DNS 的透明路由，并支持按软件 cgroup 进行精准流量标记管控 | 绝大多数内网办公推荐模式。无需为软件单独配置代理，整机可透明访问内网域名与 IP；也可在「本机软件」中添加并启动特定工具进行单独隔离管控。 |
+**Q2：退出后还有网络残留？**
+正常退出会按顺序停止接管并清理策略路由与 DNS 规则。若进程被强杀，Linux 助手在断开或空闲超时后自行退出并通过 `ExecStopPost` 执行 `--recover` 回收；若系统服务未被正确管理，可手动执行 `sudo systemctl stop 'connect-hub-capture@<uid>.service'` 或 `sudo /usr/local/libexec/connect-hub-capture --uid=$(id -u) --recover`。
 
-> [!NOTE] 提示
-> 如果你在 Linux 下需要类似全局代理的效果，推荐直接开启 **「应用接管」**（内网流量走网关，公网流量保持本地直连）；若只想让个别工具走代理，请选择 **「不使用」** 并手动配置该工具的代理设置。
+**Q3：提示 `build: Go must be ...` 或组件版本不匹配？**
+前者是编译器版本与 `packaging/build-inputs.json` 不一致（需使用官方锁定 Go 版本）；后者说明 `core/` 组件与主程序不是同一次构建，请换用完整构建或完整解压新包。
 
----
-
-自动分流遇到同等归属时，优先使用在线且加入统一入口的接入点的当前声明。多个在线接入点仍有冲突时，可为目标指定网关。
-
-## 6. 内存修剪与退出保护
-
-- **自动工作集修剪（Working Set Trim）**：当客户端退至托盘或最小化超过 30 秒且没有活跃网络传输时，系统会自动执行内存修剪，释放闲置堆内存至操作系统，空闲常驻内存降至极低水平。
-- **干净退出保证**：在托盘菜单点击 **「退出」** 时，程序会自动停止所有活动隧道、注销虚拟网卡、清除临时路由与规则，恢复系统原状。
-
----
-
-## 6.1 「关于」页：使用说明与更新入口
-
-「关于」页的「使用说明」优先打开产品声明的在线文档（打包配置里的 `docsUrl`），没有配置时打开
-安装目录旁的 `README.md`。带公司授权配置（`license.json`）的包里，「检查更新」查的是 cf-auth 的
-签名清单，「项目主页」换成同域名下的「历史版本」页（下载不需要登录）。Linux 没有静默升级：
-点升级会下载并校验安装包，再用归档管理器打开，由你解压覆盖；包里带了新的系统助手时还需要
-以 root 重跑一次 `install-capture-helper.sh`。
-
-## 7. 局域网分享与自动发现（可选）
-
-启用桌面产品授权的安装包将普通 SOCKS/HTTP 代理固定在 `127.0.0.1`。启动时会提示并迁移旧局域网监听地址，保留网关配置和端口。配置无法写入时，当次运行仍限定在本机。
-
-开启与加入分享分别需要对应权限。管理员开通后，在「设置 → 通用 → 桌面授权」点「检查授权」刷新。正式桌面授权包的分享双方都需要支持许可握手。
-
-在某个接入点上开启「局域网分享」后，本机会把**该接入点已授权的资源**转发给同网段同事；
-公网流量仍走同事自己的网络。分享由随包的 `core/connect-hub-relay` 承担，Hub 按需拉起、空闲后自行退出。
-同事可在发现列表选择主机，使用限时 8 位邀请码申请配对，由主机核对校验码与设备标识后批准；也可粘贴完整分享口令直接加入。完整口令含分享令牌和证书指纹，请私下传递。
-
-Linux 上的三点差异：
-
-1. **程序不会改防火墙**（firewalld / ufw / nftables 各不相同）。同事连不上时，只放行
-   **当前分享端口** 并限定来源网段；端口以面板显示为准，用 `ss -ltnp | grep <端口>` 确认监听。
-2. **自动发现需要 5353/UDP 双向可达**（查询出站、应答入站），且双方在同一网段。
-   发现是可选的：不开启也能靠口令加入。
-3. **暂停共享**保留已配对设备，当前邀请码失效。**关闭共享**会删除分享身份，并使已发口令和所有设备授权失效。保持共享开启时，重启应用或重登 VPN 仍可使用原口令。
-
-- 看到「分享主机拒绝了连接」，请确认主机应用仍在运行、共享开启，且面板上的端口和导入节点一致。
-- 看到「连接分享主机超时」，请检查双方是否在同一网段及主机防火墙规则。
-- 看到「分享会话已过期」，请先向主机确认共享或设备授权状态，再重新连接。访问资源时出现 `resource_denied`，表示目标不在该分享的授权范围内。
+**Q4：想要后台常驻连接怎么做？**
+程序设计为托盘后台运行，而不是无界面守护进程。保持主程序在托盘中运行即可维持会话；Linux 提权助手在连接期间由主程序保活，空闲退出不影响桌面使用。

@@ -26,8 +26,9 @@
 git submodule update --init --recursive          # 内核必须等于 kernel_commit
 export GO=/absolute/path/to/go1.27.4/bin/go      # 默认 go 不符时必须指定，见 §5
 
-bash scripts/build.sh -development               # 本机平台 → build/debug/（含 core/）
-bash scripts/build.sh -development -action check # 只跑门禁（版本/gitlink/契约/模块清单）
+bash scripts/build.sh -prod                       # 本机平台自用正式构建 → build/prod/（干净树，不嵌运行许可）
+bash scripts/build.sh -development               # 本机调试构建 → build/debug/（允许未提交改动，development=true）
+bash scripts/build.sh -prod -action check         # 只跑门禁（版本/gitlink/契约/模块清单）
 
 bash scripts/package-linux.sh                    # → build/connect-hub-linux-<arch>(.tar.gz)
 GOARCH=arm64 bash scripts/package-mac.sh         # → Connect Hub.app / .tar.gz / .dmg
@@ -39,8 +40,10 @@ EASYCONNECT_BUNDLE_PROFILE=test bash scripts/package-windows.sh   # 带抓包自
 ./scripts/android.sh test --variant all          # 两种候选 + 本地单测 + 两种 lint
 ```
 
-- 打包脚本拒绝脏树（构建门禁把**未跟踪文件**也算脏）。本地临时包用
-  `EASYCONNECT_DEVELOPMENT_BUILD=1`，产物 `build-manifest.json` 会记 `development: true`，**不能当发布证据**。
+- 打包脚本 `package-*.sh` 默认使用 `EASYCONNECT_BUILD_MODE=prod`（自用正式包：干净源码、
+  `build-manifest.json` 记 `development: false`、`license_mode: self-use`，不嵌入桌面运行许可）。
+  本地调试临时包用 `EASYCONNECT_BUILD_MODE=development`（或旧的 `EASYCONNECT_DEVELOPMENT_BUILD=1`），
+  产物记 `development: true`，**不能当发布证据**；显式打渠道授权包用 `EASYCONNECT_BUILD_MODE=licensed`。
 - Windows 打包依赖 `pwsh` 与 NSIS，实际只在 Windows/CI 上跑。
 - 桌面端构建器是 `scripts/buildtool`（Go 程序），不要绕过它直接 `go build` 出发布产物。
 
@@ -88,7 +91,7 @@ go run ./internal/workeripc/cmd/protogen -check \
 7. **不要改用户的 `config.json`/数据目录**。要试配置就 `CONNECT_HUB_HOME=/tmp/xxx` 另起一个。
 8. **不要提交构建产物**（`build/`、`.cache/`、`android/app/build/`、APK、收据都已 ignore），
    也不要顺手删别人的 `build/`——里面可能正是用户在跑的包。
-9. **不要在没被要求时打 tag / 发 Release / 推上游仓库**（`upstream` 是 weigram/aTrustHub，只读）。
+9. **不要在没被要求时打 tag / 发 Release / 推送远端仓库**。
 10. **不要用 `go run .`**：根目录没有 `main`，入口是 `./cmd/connect-hub`。
 
 ## 5. 运行、日志与排错
@@ -105,7 +108,7 @@ go run ./internal/workeripc/cmd/protogen -check \
 - **Go 版本门禁是精确字符串匹配**：`go env GOVERSION` 必须等于 `build-inputs.json` 的 `go`
   （当前 `go1.27.4`）。发行版重编译的 Go 会带后缀（如 Fedora 的 `go1.27.4-X:nodwarf5`）而被拒；
   正解是装官方工具链并 `GO=/abs/path/to/go1.27.4/bin/go`，不要放宽门禁。
-- 组件协议失配会直接拒绝运行，排查时先确认版本：worker IPC **7**、Windows 助手 **7**、
+- 组件协议失配会直接拒绝运行，排查时先确认版本：worker IPC **8**、Windows 助手 **7**、
   Linux 助手 **11**、清理 CLI **3** + 能力 `cleanup-task-v2`、relay 边车 `relay-process-v3`。
 - 本地未跟踪的 `.unipi/`（工具状态）会让门禁判脏；用 `-development`，不要把它提交进去。
 
@@ -168,5 +171,5 @@ go run ./internal/workeripc/cmd/protogen -check \
 - `docs/` 只写**代码能证明**的结论，并给出代码位置；只能实机验证的标"待实机"，不要写成"已支持"。
 - 用户可见的行为变化要同步 `README.md` 与对应的 `docs/*-QUICKSTART.md`；Android 侧同步
   [android/README.md](android/README.md)。
-- 结论变化时优先改现有文档，不要新增又一份"记录"（`docs/plans/` 放方案与阶段记录，
-  `docs/review/` 放审查与实机证据）。
+- 结论变化时优先改现有 `docs/design/` 或手册文档，不要新增又一份带日期的过程记录；
+  长期有效的设计与边界写进 `docs/design/`，版本变更写进 `docs/releases/`，一次性方案草稿或实测日志放 PR/Issue。

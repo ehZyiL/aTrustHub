@@ -27,6 +27,6 @@
 
 Windows 统一构建入口自动生成清理程序；完整包校验 CLI 协议 `3` 以及任务能力 `cleanup-task-v2`，并要求组件独立验证 `cleanup.run` 许可。正式包拒绝直接 CLI 扫描、清理和列举备份；`--restore` 仅接受本机 DPAPI 保护且载荷完整的可信恢复记录，可附带 `--report` 输出恢复诊断（单用 `--report` 仍被拒绝）。`--protocol-version` 与 `--task-capability` 仅用于打包探测。GUI 的任务协议另用 `internal/components` 版本 `1`，不改变 Worker IPC 或 LAN 分享协议。Linux/macOS 不显示维护入口，也不发布清理程序。
 
-内部清理实现仍支持扫描、清理与还原任务；发布版只能通过独立任务协议调用，缺少或版本不兼容的程序不会退回 Hub 内执行清理。
+内部清理实现支持扫描、清理与还原任务；发布版只能通过独立任务协议调用，缺少或版本不兼容的程序不会退回 Hub 内执行清理。
 
-规则来源、实际验证和限制见 [P3 实施记录](../plans/p3-cleanup-2026-11-26.md)。
+清理器的隔离回归入口见 [DEVELOPMENT.md](../DEVELOPMENT.md) §7.4 与 `cmd/app-cleanup` 测试。

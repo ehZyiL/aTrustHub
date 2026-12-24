@@ -412,7 +412,7 @@ func TestWebDAVNewRejectsBadEndpoint(t *testing.T) {
 	if _, err := NewWebDAV(WebDAVConfig{Endpoint: "ftp://x/y"}); err == nil {
 		t.Fatal("非 http(s) 应报错")
 	}
-	client, err := NewWebDAV(WebDAVConfig{Endpoint: "file.520217.xyz/dav/ser8/webdav"})
+	client, err := NewWebDAV(WebDAVConfig{Endpoint: "dav.example.com/dav/user/webdav"})
 	if err != nil {
 		t.Fatal(err)
 	}

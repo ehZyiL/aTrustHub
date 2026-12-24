@@ -1,14 +1,10 @@
 # Connect Hub 开发手册
 
-> 2026-11-27 P6 更新：桌面入口为 `cmd/connect-hub`，页面在 `internal/desktop`；
-> 清理任务与资源接管控制器独立于 UI，运行与打包命令均从产品仓库根目录执行。
->
-> 2026-11-26 P4 更新：Hub、Worker 和 patched uTLS 统一使用固定子模块。
-> 本地与 CI 共用 `scripts/build.ps1` / `scripts/build.sh`，显式 `GOWORK=off`。
-> 构建输入见 `packaging/build-inputs.json`，归并与验证记录见
-> [P4 内核归并](plans/p4-kernel-2026-11-26.md)。
+本文档说明当前仓库的桌面入口、协议边界、构建输入与验证方式。桌面入口为 `cmd/connect-hub`，页面位于 `internal/desktop`；清理任务与资源接管控制器独立于 UI。所有命令均从产品仓库根目录执行。
 
-本手册为 **Connect Hub** 桌面客户端及其底层 VPN 核心、特权网络助手的开发者提供全面的技术架构解析、开发环境搭建指南、本地编译调试方法与测试发布规范。
+> 构建输入以 `packaging/build-inputs.json` 为准；架构、网络与生命周期设计见 `docs/design/`。
+
+本手册面向 **Connect Hub** 桌面客户端、底层 VPN 核心及特权网络助手的开发者，说明当前架构、开发环境、本地编译调试方法、测试矩阵与发布流程。
 
 ---
 
@@ -28,7 +24,7 @@
 
 ## 1. 架构总览
 
-Connect Hub 采用现代的**三层解耦与按需提权架构**，杜绝把所有协议和网络控制揉在单个大进程中，保证 GUI 界面的流畅性与系统的稳定性：
+Connect Hub 将桌面交互、协议核心与系统网络接管拆成独立进程，以限制权限范围。网络接管仍会依赖或修改系统网络配置，具体能力与边界见下文。
 
 ```mermaid
 flowchart TB
@@ -38,8 +34,8 @@ flowchart TB
     end
 
     subgraph Layer2 ["2. 协议核心层"]
-        Worker["VPN 协议核心 (connect-hub-worker)<br/>Stdio IPC v8 · 隔离运行 · 内存优化"]
-        aTrustProto["aTrust 协议栈<br/>(Hub 进程内；P4 未做网关实测)"]
+        Worker["VPN 协议核心 (connect-hub-worker)<br/>Stdio IPC v8 · 独立进程"]
+        aTrustProto["aTrust 协议栈<br/>(Hub 进程内；未完成实机回归)"]
         EasyConnectProto["EasyConnect 协议栈<br/>(L3/L4 封装、定制 uTLS)"]
     end
 
@@ -51,7 +47,7 @@ flowchart TB
 
     GUI -->|"进程内调用"| aTrustProto
     Worker --> EasyConnectProto
-    GUI <-->|"Stdio JSON-RPC (v7)"| Worker
+    GUI <-->|"Stdio 单行 JSON (Worker IPC v8)"| Worker
     GUI <-->|"命名管道 / 本地 Socket"| Helper
     Worker -->|"加密 TLS / UDP 隧道"| Gateways["远程网关 (aTrust / EasyConnect)"]
     Helper -->|"分流注入与路由拦截"| WinNet
@@ -67,7 +63,7 @@ flowchart TB
 3. **构建上下文严格隔离**：主程序与 Worker 独立编译，禁止混淆 `go.work` 依赖环境。
 
 > [!NOTE] 协议支持现状说明
-> 虽然 Connect Hub 完整保留了上游原版所实现的 aTrust 协议代码，但**本分支自上游 Fork 以来尚未针对 aTrust 网关进行实机联调与回归测试**（当前研发与实机验证完全聚焦于 EasyConnect 网关的各网络接管模式）。在 aTrust 相关代码中进行二次开发时需注意潜在未验证的边缘情况。
+> Connect Hub 保留了上游的 aTrust 协议实现，但本分支自上游 Fork 以来尚未针对 aTrust 网关进行实机联调与回归测试。当前实测重点为 EasyConnect 网关；aTrust 相关代码仍需单独验证，不能等同于已验证支持。
 
 ---
 
@@ -115,11 +111,11 @@ Hub 的 `go.mod` 同时替换内核和 uTLS；Worker 的 `go.mod` 替换其本�
 ### 3.2 特权抓包助手 IPC 协议
 
 - **Windows 平台（协议版本：v7）**：
-  - 代码位置：[aTrustHub/internal/wincapture/protocol.go](../internal/wincapture/protocol.go)
-  - **载体**：命名管道（Named Pipe），带有严格受控的 DACL 安全描述符，杜绝任意远程连接。
-  - **安全校验**：助手在接受连接时主动校验连接端进程 PID 与可执行文件签名/路径，阻断仿冒攻击；会话 Token 在内存中协商，不写磁盘。
+  - 代码位置：[internal/wincapture/protocol.go](../internal/wincapture/protocol.go)
+  - **载体**：命名管道（Named Pipe），带有受限 DACL 安全描述符；具体访问边界以 `internal/wincapture` 实现与测试为准。
+  - **安全校验**：助手连接时校验调用端进程身份与可执行文件路径，并在内存中协商会话 Token；路径校验不能替代对主程序的信任。
 - **Linux 平台（协议版本：v11）**：
-  - 代码位置：[aTrustHub/internal/capture/protocol_linux.go](../internal/capture/protocol_linux.go)
+  - 代码位置：[internal/capture/protocol_linux.go](../internal/capture/protocol_linux.go)
   - **载体**：Unix Domain Socket（`/run/connect-hub-capture-<uid>/control.sock`，权限 0600 且 owner 为该 UID）。
   - **身份凭据**：通过 64 字节随机 Token 进行双向握手确认，防止未授权租约操作。
 
@@ -127,45 +123,38 @@ Hub 的 `go.mod` 同时替换内核和 uTLS；Worker 的 `go.mod` 替换其本�
 
 ## 4. 网络模式与底层技术实现
 
-Connect Hub 在用户界面（顶栏胶囊下拉菜单与设置页）中将网络接管整合为互斥模式。根据运行平台的能力差异（由 `platform_*.go` 中的 `supportsSystemProxy()` 判定），界面呈现的选项不同：
-- **Windows 平台**：呈现 **「不使用」**、**「系统代理」**、**「应用接管」**（若有在线 aTrust 会话且具备 multitun 组件时额外呈现「全局 TUN」）；
-- **Linux 平台**：`platform_linux.go` 中 `supportsSystemProxy() = false`，因此界面**严格仅展示「不使用」与「应用接管」**两档，不提供系统代理托管。
+Connect Hub 在用户界面（顶栏胶囊下拉菜单与设置页）中将网络接管整合为互斥模式，平台支持范围由 `platform_*.go` 与 `capture_mode.go` 中的判定函数控制：
+- **Windows 平台**：呈现「不使用」「系统代理」「应用接管」（若有在线 aTrust 会话且具备 multitun 组件时额外呈现「全局 TUN」）；
+- **Linux 平台**：`supportsSystemProxy() = false`，只展示「不使用」与「应用接管」两档，不提供系统代理托管；
+- **macOS 平台**：呈现「不使用」「系统代理」（仅 aTrust 且另行部署 multitun 助手时显示「全局 TUN」），不提供「应用接管」。详细判定矩阵见 [README.md](README.md#平台能力矩阵)。
 
 底层由以下互补的网络技术栈驱动：
 
 ### 4.1 纯本地代理监听（对应「不使用」模式）
 - **独立代理端口**：每个成功登录的接入点在本地分配独立的随机或指定端口，方便开发工具（如 DBeaver、VS Code、Git）通过代理插件定向访问特定网关。
-- **统一聚合入口**：提供一个统一的本地监听端口，支持智能策略路由：
+- **统一入口**：提供一个统一的本地监听端口，按配置执行资源匹配与出口策略：
   - **资源匹配优先**：优先走下发了该目标内网网段/域名的网关。
   - **出口策略**：支持轮询（Round-Robin）、故障转移（Failover）、延迟优先（Latency-First）与源/目标哈希（Hash）。
 
 ### 4.2 全局系统代理托管（对应「系统代理」模式）
 - 一键将操作系统的全局 HTTP/SOCKS 代理配置指向统一入口端口。
-- 具备完善的退出清理与监听自省守护：若统一入口停止监听或客户端退出，自动关闭系统代理，杜绝系统断网。
+- 具备退出清理与监听检查机制：统一入口停止监听或客户端退出时，程序尝试关闭自己设置的系统代理；若恢复失败，需要用户检查代理设置或查看运行日志。
 
-### 4.3 透明内网路由与进程管控（对应「应用接管」模式）
-无需为软件单独配置代理，支持整机内网透明访问与单软件精准拦截：
-- **全系统资源路由与域名策略**：
-  - Windows：通过特权助手拉起 Wintun 虚拟网卡，仅注入网关私有 IPv4 网段路由（绝不篡改 `0.0.0.0/0`），并通过 NRPT（名称解析策略表）将内网私有域名精准指向网关私有 DNS 解析。
-  - Linux：通过原生 TUN 网卡与策略路由表（`ip rule` / `ip route`）维护内网分流。
-- **本机软件进程级拦截**：
-  - Windows：主程序在拉起软件前创建空 Job Object，并通过 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 在进程创建瞬间原子绑定，利用 `winiphlpapi` 校验进程所有权。
-  - Linux：利用 cgroups (net_cls) 打上内部 fwmark 标记，通过策略路由劫持流量。
-  - 基于 `winiphlpapi` 的双端端口表比对，校验 TCP 链接的所有者 PID 与进程创建时间，保证只接管属于该 Job 树的流量。
-- **Linux 实现**：
-  - 基于 **cgroups (net_cls)** 与 `iptables/nftables` 规则，为主程序拉起的应用打上内部 fwmark，通过策略路由重定向至本地 TUN 拦截层。
+### 4.3 应用接管（资源 TUN 与进程管控）
+无需为每个软件手动配置代理，可对网关下发的内网网段和域名做透明接管，并支持按本机软件定向分流：
 
-### 4.3 全系统 TUN 模式（System-wide TUN）
-- **Windows（Wintun + NRPT）**：
-  - 基于高性能开源驱动 **Wintun**（内置 `sing-tun` + `gVisor` 内存适配栈）。
-  - **NRPT（Name Resolution Policy Table）**：将内网专用域名的 DNS 解析规则下发至 Windows NRPT 策略中，实现内网域名精确由网关 DNS 解析，公网域名完全直连。
-  - **资源路由注入**：仅针对网关下发的 IPv4 网段注入路由，不篡改系统默认网关（`0.0.0.0/0`），不影响用户正常的公网互联网流量。
-- **Linux（Native TUN + Policy Routing）**：
-  - 创建系统虚拟网卡并分配内网子网，通过 `ip rule` 与 `ip route` 维护专用路由表。
+- **Windows**：特权助手创建 Wintun 虚拟网卡，只写入网关下发的内网 IPv4 网段路由（不写 `0.0.0.0/0` 默认路由），并通过 NRPT（名称解析策略表）配置内网域名 DNS 规则。本机软件接管通过 `CreateProcess` 时的 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 原子绑定空 Job Object，再用 `winiphlpapi` 的双端 TCP 表、进程 SID 与创建时间校验连接归属（详见 [WINDOWS-IMPLEMENTATION.md](WINDOWS-IMPLEMENTATION.md)）。
+- **Linux**：原生 TUN 配合 `ip rule` / `ip route` 策略路由维护内网分流；域名 DNS 走自有 dummy link 上的 systemd-resolved route-only domain，不改 `/etc/resolv.conf`。按软件接管要求 **cgroup v2**，通过 `nftables` 的 `socket cgroupv2 level ...` 匹配进程所在 cgroup 打 fwmark（`internal/capture/rules_linux.go`），再经策略路由与 TPROXY 送入本地捕获链路。
+- 业务 UDP 仅在 IPv4 L3 会话且 worker 协商出 `strict_udp_ready` 时启用（`networking.md` §4.5）。
 
-### 4.4 内存优化与保活自愈机制
-- **工作集修剪（Working Set Trimming）**：当客户端最小化或退至托盘超过 30 秒且无活跃流量时，触发系统内存修剪（Windows 调用 `SetProcessWorkingSetSize`，Linux 释放未使用堆并通知内核），将空闲占用降至几十 MB。
-- **智能探针**：周期性执行严格的 TCP 端口可达性探测与内网 DNS 解析探测，及时发现网关服务端静默断连并自动触发重连。
+### 4.4 历史全局 TUN（仅 aTrust）
+- 组件为 `zju-connect-multitun`（从 `resources/` 打包或由用户另行部署），读取 GUI 落盘的 aTrust 会话与资源文件建立隧道，不重新登录。
+- Windows 用计划任务 `aTrustHubTUN` 免重复 UAC；macOS 用 `/etc/sudoers.d/atrust-hub` 免密规则。Linux 没有这一档（Linux 的全内网透明访问由 §4.3 应用接管承担）。
+- 与应用接管互斥，启动时 `Manager.SetTunServed` 会把 GUI 中的对应 aTrust 会话移交给该助手。
+
+### 4.5 内存修剪与连接保活
+- **工作集修剪**：客户端最小化或退至托盘超过 30 秒且无活跃流量时，按平台实现尝试修剪工作集；实际释放量取决于当前进程状态。
+- **保活探测**：按配置对已连接接入点执行 TCP／DNS 等探测，用于更新在线状态和重连状态。
 
 ---
 
@@ -204,25 +193,35 @@ git submodule update --init --recursive
 ```
 
 内核新提交须先推到 fork，再推引用该提交的产品分支，否则其他人无法初始化子模块。
-本地尚未推送时的复现方式与发布状态见 [P4 记录](plans/p4-kernel-2026-11-26.md)。
+内核提交若尚未推送到子模块远端，其他人将无法通过 `submodules: recursive` 拉取，合并前需先确认该提交已在 `packaging/build-inputs.json` 的 `kernel_repository` 中可访问。
 
 ### 6.2 Windows（PowerShell 7）
 
 ```powershell
 $env:GOWORK = 'off'
-./scripts/build.ps1 -development
-./build/debug/connect-hub.exe
+./scripts/build.ps1 -prod          # 自用正式构建 → build/prod/connect-hub.exe（要求干净工作树）
+./build/prod/connect-hub.exe
+# 有未提交的调试改动时用 ./scripts/build.ps1 -development → build/debug/
 ```
 
 ### 6.3 Linux / macOS（Bash）
 
 ```bash
-bash scripts/build.sh -development
-./build/debug/connect-hub
+bash scripts/build.sh -prod        # 自用正式构建 → build/prod/（含配套的 core/ 与 Linux 助手安装脚本）
+./build/prod/connect-hub
+# 有未提交的调试改动时用 bash scripts/build.sh -development → build/debug/
 ```
 
 入口统一生成图标、Hub、Worker 与对应平台组件，输出模块清单及构建清单。
-正式打包不加 `-development`，要求产品和内核都干净，并通过 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 指定公开的桌面授权构建配置（issuer、client ID、构建号和许可验签公钥）；缺少配置时构建器拒绝生成正式桌面二进制。开发模式仅允许产品未提交修改，可省略配置用于不具备许可的本地调试包。这份公开配置随仓库管理：`packaging/desktop-license/hub-license.json`（只有公钥，私钥只进 cf-auth 的 Worker Secret），`scripts/buildtool` 未显式指定时会默认使用它。改完用 cf-auth 的 `npm run license:key -- <该文件>` 校验是否与签发方一致，或用 `npm run license:key -- --from-binary <已构建的 connect-hub>` 校验二进制里实际嵌了什么——两边不一致时客户端会在登录成功后停在「无法完成授权检查」。
+构建器支持三种互斥清晰的桌面构建模式（共用版本、gitlink、协议生成一致性与模块清单门禁）：
+
+| 模式 | `buildtool` 参数 | 干净源码要求 | 收据标记 | 桌面运行许可 |
+|---|---|---|---|---|
+| `prod`（默认自用正式） | `-prod`（`package-*.sh` 默认传入） | 要求 Hub 与内核工作树干净 | `development: false`、`license_mode: self-use` | 强制不嵌入，忽略 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` |
+| `development`（本地调试） | `-development` | 允许 Hub 有未提交修改（内核仍须与锁定一致且干净） | `development: true` | 默认不嵌入；显式传 `-desktop-license-config` 可调试授权流程 |
+| `licensed`（渠道授权发行） | 不加 `-prod` / `-development`，由 `package-*.sh` 以 `EASYCONNECT_BUILD_MODE=licensed` 调用 | 要求干净 | `development: false`、`license_mode: licensed` | 嵌入 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 指定的配置；未指定时默认用仓库里的 `packaging/desktop-license/hub-license.json`，缺失则拒绝打包 |
+
+`-prod` 与 `-development` 不能同时使用，`-prod` 未指定 `-out` 时默认输出到 `build/prod/`（调试模式默认 `build/debug/`）。授权配置里只有 issuer、client ID、构建号和公钥，私钥只进签发服务的 Secret；如果调试 `licensed` 构建时登录后停在「无法完成授权检查」，先核对配置中的 issuer/clientId/公钥是否与签发端一致。
 
 配置除必填的 `issuer` / `clientId` / `build` / `publicKeys` 外，还接受一组**可选**的多产品字段
 （字段含义与失败表现见 [../packaging/desktop-license/README.md](../packaging/desktop-license/README.md)）：
@@ -237,11 +236,7 @@ EASYCONNECT_DESKTOP_LICENSE_CONFIG=packaging/desktop-license/other-product.json 
 `audience` / `serviceId` / `features` 只允许小写字母、数字与 `. - _ + /`；写错时 `ParseDesktopBuildConfig`
 直接失败，而不是等到客户端运行。`docsUrl` 必须是 https，它会成为「关于 → 使用说明」的首选地址。
 
-授权模式（`desktopAuth != nil`）下「关于」页不再显示「项目主页」，换成同一域名下的
-「历史版本」页（`<issuer>/desktop-releases.html?product=…&channel=…`）：仓库以后可能闭源，
-把用户带去 GitHub 只会装到不匹配的包。「检查更新」与「自动检查更新」保留，因为更新源已经
-换成 cf-auth。**授权页（许可失效时唯一能看到的界面）也有「检查更新」与「历史版本」**：
-服务端抬高 `DESKTOP_MIN_BUILD` 后，旧客户端只能停在授权页，升级入口必须在那一页上。
+授权模式（`desktopAuth != nil`）下「关于」页不再显示 GitHub 的「项目主页」，换成同一发行渠道的「历史版本」页（`<issuer>/desktop-releases.html?product=…&channel=…`），避免用户下载到产品配置或更新渠道不匹配的安装包。「检查更新」与「自动检查更新」保留，因为更新源已经换成发行方配置的签名清单。**授权页（许可失效时唯一能看到的界面）也有「检查更新」与「历史版本」**：服务端抬高 `DESKTOP_MIN_BUILD` 后，旧客户端只能停在授权页，升级入口必须在那一页上。
 
 外部 `-worker` / `ZJU_CONNECT_ROOT` 路径会被拒绝，避免只更换 Worker。
 授权失败时先看 `app.log` 里的 `[desktop-auth]` 行，它按阶段写明结果，并带上服务端审计
@@ -342,8 +337,7 @@ Go/Kotlin 共读契约样例位于 `internal/library/testdata`、`internal/catal
 `PreparePortableImport` 只生成审阅副本；不要将它直接当成生产配置写入或自动同步入口。
 
 Android 完整本地验证仍走 `GO=/官方锁定工具链/bin/go JAVA_HOME=/JDK17 ANDROID_HOME=/SDK ./scripts/android.sh test --variant all`。
-存在本地工具状态或开发改动时可用既有 `--development`，收据会明确标记开发来源；不能当发行批准。
-2026-12-01 三轮 review 修复后，此流程验证 102 项 JVM 测试、两种 lint、APK 和收据通过；Go 全量与 8 包竞态通过，逐轮发现和命令见[跨端实施记录](plans/cross-platform-experience-data-2026-12-01.md)。设备验收仍单独记录。
+存在本地工具状态或开发改动时可使用 `--development`，但收据会明确标记开发来源（`development: true`），不能作为正式发行来源凭证；设备验收结果单独记录。
 
 ### 7.2 核心组件通信一致性检查
 打包或提交前，确保两端的协议定义文件完全一致：
@@ -410,10 +404,10 @@ CONNECT_HUB_BACKUP_ENDPOINT=... CONNECT_HUB_BACKUP_USER=... CONNECT_HUB_BACKUP_P
 | `bash scripts/test-lan-share-linux.sh [轮数]` | `TestLANShareNamespace` 在两个隔离的 Linux 网络命名空间用真实边车验证 mDNS、邀请码配对、资源访问、停止后重新发现与连接、撤销授权 | Linux，需 `ip`、`nsenter` 和 `unshare`。非 root 需允许创建用户命名空间 |
 | `bash scripts/test-helper-setup-linux.sh` | 在 chroot 里跑 `packaging/linux/` 的安装/卸载脚本（11 项），不动宿主 systemd | 无 root（用 `unshare --user`） |
 | `pwsh scripts/test-share-ui.ps1` | 用 `go test -overlay` 注入 `scripts/diagnostics/share_ui_test.go.txt`，跑局域网分享 UI 探针 | 桌面 UI 运行环境 |
-| `pwsh scripts/measure-idle.ps1`、`scripts/measure-process-tree.ps1` | 空闲内存与进程树采样（P0/P3/P5/P6 的证据工具） | Windows |
+| `pwsh scripts/measure-idle.ps1`、`scripts/measure-process-tree.ps1` | 空闲内存与进程树采样工具 | Windows |
 | `python3 scripts/probe-resolved-namespace.py` | 上面几个脚本的 resolved 隔离执行器 | 一般由脚本调用 |
 | `python3 scripts/measure-tun-performance.py` | TUN 吞吐对照；只在 `package-windows.sh` 的 test 包里携带 | Python 3 + curl，受控 HTTP 对照 |
-| `CONNECT_HUB_UPDATE_ENDPOINT=… CONNECT_HUB_UPDATE_KEY_FILE=… go test -run TestLiveUpdateEndpoint ./internal/desktop/` | 对着真实 cf-auth 取清单 → 验签 → 下载 → 校验摘要（`internal/desktop/update_live_test.go`） | 本机起 `npx wrangler dev --port 8787`，先在 R2 里放好产物并发布一个版本；换一把公钥进去应当报「更新清单校验失败」 |
+| `CONNECT_HUB_UPDATE_ENDPOINT=… CONNECT_HUB_UPDATE_KEY_FILE=… go test -run TestLiveUpdateEndpoint ./internal/desktop/` | 对自建签名清单服务执行「取清单 → 验签 → 下载 → 校验摘要」（`internal/desktop/update_live_test.go`） | 需先在本机运行自建清单服务并放入已发布的产物；换一把公钥测试应报「更新清单校验失败」 |
 
 `scripts/buildtool/` 是 Go 包（构建器），`scripts/diagnostics/share_ui_test.go.txt` 是供 `-overlay` 使用的测试源，两者都不是普通脚本。
 
@@ -424,10 +418,9 @@ CONNECT_HUB_BACKUP_ENDPOINT=... CONNECT_HUB_BACKUP_USER=... CONNECT_HUB_BACKUP_P
 Connect Hub 提供全自动的打包脚本，分别生成便携包与安装程序。
 
 ### 8.1 Windows 打包 (`package-windows.sh` & NSIS)
-Windows 打包脚本位于 `aTrustHub/scripts/package-windows.sh`：
+Windows 打包脚本为 `scripts/package-windows.sh`（在仓库根目录执行）：
 
 ```bash
-cd aTrustHub
 # 生成标准 Release 便携包 (connect-hub-windows-amd64.zip)
 bash ./scripts/package-windows.sh
 
@@ -436,25 +429,25 @@ go run ./cmd/appicon -ico resources/icon.ico
 makensis packaging/windows/installer.nsi
 ```
 
-产物存放于 `aTrustHub/build/`：
+产物存放在仓库的 `build/` 目录：
 - `connect-hub-windows-amd64.zip`：绿色便携包。
 - `connect-hub-setup-windows-amd64.exe`：一键安装程序。
 
 ### 8.2 Linux 打包 (`package-linux.sh`)
-Linux 打包脚本位于 `aTrustHub/scripts/package-linux.sh`：
+Linux 打包脚本为 `scripts/package-linux.sh`（在仓库根目录执行）：
 
 ```bash
-cd aTrustHub
 bash ./scripts/package-linux.sh
 ```
 
-产物存放于 `aTrustHub/build/`：
+产物存放在仓库的 `build/` 目录：
 - `connect-hub-linux-amd64.tar.gz`：包含主程序、`core/`（Worker / 抓包助手 / relay 边车）、多分辨率图标、`connect-hub-capture@.service`、`connect-hub-capture@.socket` 与安装/卸载脚本。
 
-打包时会自动校验组件协议（capture 必须是 11、relay 必须是 `relay-process-v3`），并跑
-`test-worker.sh`：先 `capabilities_probe` 确认 Worker 说 v8 且带 `desktop_license_v1`（包内置了
-许可公钥），再 `license_begin` 确认它发出挑战、并拒绝没有签名的会话——两步都不涉及凭据、DNS 与
-VPN 连接，所以「拒绝发生在触网之前」由脚本本身证明。
+打包时会自动校验组件协议（capture 必须是 11、relay 必须是 `relay-process-v3`），并核对所有组件
+`--authorization-required` 与当前构建模式一致（`prod`/`development` 默认要求 `no`，`licensed` 要求 `yes`），再跑
+`test-worker.sh`：先 `capabilities_probe` 确认 Worker 说 v8，再按模式核验许可契约——自用包必须不含
+`desktop_license_v1`、`license_begin` 直接以 exit 1 拒绝且无应答帧、非法 `start` 配置在本地返回 error 并被拒；
+授权包则必须带 `desktop_license_v1`，并对 `license_begin` 发出挑战、拒绝无签名的会话。以上均不发起 VPN 连接。
 
 ### 8.3 macOS 打包 (`package-mac.sh`)
 macOS 包必须在本机或对应的交叉环境按架构分别构建（CI 用 `arm64`、`amd64` 两个 job）：
@@ -486,10 +479,12 @@ GitHub Actions 自动化流水线：
 - [build.yml](../.github/workflows/build.yml)：推送 `v*` 标签或手动 `workflow_dispatch` 触发；
   Windows（package-windows + Chocolatey 装 NSIS 出 Setup）、Linux（package-linux）、
   macOS（`arm64`/`amd64` 均用 `macos-15-intel`，由 `GOARCH` 指定目标，package-mac 出 DMG + tar.gz）
-  及 Android 构建并行，最后汇集发布 Release。Android 发布从 Actions Secrets 注入签名材料，验签后上传 APK 与收据，
+  及 Android 构建并行，最后汇集发布 Release。桌面三个平台的打包默认注入 `EASYCONNECT_BUILD_MODE: prod`（自用正式包）并额外核验
+  收据 `development=false` 与 `license_mode=self-use`；Release 默认只发布到 GitHub Releases，只有手动派发并勾选
+  `publish_r2=true` 时才会额外上传自建 R2 渠道。Android 发布从 Actions Secrets 注入签名材料，验签后上传 APK 与收据，
   配置见 [Android 构建说明](../android/README.md#github-actions-签名)。纯 Go 构建在 Intel runner 上交叉编译 arm64，
   避开 ARM runner 的容量限制；上传前用 `lipo -verify_arch` 检查主程序、worker 与 relay 的目标架构。
-  构建耗时与缓存的取舍见 §8.5.1 与 [review/ci-build-optimization-2026-12-13.md](review/ci-build-optimization-2026-12-13.md)。
+  构建耗时与缓存的取舍见 §8.5.1。
 - [android-core.yml](../.github/workflows/android-core.yml)：`android/**`、`cmd/app-core/**`、`cmd/android-probe/**`、
   `internal/**`、`scripts/android.*`、`packaging/build-inputs.json`、内核子模块等路径的 PR 触发；
   跑共享核心 `-race` 测试、`scripts/test_android.py` 与 `./scripts/android.sh test --variant all`，并上传 APK 与收据。
@@ -502,8 +497,7 @@ APK、收据与 `android-dependencies.json` 仍由 `scripts/buildtool` 与 `scri
 ### 8.5.1 构建缓存与配额（2026-12-13 实测）
 
 计费口径：Linux 1×、Windows 2×、macOS **10×**。所以配额大头不是墙钟最慢的 Android，
-而是 macOS——v0.3.6 时两个架构合起来 227s ≈ 3.8 个 macOS 分钟，占单次 run 总配额 68%。
-优化与取舍的完整记录见 [review/ci-build-optimization-2026-12-13.md](review/ci-build-optimization-2026-12-13.md)。
+而是 macOS——两个架构合起来约 227s ≈ 37.8 个 macOS 计费分钟，占单次 run 总配额约三分之二。
 
 缓存分三层，缺一层就跑不出下面的数字：
 
@@ -569,11 +563,11 @@ Windows job 的测试步**没有**缩减：热缓存下 `internal/desktop` 44s�
 | `git push origin vX.Y.Z` | tag 作用域，首次必冷 | 冷 ≈ 56–83 分钟 |
 | 分支上 `workflow_dispatch` | 该分支作用域，通常是热的 | ≈ 27.5 分钟 |
 
-推荐（发版前先跑 §8.6 的 `./scripts/build.sh -development -action check` 与全量测试）：
+推荐（发版前先跑 `./scripts/build.sh -prod -action check` 与全量测试）：
 
 ```sh
-gh workflow run build.yml --ref feat/desktop-licensing \
-  -f create_release=true -f custom_tag=v0.3.7
+gh workflow run build.yml --ref main \
+  -f create_release=true -f custom_tag=v0.3.10
 ```
 
 - `custom_tag` 会一路流到 Release 的 `tag_name` 与 R2 登记；`target_commitish: ${{ github.sha }}`
@@ -587,7 +581,9 @@ gh workflow run build.yml --ref feat/desktop-licensing \
 
 ### 8.6 桌面更新与安装包分发
 
-桌面更新不再查 GitHub，链路是 **cf-auth 签名清单 + R2 私有桶**：
+更新源取决于构建是否嵌入发行授权配置：
+- **未嵌入 `desktopLicenseBuild` 的构建**（默认的 `-prod` 自用正式包与 `-development` 开发构建）：查询 GitHub Releases，并按 `internal/desktop/update.go` 中定义的镜像与 jsDelivr 回退链路尝试获取版本。
+- **嵌入发行授权配置的正式发行包**：不查 GitHub，改走发行配置指定的**签名更新清单**。仓库默认配置对应自建服务（`cf-auth` + Cloudflare R2），结构如下（服务端部署属于发行方基础设施，不包含在本仓库中）：
 
 | 环节 | 位置 |
 |---|---|
@@ -686,31 +682,26 @@ PUBLISH_DRY_RUN=1 bash scripts/publish-releases.sh build 0.3.0
   export CONNECT_HUB_WORKER=/path/to/connect-hub-worker
   ```
 
-### 3.1 Linux：开发构建 + 正式包助手 = 「接管助手的许可要求与当前程序不一致」
+### 3.1 Linux：主程序与系统助手许可模式不一致
 
 - **原因**：Linux 的应用接管走系统全局助手 `/usr/local/libexec/connect-hub-capture`。
-  正式包的助手内嵌许可信任，要求每次特权操作都带运行许可；`scripts/build.sh -development`
-  构建的程序**故意不内嵌许可配置**（`buildtool` 只给正式包注入 `desktopLicenseBuild`）。
-  于是「开发程序 + 正式助手」这一组合会被助手以 `invalid Connect Hub runtime license` 拒绝，
-  以前还会重试三轮、日志里只留这句英文。
+  `licensed` 模式构建的主程序与助手内嵌许可信任，要求每次特权操作携带运行许可；默认的 `prod`
+  自用包与 `-development` 开发构建**都不内嵌许可配置**（`buildtool` 只在非 `-prod` 非 `-development` 或显式传配置时注入 `desktopLicenseBuild`）。
+  于是「无许可主程序 + 旧授权版系统助手」（或反向组合）会被助手以 `invalid Connect Hub runtime license` 拒绝。
 - **现在**：连助手时先比对两边的许可要求，不一致直接给出可操作提示，并让自动恢复立刻暂停
   （重试不会好）；`internal/capture` 的 `ErrHelperLicenseMismatch` 与
   `IsLicenseMismatchText` 是同一判断的错误版与文本版。
-- **对策**（二选一）：
-  1. 用当前构建的助手替换系统助手：设置 →「应用接管」→「Linux 软件接管助手」→
-     「安装 / 更新辅助服务」（需要系统认证），或直接
-     `sudo bash build/debug/install-capture-helper.sh --uid $(id -u)`。
-     开发构建现在会把 `install-capture-helper.sh`、两个 systemd 单元一起放到产出目录
-     （`buildtool` 的 `stageLinuxHelperAssets`），所以这条路径在 `build/debug` 里也能走通。
-  2. 换回正式发布包运行，避免动系统助手。
-- 反向组合同样会报这个错（开发助手 + 正式程序），处理方式相同：更新到与当前程序匹配的助手。
+- **对策**：用当前产物的安装脚本把系统助手更新为同一许可模式：
+  设置 →「应用接管」→「Linux 软件接管助手」→「安装 / 更新辅助服务」（需要系统认证），或手动执行
+  `sudo bash build/prod/install-capture-helper.sh --uid $(id -u)`（调试构建路径把 `build/prod` 换成 `build/debug`）。
+  `buildtool` 的 `stageLinuxHelperAssets` 会把 `install-capture-helper.sh`、卸载脚本和两个 systemd 单元一并放进产出目录。
 
 ### 3. Windows 提示「网络助手版本不匹配（需要协议 v7）」
 - **原因**：升级了主程序，但运行目录下的 `core/connect-hub-capture.exe` 仍为旧版本编译产物。
 - **对策**：必须同时重新编译主程序与 `cmd/app-helper`，二者配套分发。
 
 ### 4. 退出后发现 DNS 解析异常或遗留虚拟网卡
-- **对策**：Connect Hub 内部实现了多重安全回收保障（Heartbeat 租约超时注销、进程退出信号捕获及 HKLM 故障恢复日志）。如果开发期间被 IDE 强行 Kill：
+- **对策**：Connect Hub 提供心跳租约超时、进程退出信号和 HKLM 恢复日志等清理机制，但清理是否完成取决于系统状态。如果开发期间被 IDE 强行 Kill：
   - Windows：在管理员 PowerShell 中执行：
     ```powershell
     Get-DnsClientNrptRule | Where-Object { $_.Comment -like "*ConnectHub*" } | Remove-DnsClientNrptRule -Force

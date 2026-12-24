@@ -44,7 +44,16 @@ func TestSystemStopAfterHelperCrashReleasesPoolOnlyAfterCleanupConfirmed(t *test
 	if err := stop(); err == nil {
 		t.Fatal("unconfirmed crash cleanup reported success")
 	}
+	// 退避窗口内重复调用只返回上次错误，不重复请求也不重复执行清理检查。
+	if err := stop(); err == nil {
+		t.Fatal("retry within backoff window unexpectedly reported success")
+	}
+	if checks != 1 {
+		t.Fatalf("backoff window should not re-run cleanup checks: %d", checks)
+	}
 	ready = true
+	// 退避结束后再重试，才会真正重新检查清理状态并放行资源回收。
+	time.Sleep(stopRetryBackoff(1) + 50*time.Millisecond)
 	if err := stop(); err != nil {
 		t.Fatal("confirmed crash cleanup still requires a dead helper response", err)
 	}
@@ -125,6 +134,11 @@ func TestSystemStopRetriesNativeFailureUntilAcknowledged(t *testing.T) {
 			if err := stop(); err == nil {
 				t.Fatal("failed removal reported success")
 			}
+			// 退避窗口内立即重试不应重复发送 system_off 帧。
+			if err := stop(); err == nil {
+				t.Fatal("retry within backoff window unexpectedly reported success")
+			}
+			time.Sleep(stopRetryBackoff(1) + 50*time.Millisecond)
 			if err := stop(); err != nil {
 				t.Fatal("removal was not retried", err)
 			}

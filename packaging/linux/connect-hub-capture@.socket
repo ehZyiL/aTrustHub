@@ -1,4 +1,4 @@
-# EasyConnect Hub owned capture socket. It owns the helper's lifetime: the
+# Capture socket owned by Connect Hub. It owns the helper's lifetime: the
 # privileged service is started by the first connection and exits once the
 # desktop GUI stops using it, so an idle or closed app leaves no root process
 # behind. Nothing is started at boot beyond this listener.

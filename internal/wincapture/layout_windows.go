@@ -11,7 +11,7 @@ import (
 // executable that can only run as a child of the desktop app.
 const coreDir = "core"
 
-// bundleRoot returns the install directory that holds easyconnect-hub.exe. The
+// bundleRoot returns the install directory that holds connect-hub.exe. The
 // capture helper may sit next to the app (development builds, bundles from
 // before the core/ split) or inside core/.
 func bundleRoot(exe string) string {

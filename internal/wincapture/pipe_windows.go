@@ -240,7 +240,7 @@ func connectDesktop(ctx context.Context, id string, expected Identity) (*os.File
 }
 
 // verifyExecutable accepts a parent whose image directory is any of the
-// bundle layouts that hold easyconnect-hub.exe. Naming the executable is
+// bundle layouts that hold connect-hub.exe. Naming the executable is
 // deliberately avoided: users may copy or rename the desktop app, but the
 // helper must still ship in the same bundle.
 func verifyExecutable(process windows.Handle, allowed ...string) error {

@@ -25,8 +25,13 @@ __pycache__/
 resources/*/zju-connect-multitun
 resources/*/zju-connect-multitun.exe
 
-# unipi 本地工作区配置
+# agent 本地工作区配置
 .unipi/
+.pi/
+.agents/
+.claude/
+.codex/
+
 
 # wrangler 本地状态（publish-releases.sh 会在仓库根目录缓存账号信息）
 .wrangler/

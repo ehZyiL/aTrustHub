@@ -45,8 +45,7 @@ type updateInfo struct {
 }
 
 // projectPageVisible 表示「项目主页」这个 GitHub 入口是否该出现在界面上。
-// 授权模式下的安装包可能来自闭源分支，把用户带去公开仓库只会装错包；
-// 换成同一个域名下的历史版本页。
+// 授权发行包提供发行渠道自己的版本列表，避免将用户带到配置不匹配的下载源。
 func (a *app) projectPageVisible() bool {
 	return a.desktopAuth == nil
 }

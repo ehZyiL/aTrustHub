@@ -93,7 +93,7 @@ func main() {
 // explainManualLaunch answers a user who double-clicked the helper in core/.
 // Without it the elevated-only helper exits silently with no window at all.
 func explainManualLaunch() {
-	text, _ := windows.UTF16PtrFromString("此程序由 EasyConnect Hub 自动启动，请勿手动运行。\n\n请回到程序目录双击 easyconnect-hub.exe。")
-	caption, _ := windows.UTF16PtrFromString("EasyConnect Hub")
+	text, _ := windows.UTF16PtrFromString("此程序由 Connect Hub 自动启动，请勿手动运行。\n\n请回到程序目录双击 connect-hub.exe。")
+	caption, _ := windows.UTF16PtrFromString("Connect Hub")
 	_, _ = windows.MessageBox(0, text, caption, windows.MB_OK|windows.MB_ICONINFORMATION|windows.MB_SETFOREGROUND)
 }

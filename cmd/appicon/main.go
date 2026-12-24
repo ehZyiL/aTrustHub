@@ -3,12 +3,12 @@
 //
 // 为什么需要它：`go tool mygo build` 会自己把图标写进 EXE、装进 .deb，但
 // `go build`（scripts/package-*.sh 与两份 QUICKSTART 里的手动构建）不会——
-// 打出来的 easyconnect-hub.exe 顶着 Go 的默认图标，Linux 包也没有桌面图标。
+// 打出来的 connect-hub.exe 顶着 Go 的默认图标，Linux 包也没有桌面图标。
 //
 // 两种用法：
 //
 //	go run ./cmd/appicon -arch amd64 -out cmd/connect-hub/appicon_windows_amd64.syso
-//	go run ./cmd/appicon -png-dir share/icons/hicolor -png-name easyconnect-hub
+//	go run ./cmd/appicon -png-dir share/icons/hicolor -png-name connect-hub
 //
 // Windows 资源对象的文件名形如 *_windows_<arch>.syso，只会被 GOOS=windows
 // 且架构匹配的构建收进链接，其它平台的 `go vet ./...`、`go test ./...` 不受

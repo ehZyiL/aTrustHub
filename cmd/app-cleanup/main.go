@@ -313,15 +313,15 @@ func runInteractiveMode(backupDir string, skipConfirm bool) {
 	debugLog("scan success: %d installed, %d findings", len(plan.Installed), len(plan.Findings))
 
 	if len(plan.Installed) > 0 {
-		fmt.Println("\n【检测到官方客户端】")
+		fmt.Println("\n【检测到已安装的厂商客户端】")
 		for _, inst := range plan.Installed {
 			fmt.Printf(" - %s (卸载入口: %s)\n", inst.Name, inst.UninstallString)
 		}
-		fmt.Println("建议先运行上述官方卸载器卸载主程序后再清理残留。")
+		fmt.Println("建议先使用上述卸载入口卸载主程序，再清理残留。")
 	}
 
 	if len(plan.Findings) == 0 {
-		fmt.Println("\n🎉 未检测到任何 Sangfor / aTrust / EasyConnect 残留！系统非常干净。")
+		fmt.Println("\n本次扫描未发现与 Sangfor / aTrust / EasyConnect 相关的可识别残留项。")
 		pauseAndExit(0)
 	}
 
@@ -354,11 +354,11 @@ func runInteractiveMode(backupDir string, skipConfirm bool) {
 		debugLog("apply failed: %v", err)
 		fmt.Printf("清理执行遇到错误: %v\n", err)
 	} else if code == 0 {
-		fmt.Println("\n✅ 清理完成！全部建议项已成功清除。")
+		fmt.Println("\n清理流程已完成；请查看上方结果确认是否有失败项或需重启生效的条目。")
 	} else if code == 3 {
-		fmt.Println("\n⚠️ 清理完成，部分驱动与文件已登记在系统重启后删除，建议重启电脑生效。")
+		fmt.Println("\n清理流程已完成，部分驱动与文件已登记在系统重启后删除，建议重启电脑生效。")
 	} else {
-		fmt.Printf("\n⚠️ 清理完成，部分项目未能成功删除 (退出码: %d)。\n", code)
+		fmt.Printf("\n清理流程已完成，但部分项目未能成功处理 (退出码: %d)。\n", code)
 	}
 
 	pauseAndExit(code)

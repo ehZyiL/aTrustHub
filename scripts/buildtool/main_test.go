@@ -217,11 +217,11 @@ func TestCaptureAliasContractDetectsDrift(t *testing.T) {
 	}
 }
 
-// 正式打包默认使用仓库里的公开配置：不必每次传路径，也不会拿错一份。
-func TestDesktopLicenseDefaultsToRepositoryConfig(t *testing.T) {
-	data, err := desktopLicenseBuildData(options{action: "build", profile: "desktop"}, repoRoot(t))
+// 只有显式 -licensed 模式才在缺省路径上读取仓库自带的公开配置。
+func TestLicensedFlagDefaultsToRepositoryConfig(t *testing.T) {
+	data, err := desktopLicenseBuildData(options{action: "build", profile: "desktop", licensed: true}, repoRoot(t))
 	if err != nil {
-		t.Fatalf("release desktop build without an explicit config: %v", err)
+		t.Fatalf("-licensed build without an explicit config: %v", err)
 	}
 	decoded, err := base64.RawURLEncoding.DecodeString(data)
 	if err != nil {
@@ -237,6 +237,28 @@ func TestDesktopLicenseDefaultsToRepositoryConfig(t *testing.T) {
 	}
 	if kid := embeddedKid(t, decoded); kid != "XfJD8aehcXadIJNE-3SvFkW_WntHV2hWuH-CMYIgj2Q" {
 		t.Fatalf("repository config key drifted: kid=%q", kid)
+	}
+}
+
+// 不带任何模式参数（如 bash scripts/build.sh）默认打公开版：即使环境变量或
+// 仓库里存在默认授权配置，也绝不嵌入许可。
+func TestDefaultBuildIsPublicWithoutLicense(t *testing.T) {
+	t.Setenv("EASYCONNECT_DESKTOP_LICENSE_CONFIG", "packaging/desktop-license/hub-license.json")
+	for _, o := range []options{
+		{action: "build", profile: "desktop", targetOS: "windows"},
+		{action: "build", profile: "desktop", targetOS: "linux"},
+		{action: "build", profile: "desktop", targetOS: "darwin"},
+	} {
+		data, err := desktopLicenseBuildData(o, repoRoot(t))
+		if err != nil {
+			t.Fatalf("default public build: %v", err)
+		}
+		if data != "" {
+			t.Fatal("default build embedded a license config without -licensed")
+		}
+		if mode := buildLicenseMode(o); mode != "self-use" {
+			t.Fatalf("default build license mode = %q, want self-use", mode)
+		}
 	}
 }
 
@@ -278,6 +300,17 @@ func TestProdAndDevelopmentAreMutuallyExclusive(t *testing.T) {
 	}
 }
 
+func TestLicensedFlagRejectsOtherModes(t *testing.T) {
+	for _, o := range []options{
+		{root: t.TempDir(), action: "check", targetOS: "windows", arch: "amd64", licensed: true, development: true},
+		{root: t.TempDir(), action: "check", targetOS: "windows", arch: "amd64", licensed: true, prod: true},
+	} {
+		if err := run(o); err == nil || !strings.Contains(err.Error(), "-licensed") {
+			t.Fatalf("licensed combination error = %v", err)
+		}
+	}
+}
+
 func TestBuildLicenseModeLabels(t *testing.T) {
 	for _, tc := range []struct {
 		o    options
@@ -308,11 +341,14 @@ func TestDesktopLicenseExplicitPathWins(t *testing.T) {
 	}
 }
 
-// 没有仓库配置、也没有显式路径时，正式打包必须拒绝，而不是打出一个没授权的包。
+// 授权模式（-licensed）缺少配置文件时必须拒绝打包；默认公开模式不需要配置。
 func TestDesktopLicenseMissingConfigFailsReleaseBuild(t *testing.T) {
 	empty := t.TempDir()
-	if _, err := desktopLicenseBuildData(options{action: "build", profile: "desktop"}, empty); err == nil {
-		t.Fatal("release desktop build accepted a missing license configuration")
+	if _, err := desktopLicenseBuildData(options{action: "build", profile: "desktop", licensed: true}, empty); err == nil {
+		t.Fatal("licensed build accepted a missing license configuration")
+	}
+	if data, err := desktopLicenseBuildData(options{action: "build", profile: "desktop"}, empty); err != nil || data != "" {
+		t.Fatalf("default public build: data=%q err=%v", data, err)
 	}
 	// 开发构建允许没有配置。
 	if data, err := desktopLicenseBuildData(options{action: "build", profile: "desktop", development: true}, empty); err != nil || data != "" {

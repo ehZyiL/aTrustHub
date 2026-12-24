@@ -34,6 +34,7 @@ type options struct {
 	profile                                              string
 	development                                          bool
 	prod                                                 bool
+	licensed                                             bool
 	desktopLicensePath, desktopLicenseData               string
 }
 
@@ -68,15 +69,16 @@ func main() {
 	var o options
 	flag.StringVar(&o.root, "root", ".", "Hub source checkout")
 	flag.StringVar(&o.worker, "worker", "", "compatibility flag; must name third_party/zju-connect inside this checkout")
-	flag.StringVar(&o.out, "out", "", "output directory, relative to Hub root (default: build/prod for -prod, build/debug otherwise)")
+	flag.StringVar(&o.out, "out", "", "output directory, relative to Hub root (default: build/prod for public/licensed builds, build/debug for -development)")
 	flag.StringVar(&o.inputPath, "inputs", "packaging/build-inputs.json", "locked build inputs, relative to Hub root")
 	flag.StringVar(&o.targetOS, "os", runtime.GOOS, "target OS")
 	flag.StringVar(&o.arch, "arch", runtime.GOARCH, "target architecture")
 	flag.StringVar(&o.action, "action", "build", "build or check (validate inputs and record module lists)")
 	flag.StringVar(&o.profile, "profile", "desktop", "component set: desktop, android-probe or android-core")
 	flag.BoolVar(&o.development, "development", false, "allow and record dirty Hub sources; kernel submodule must still match the lock")
-	flag.BoolVar(&o.prod, "prod", false, "production self-use build: clean sources, development=false and no desktop runtime license embedded")
-	flag.StringVar(&o.desktopLicensePath, "desktop-license-config", os.Getenv("EASYCONNECT_DESKTOP_LICENSE_CONFIG"), "public desktop license configuration")
+	flag.BoolVar(&o.prod, "prod", false, "production public build (default): clean sources, development=false and no desktop license embedded")
+	flag.BoolVar(&o.licensed, "licensed", false, "explicit license-enabled build: embed desktop license config and require a clean source tree")
+	flag.StringVar(&o.desktopLicensePath, "desktop-license-config", "", "public desktop license config JSON (embedded only with -licensed or explicit flag)")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "build: unexpected positional arguments")
@@ -94,6 +96,9 @@ func run(o options) error {
 	}
 	if o.prod && o.development {
 		return errors.New("-prod and -development cannot be used together")
+	}
+	if o.licensed && (o.development || o.prod) {
+		return errors.New("-licensed cannot be combined with -development or -prod")
 	}
 	if err := validateProfile(o); err != nil {
 		return err
@@ -120,10 +125,10 @@ func run(o options) error {
 		return errors.New("Hub and Worker must use the same third_party/zju-connect submodule; external -worker overrides are no longer supported")
 	}
 	if o.out == "" {
-		if o.prod {
-			o.out = "build/prod"
-		} else {
+		if o.development {
 			o.out = "build/debug"
+		} else {
+			o.out = "build/prod"
 		}
 	}
 	o.out = fromRoot(o.root, o.out)
@@ -247,31 +252,27 @@ func buildLicenseMode(o options) string {
 	return "self-use"
 }
 
-// defaultDesktopLicensePath 是仓库自带的发行授权配置（issuer / client ID /
-// 构建号 / 验签公钥），只在显式走渠道授权构建（非 -prod、非 -development）时默认使用。
-// 自用正式构建统一走 -prod（或 package-*.sh 默认的 prod 模式），不会嵌入该配置。
+// defaultDesktopLicensePath 是仓库自带的公开授权配置，仅在显式 -licensed
+// 且未指定其他路径时作为缺省配置使用。默认构建（bash scripts/build.sh 无参数
+// 或 -prod）永远是公开版，不嵌入任何许可配置。
 const defaultDesktopLicensePath = "packaging/desktop-license/hub-license.json"
 
 func desktopLicenseBuildData(o options, root string) (string, error) {
-	// -prod 是强制自用的正式构建：忽略许可配置文件，确保产物不会意外要求在线授权。
+	// 显式 -prod 同样强制公开：忽略任何许可配置路径。
 	if o.prod {
 		return "", nil
 	}
 	path := o.desktopLicensePath
-	// 授权配置只属于桌面 profile。Android 等 profile 既不该默认读取这份文件，
-	// 也不该因为仓库里存在它而失败（那会让 android-core 的正式构建直接报错）。
-	desktopProfile := o.profile == "desktop" && o.targetOS != "android"
-	if path == "" && !o.development && desktopProfile {
-		// 只有正式包默认嵌入：开发构建保持「不具备许可」的本地调试形态，
-		// 想调试授权流程就显式传 -desktop-license-config。
-		if _, err := os.Stat(fromRoot(root, defaultDesktopLicensePath)); err == nil {
+	if o.licensed {
+		if path == "" {
+			path = strings.TrimSpace(os.Getenv("EASYCONNECT_DESKTOP_LICENSE_CONFIG"))
+		}
+		if path == "" {
 			path = defaultDesktopLicensePath
 		}
-	}
-	if o.action == "build" && o.profile == "desktop" && !o.development && path == "" {
-		return "", errors.New("release desktop builds require -desktop-license-config or EASYCONNECT_DESKTOP_LICENSE_CONFIG")
-	}
-	if path == "" {
+	} else if path == "" {
+		// 默认公开构建与 -development 构建均不读环境变量、不自动读仓库配置，
+		// 只有显式传 -desktop-license-config 文件路径时才嵌入（用于调试或定制）。
 		return "", nil
 	}
 	if o.profile != "desktop" || o.targetOS == "android" {
@@ -279,6 +280,9 @@ func desktopLicenseBuildData(o options, root string) (string, error) {
 	}
 	publicConfig, err := os.ReadFile(fromRoot(root, path))
 	if err != nil {
+		if o.licensed {
+			return "", fmt.Errorf("-licensed requires a desktop license configuration (looked for %s): %w", path, err)
+		}
 		return "", err
 	}
 	if _, err := license.ParseDesktopBuildConfig(publicConfig); err != nil {

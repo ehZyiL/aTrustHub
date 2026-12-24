@@ -14,8 +14,16 @@ on:
         required: false
         type: string
         default: ""
+      build_mode:
+        description: "桌面端构建模式：prod 公开版（默认，不嵌许可）或 licensed 授权模式（嵌入 hub-license.json）"
+        required: false
+        type: choice
+        options:
+          - prod
+          - licensed
+        default: prod
       publish_r2:
-        description: "是否同时上传产物到自建 R2 渠道（默认关闭，自用发行包仅走 GitHub Release）"
+        description: "是否上传产物到自建 R2 渠道（仅 build_mode=licensed 授权模式可用，默认关闭）"
         required: false
         type: boolean
         default: false
@@ -37,8 +45,9 @@ env:
   GOWORK: "off"
   GOTOOLCHAIN: local
   GOPROXY: https://goproxy.cn,https://proxy.golang.org,direct
-  # 桌面端正式构建统一使用 prod 自用模式：干净源码、development=false、不嵌桌面运行许可。
-  EASYCONNECT_BUILD_MODE: prod
+  # 默认打 prod 公开版（干净源码、development=false、不嵌许可）；只有手动显式选择 licensed 才打授权模式。
+  # 推 tag 触发时 inputs.build_mode 为空，回落为 prod 公开版。
+  EASYCONNECT_BUILD_MODE: ${{ inputs.build_mode || 'prod' }}
 
 jobs:
   build-windows:
@@ -128,7 +137,7 @@ jobs:
             exit 1
           fi
 
-      - name: 执行 Windows 便携包打包构建（prod 自用）
+      - name: 执行 Windows 便携包打包构建
         shell: bash
         env:
           ZJU_CONNECT_ROOT: ${{ github.workspace }}/connect-hub/third_party/zju-connect
@@ -136,10 +145,10 @@ jobs:
           cd connect-hub
           bash ./scripts/package-windows.sh
 
-      - name: 校验 Windows 产物为 prod 自用构建
+      - name: 校验 Windows 产物构建模式与许可一致
         shell: bash
         run: |
-          python -c "import json; m=json.load(open('connect-hub/build/connect-hub-windows-amd64/build-manifest.json')); assert m['development'] is False and m['license_mode']=='self-use', m"
+          python -c "import json,sys; m=json.load(open('connect-hub/build/connect-hub-windows-amd64/build-manifest.json')); want='licensed' if sys.argv[1]=='licensed' else 'self-use'; assert m['development'] is False and m['license_mode']==want, (sys.argv[1], m)" "$EASYCONNECT_BUILD_MODE"
 
       - name: 安装 NSIS 打包工具
         run: |
@@ -259,16 +268,16 @@ jobs:
             exit 1
           fi
 
-      - name: 执行 Linux 打包构建（prod 自用）
+      - name: 执行 Linux 打包构建
         env:
           ZJU_CONNECT_ROOT: ${{ github.workspace }}/connect-hub/third_party/zju-connect
         run: |
           cd connect-hub
           bash ./scripts/package-linux.sh
 
-      - name: 校验 Linux 产物为 prod 自用构建
+      - name: 校验 Linux 产物构建模式与许可一致
         run: |
-          python3 -c "import json,glob; p=glob.glob('connect-hub/build/connect-hub-linux-*/build-manifest.json')[0]; m=json.load(open(p)); assert m['development'] is False and m['license_mode']=='self-use', m"
+          python3 -c "import json,glob,sys; p=glob.glob('connect-hub/build/connect-hub-linux-*/build-manifest.json')[0]; m=json.load(open(p)); want='licensed' if sys.argv[1]=='licensed' else 'self-use'; assert m['development'] is False and m['license_mode']==want, (sys.argv[1], m)" "$EASYCONNECT_BUILD_MODE"
 
       - name: 上传 Linux 产物
         uses: actions/upload-artifact@v4
@@ -487,7 +496,7 @@ jobs:
           cd connect-hub
           go run ./internal/workeripc/cmd/protogen -check -src third_party/zju-connect/internal/desktop/protocol.go -out ./internal/workeripc/protocol.go
 
-      - name: 执行 macOS 打包构建（两个架构，prod 自用）
+      - name: 执行 macOS 打包构建（两个架构）
         env:
           ZJU_CONNECT_ROOT: ${{ github.workspace }}/connect-hub/third_party/zju-connect
         run: |
@@ -495,7 +504,7 @@ jobs:
           for arch in arm64 amd64; do
             echo "::group::package-mac $arch"
             GOARCH="$arch" bash ./scripts/package-mac.sh
-            python3 -c "import json; m=json.load(open('build/connect-hub-macos-$arch/Connect Hub.app/Contents/MacOS/build-manifest.json')); assert m['development'] is False and m['license_mode']=='self-use', m"
+            python3 -c "import json,sys; m=json.load(open('build/connect-hub-macos-$arch/Connect Hub.app/Contents/MacOS/build-manifest.json')); want='licensed' if sys.argv[1]=='licensed' else 'self-use'; assert m['development'] is False and m['license_mode']==want, (sys.argv[1], m)" "$EASYCONNECT_BUILD_MODE"
             echo "::endgroup::"
           done
 
@@ -600,10 +609,17 @@ jobs:
           fi
           printf '版本一致：%s\n' "$expected"
 
-      # 自用发行包默认只发布到 GitHub Release；只有手动派发并显式勾选 publish_r2
-      # 且配置了 R2 Secrets 时，才额外上传到自建 cf-auth + R2 渠道。
+      # R2 签名清单只服务于授权渠道：公开版（prod）严禁上传到 R2，避免授权客户端拉到无许可安装包。
+      - name: 校验 R2 上传仅限授权模式
+        if: inputs.publish_r2 == true && env.EASYCONNECT_BUILD_MODE != 'licensed'
+        shell: bash
+        run: |
+          echo "::error::publish_r2=true 仅允许在 build_mode=licensed 授权模式下使用；公开版（prod）只发布到 GitHub Release。"
+          exit 1
+
+      # 公开版默认只发布到 GitHub Release；授权模式手动勾选 publish_r2 且配置了 R2 Secrets 时，才上传到自建 cf-auth + R2。
       - name: 发布到 R2 并登记版本
-        if: inputs.publish_r2 == true && startsWith(steps.release_tag.outputs.tag, 'v')
+        if: inputs.publish_r2 == true && env.EASYCONNECT_BUILD_MODE == 'licensed' && startsWith(steps.release_tag.outputs.tag, 'v')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}

@@ -26,7 +26,8 @@
 git submodule update --init --recursive          # 内核必须等于 kernel_commit
 export GO=/absolute/path/to/go1.27.4/bin/go      # 默认 go 不符时必须指定，见 §5
 
-bash scripts/build.sh -prod                       # 本机平台自用正式构建 → build/prod/（干净树，不嵌运行许可）
+bash scripts/build.sh                            # 不带参数默认打 prod 公开版 → build/prod/（干净树，不嵌许可）
+bash scripts/build.sh -prod                       # 与不带参数等价；加 -licensed 才打授权模式版本
 bash scripts/build.sh -development               # 本机调试构建 → build/debug/（允许未提交改动，development=true）
 bash scripts/build.sh -prod -action check         # 只跑门禁（版本/gitlink/契约/模块清单）
 
@@ -40,7 +41,7 @@ EASYCONNECT_BUNDLE_PROFILE=test bash scripts/package-windows.sh   # 带抓包自
 ./scripts/android.sh test --variant all          # 两种候选 + 本地单测 + 两种 lint
 ```
 
-- 打包脚本 `package-*.sh` 默认使用 `EASYCONNECT_BUILD_MODE=prod`（自用正式包：干净源码、
+- 打包脚本 `package-*.sh` 默认使用 `EASYCONNECT_BUILD_MODE=prod`（公开版：干净源码、
   `build-manifest.json` 记 `development: false`、`license_mode: self-use`，不嵌入桌面运行许可）。
   本地调试临时包用 `EASYCONNECT_BUILD_MODE=development`（或旧的 `EASYCONNECT_DEVELOPMENT_BUILD=1`），
   产物记 `development: true`，**不能当发布证据**；显式打渠道授权包用 `EASYCONNECT_BUILD_MODE=licensed`。

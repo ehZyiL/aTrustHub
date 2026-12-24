@@ -24,15 +24,23 @@ cd "$app_root"
 # ELF 不能像 EXE 那样内嵌图标：窗口和托盘图标由程序自己读 resources/icon.png，
 # 应用菜单、Dock 则需要 hicolor 图标；这里把它们按尺寸放进包里。
 env "$go_tool" run ./cmd/appicon -icon resources/icon.png -png-dir "$bundle/share/icons/hicolor" -png-name connect-hub
-# 构建模式：prod（默认，自用正式包，不嵌运行许可）/ development（本地调试）/ licensed（渠道授权发行）。
-build_mode=${EASYCONNECT_BUILD_MODE:-prod}
-if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" == 1 ]]; then build_mode=development; fi
+# 构建模式：prod（默认，公开正式包，不嵌运行许可）/ development（本地调试）/ licensed（授权模式）。
+# 旧变量 EASYCONNECT_DEVELOPMENT_BUILD=1 只在未显式指定其他模式时生效；与 licensed/prod 冲突直接报错。
+build_mode=${EASYCONNECT_BUILD_MODE:-}
+if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" == 1 ]]; then
+  if [[ -n "$build_mode" && "$build_mode" != development ]]; then
+    printf 'Conflicting build mode env vars: EASYCONNECT_BUILD_MODE=%s with EASYCONNECT_DEVELOPMENT_BUILD=1\n' "$build_mode" >&2
+    exit 1
+  fi
+  build_mode=development
+fi
+build_mode=${build_mode:-prod}
 build_args=(-worker "$worker_root" -out "$bundle" -os linux -arch "$target_arch")
 expect_auth=no
 case "$build_mode" in
   prod) build_args+=(-prod) ;;
   development) build_args+=(-development) ;;
-  licensed) expect_auth=yes ;;
+  licensed) build_args+=(-licensed); expect_auth=yes ;;
   *)
     printf 'Invalid EASYCONNECT_BUILD_MODE: %s (use prod, development or licensed)\n' "$build_mode" >&2
     exit 1

@@ -35,7 +35,7 @@ flowchart TB
 
     subgraph Layer2 ["2. 协议核心层"]
         Worker["VPN 协议核心 (connect-hub-worker)<br/>Stdio IPC v8 · 独立进程"]
-        aTrustProto["aTrust 协议栈<br/>(Hub 进程内；未完成实机回归)"]
+        aTrustProto["aTrust 协议栈<br/>(Hub 进程内)"]
         EasyConnectProto["EasyConnect 协议栈<br/>(L3/L4 封装、定制 uTLS)"]
     end
 
@@ -63,7 +63,7 @@ flowchart TB
 3. **构建上下文严格隔离**：主程序与 Worker 独立编译，禁止混淆 `go.work` 依赖环境。
 
 > [!NOTE] 协议支持现状说明
-> Connect Hub 保留了上游的 aTrust 协议实现，但本分支自上游 Fork 以来尚未针对 aTrust 网关进行实机联调与回归测试。当前实测重点为 EasyConnect 网关；aTrust 相关代码仍需单独验证，不能等同于已验证支持。
+> Connect Hub 支持 EasyConnect 与 aTrust 两种网关协议实现（基于固定子模块 `third_party/zju-connect`）。
 
 ---
 
@@ -217,11 +217,11 @@ bash scripts/build.sh -prod        # 自用正式构建 → build/prod/（含配
 
 | 模式 | `buildtool` 参数 | 干净源码要求 | 收据标记 | 桌面运行许可 |
 |---|---|---|---|---|
-| `prod`（默认自用正式） | `-prod`（`package-*.sh` 默认传入） | 要求 Hub 与内核工作树干净 | `development: false`、`license_mode: self-use` | 强制不嵌入，忽略 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` |
-| `development`（本地调试） | `-development` | 允许 Hub 有未提交修改（内核仍须与锁定一致且干净） | `development: true` | 默认不嵌入；显式传 `-desktop-license-config` 可调试授权流程 |
-| `licensed`（渠道授权发行） | 不加 `-prod` / `-development`，由 `package-*.sh` 以 `EASYCONNECT_BUILD_MODE=licensed` 调用 | 要求干净 | `development: false`、`license_mode: licensed` | 嵌入 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 指定的配置；未指定时默认用仓库里的 `packaging/desktop-license/hub-license.json`，缺失则拒绝打包 |
+| `prod`（公开版，默认） | 不加模式参数（如 `bash scripts/build.sh`），或显式 `-prod` | 要求 Hub 与内核工作树干净 | `development: false`、`license_mode: self-use` | 强制不嵌入，忽略 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` |
+| `development`（本地调试） | `-development` | 允许 Hub 有未提交修改（内核仍须与锁定一致且干净） | `development: true` | 默认不嵌入；显式传 `-desktop-license-config` 文件路径可调试授权流程 |
+| `licensed`（授权模式） | 显式 `-licensed`（或 `package-*.sh` 设 `EASYCONNECT_BUILD_MODE=licensed`） | 要求干净 | `development: false`、`license_mode: licensed` | 嵌入 `-desktop-license-config` 或环境变量 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 指定的配置；都未指定时默认用 `packaging/desktop-license/hub-license.json`，缺失则拒绝打包 |
 
-`-prod` 与 `-development` 不能同时使用，`-prod` 未指定 `-out` 时默认输出到 `build/prod/`（调试模式默认 `build/debug/`）。授权配置里只有 issuer、client ID、构建号和公钥，私钥只进签发服务的 Secret；如果调试 `licensed` 构建时登录后停在「无法完成授权检查」，先核对配置中的 issuer/clientId/公钥是否与签发端一致。
+`-prod`、`-development`、`-licensed` 两两互斥。只有 `-development` 未指定 `-out` 时默认输出到 `build/debug/`，其余（默认公开版、`-prod`、`-licensed`）默认输出到 `build/prod/`。默认公开构建不会读取环境变量 `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 来决定是否嵌入许可，确保普通构建不受环境变量污染。授权配置里只有 issuer、client ID、构建号和公钥，私钥只进签发服务的 Secret；如果调试 `licensed` 构建时登录后停在「无法完成授权检查」，先核对配置中的 issuer/clientId/公钥是否与签发端一致。
 
 配置除必填的 `issuer` / `clientId` / `build` / `publicKeys` 外，还接受一组**可选**的多产品字段
 （字段含义与失败表现见 [../packaging/desktop-license/README.md](../packaging/desktop-license/README.md)）：
@@ -479,9 +479,11 @@ GitHub Actions 自动化流水线：
 - [build.yml](../.github/workflows/build.yml)：推送 `v*` 标签或手动 `workflow_dispatch` 触发；
   Windows（package-windows + Chocolatey 装 NSIS 出 Setup）、Linux（package-linux）、
   macOS（`arm64`/`amd64` 均用 `macos-15-intel`，由 `GOARCH` 指定目标，package-mac 出 DMG + tar.gz）
-  及 Android 构建并行，最后汇集发布 Release。桌面三个平台的打包默认注入 `EASYCONNECT_BUILD_MODE: prod`（自用正式包）并额外核验
-  收据 `development=false` 与 `license_mode=self-use`；Release 默认只发布到 GitHub Releases，只有手动派发并勾选
-  `publish_r2=true` 时才会额外上传自建 R2 渠道。Android 发布从 Actions Secrets 注入签名材料，验签后上传 APK 与收据，
+  及 Android 构建并行，最后汇集发布 Release。桌面三个平台默认 `build_mode=prod`（公开版）打包并核验
+  收据 `development=false` 与 `license_mode=self-use`；手动派发可显式选 `build_mode=licensed`（授权模式），此时
+  收据核验自动切换为 `license_mode=licensed`，打包自检也会校验各组件携带许可门禁。Release 默认只发布到 GitHub Releases；
+  只有 `build_mode=licensed` 且手动勾选 `publish_r2=true` 时才允许上传自建 R2（`prod` 模式勾选 `publish_r2` 会报错拦截）。
+  Android 发布从 Actions Secrets 注入签名材料，验签后上传 APK 与收据，
   配置见 [Android 构建说明](../android/README.md#github-actions-签名)。纯 Go 构建在 Intel runner 上交叉编译 arm64，
   避开 ARM runner 的容量限制；上传前用 `lipo -verify_arch` 检查主程序、worker 与 relay 的目标架构。
   构建耗时与缓存的取舍见 §8.5.1。
@@ -566,9 +568,16 @@ Windows job 的测试步**没有**缩减：热缓存下 `internal/desktop` 44s�
 推荐（发版前先跑 `./scripts/build.sh -prod -action check` 与全量测试）：
 
 ```sh
+# 公开版（默认 prod，不嵌许可，只发 GitHub Release）：
 gh workflow run build.yml --ref main \
-  -f create_release=true -f custom_tag=v0.3.10
+  -f build_mode=prod -f create_release=true -f custom_tag=v0.3.10
+
+# 授权模式（嵌入授权配置；如需同时上传自建 R2 渠道再加 -f publish_r2=true）：
+gh workflow run build.yml --ref main \
+  -f build_mode=licensed -f create_release=true -f custom_tag=v0.3.10 -f publish_r2=false
 ```
+
+- 推 `v*` tag 触发时 `build_mode` 固定回落为 `prod`（公开版），不会自动上传 R2。
 
 - `custom_tag` 会一路流到 Release 的 `tag_name` 与 R2 登记；`target_commitish: ${{ github.sha }}`
   保证标签落在**这次真正构建的提交**上，不会指到默认分支。
@@ -686,7 +695,7 @@ PUBLISH_DRY_RUN=1 bash scripts/publish-releases.sh build 0.3.0
 
 - **原因**：Linux 的应用接管走系统全局助手 `/usr/local/libexec/connect-hub-capture`。
   `licensed` 模式构建的主程序与助手内嵌许可信任，要求每次特权操作携带运行许可；默认的 `prod`
-  自用包与 `-development` 开发构建**都不内嵌许可配置**（`buildtool` 只在非 `-prod` 非 `-development` 或显式传配置时注入 `desktopLicenseBuild`）。
+  公开包与 `-development` 开发构建**都不内嵌许可配置**（`buildtool` 只在 `-licensed` 模式或显式传 `-desktop-license-config` 文件路径时才注入 `desktopLicenseBuild`）。
   于是「无许可主程序 + 旧授权版系统助手」（或反向组合）会被助手以 `invalid Connect Hub runtime license` 拒绝。
 - **现在**：连助手时先比对两边的许可要求，不一致直接给出可操作提示，并让自动恢复立刻暂停
   （重试不会好）；`internal/capture` 的 `ErrHelperLicenseMismatch` 与

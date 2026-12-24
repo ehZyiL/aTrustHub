@@ -251,6 +251,48 @@ func TestDevelopmentBuildStaysUnlicensedByDefault(t *testing.T) {
 	}
 }
 
+// -prod 是自用的正式构建：即使仓库里存在默认授权配置、或误传了配置路径，也绝不嵌入。
+func TestProdBuildStaysSelfUse(t *testing.T) {
+	root := repoRoot(t)
+	for _, o := range []options{
+		{action: "build", profile: "desktop", targetOS: "windows", prod: true},
+		{action: "build", profile: "desktop", targetOS: "linux", prod: true, desktopLicensePath: "packaging/desktop-license/hub-license.json"},
+	} {
+		data, err := desktopLicenseBuildData(o, root)
+		if err != nil {
+			t.Fatalf("prod build: %v", err)
+		}
+		if data != "" {
+			t.Fatal("prod build embedded the release license config")
+		}
+		if mode := buildLicenseMode(o); mode != "self-use" {
+			t.Fatalf("prod license mode = %q, want self-use", mode)
+		}
+	}
+}
+
+func TestProdAndDevelopmentAreMutuallyExclusive(t *testing.T) {
+	err := run(options{root: t.TempDir(), worker: t.TempDir(), action: "check", targetOS: "windows", arch: "amd64", prod: true, development: true})
+	if err == nil || !strings.Contains(err.Error(), "-prod and -development") {
+		t.Fatalf("prod + development error = %v", err)
+	}
+}
+
+func TestBuildLicenseModeLabels(t *testing.T) {
+	for _, tc := range []struct {
+		o    options
+		want string
+	}{
+		{options{profile: "desktop", targetOS: "linux", desktopLicenseData: "abc"}, "licensed"},
+		{options{profile: "desktop", targetOS: "darwin"}, "self-use"},
+		{options{profile: "android-core", targetOS: "android", development: true}, ""},
+	} {
+		if got := buildLicenseMode(tc.o); got != tc.want {
+			t.Fatalf("buildLicenseMode(%+v) = %q, want %q", tc.o, got, tc.want)
+		}
+	}
+}
+
 // 显式传入的路径（例如预览包用另一份配置）必须优先于仓库默认值。
 func TestDesktopLicenseExplicitPathWins(t *testing.T) {
 	root := repoRoot(t)

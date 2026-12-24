@@ -1,4 +1,8 @@
-param([string]$WorkerPath)
+param(
+    [string]$WorkerPath,
+    # 'yes' 要求带许可门禁（授权发行包）；'no' 要求自用（不带许可门禁）；空字符串按能力自动识别。
+    [ValidateSet('yes', 'no', '')][string]$ExpectedLicense = ''
+)
 
 $ErrorActionPreference = 'Stop'
 if (-not $WorkerPath) {
@@ -63,12 +67,55 @@ try {
         throw 'Worker protocol mismatch: rebuild the standalone worker with GOWORK=off and replace the complete bundle.'
     }
     $reply = $line | ConvertFrom-Json
+    $hasLicense = $reply.capabilities -contains 'desktop_license_v1'
+    $selfUse = if ($ExpectedLicense -ne '') { $ExpectedLicense -eq 'no' } else { -not $hasLicense }
     if ($reply.version -ne $expectedVersion -or $reply.session -ne 'bundle-check' -or $reply.type -ne 'capabilities' -or
-        $reply.capabilities -notcontains 'worker_v8' -or $reply.capabilities -notcontains 'desktop_license_v1') {
-        throw "Worker capability reply mismatch: $line"
+        $reply.capabilities -notcontains 'worker_v8' -or $selfUse -eq $hasLicense) {
+        throw "Worker capability reply mismatch (expected license=$ExpectedLicense): $line"
     }
 } finally {
     $worker.Dispose()
+}
+
+if ($selfUse) {
+    # 自用 Worker：不带许可能力，license_begin 直接以 exit 1 拒绝且无应答帧；
+    # 非法 start 配置在进入网络前本地返回 error 帧并以 exit 1 退出。
+    $worker = Start-BundleWorker $WorkerPath
+    try {
+        $worker.StandardInput.WriteLine('{"version":8,"session":"bundle-check","type":"license_begin"}')
+        $worker.StandardInput.Close()
+        $discarded = $worker.StandardError.ReadToEndAsync()
+        $line = Read-WorkerLine $worker
+        if (-not $worker.WaitForExit(5000)) {
+            $worker.Kill()
+            throw 'Self-use worker did not exit on license_begin.'
+        }
+        if ($worker.ExitCode -ne 1 -or $line) {
+            throw "Self-use worker must refuse license_begin silently with exit 1: exit=$($worker.ExitCode) line=$line"
+        }
+    } finally {
+        $worker.Dispose()
+    }
+
+    $worker = Start-BundleWorker $WorkerPath
+    try {
+        $worker.StandardInput.WriteLine('{"version":8,"session":"bundle-check","type":"start","config":{}}')
+        $worker.StandardInput.Close()
+        $discarded = $worker.StandardError.ReadToEndAsync()
+        $line = Read-WorkerLine $worker
+        if (-not $worker.WaitForExit(5000)) {
+            $worker.Kill()
+            throw 'Self-use worker invalid config self-test timed out.'
+        }
+        $reply = if ($line) { $line | ConvertFrom-Json } else { $null }
+        if ($worker.ExitCode -ne 1 -or -not $reply -or $reply.version -ne 8 -or $reply.type -ne 'error' -or -not $reply.error) {
+            throw "Self-use worker invalid config rejection mismatch: exit=$($worker.ExitCode) line=$line"
+        }
+        Write-Host "Worker protocol v$expectedVersion self-use mode verified: no license gate, license_begin refused, invalid config rejected locally."
+    } finally {
+        $worker.Dispose()
+    }
+    return
 }
 
 # 2) License gate: a licensed release Worker must issue a challenge and must

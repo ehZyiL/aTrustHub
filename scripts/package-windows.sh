@@ -46,17 +46,33 @@ mkdir -p "$bundle/resources" "$bundle/LICENSES" "$bundle/core"
 
 cd "$app_root"
 # Local and CI builds share one source/version/dependency gate and binary builder.
+# 构建模式：prod（默认，自用正式包，不嵌运行许可）/ development（本地调试）/ licensed（渠道授权发行）。
+build_mode=${EASYCONNECT_BUILD_MODE:-prod}
+if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" == 1 ]]; then build_mode=development; fi
 build_args=(-worker "$worker_root" -out "$bundle" -os windows -arch "$target_arch")
-if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" == 1 ]]; then build_args+=(-development); fi
-bash "$app_root/scripts/build.sh" "${build_args[@]}"
+expect_auth=no
+case "$build_mode" in
+  prod) build_args+=(-prod) ;;
+  development) build_args+=(-development) ;;
+  licensed) expect_auth=yes ;;
+  *)
+    printf 'Invalid EASYCONNECT_BUILD_MODE: %s (use prod, development or licensed)\n' "$build_mode" >&2
+    exit 1
+    ;;
+esac
+if [[ "$build_mode" == licensed ]]; then
+  bash "$app_root/scripts/build.sh" "${build_args[@]}"
+else
+  EASYCONNECT_DESKTOP_LICENSE_CONFIG= bash "$app_root/scripts/build.sh" "${build_args[@]}"
+fi
 helper_protocol=$("$bundle/core/connect-hub-capture.exe" --protocol-version)
 if [[ "$helper_protocol" != 7 ]]; then
   printf 'Windows capture helper protocol mismatch: expected 7, got %s\n' "$helper_protocol" >&2
   exit 1
 fi
 helper_authorization=$("$bundle/core/connect-hub-capture.exe" --authorization-required)
-if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$helper_authorization" != yes ]]; then
-  printf 'Release capture helper has no embedded authorization trust\n' >&2
+if [[ "$helper_authorization" != "$expect_auth" ]]; then
+  printf 'Capture helper authorization mismatch for mode %s: expected %s, got %s\n' "$build_mode" "$expect_auth" "$helper_authorization" >&2
   exit 1
 fi
 cleanup_protocol=$("$bundle/core/connect-hub-cleanup.exe" --protocol-version)
@@ -66,13 +82,13 @@ if [[ "$cleanup_protocol" != 3 || "$cleanup_capability" != cleanup-task-v2 ]]; t
   exit 1
 fi
 cleanup_authorization=$("$bundle/core/connect-hub-cleanup.exe" --authorization-required)
-if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$cleanup_authorization" != yes ]]; then
-  printf 'Release Cleanup binary has no embedded authorization trust\n' >&2
+if [[ "$cleanup_authorization" != "$expect_auth" ]]; then
+  printf 'Cleanup authorization mismatch for mode %s: expected %s, got %s\n' "$build_mode" "$expect_auth" "$cleanup_authorization" >&2
   exit 1
 fi
 relay_authorization=$("$bundle/core/connect-hub-relay.exe" --authorization-required)
-if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$relay_authorization" != yes ]]; then
-  printf 'Release Relay binary has no embedded authorization trust\n' >&2
+if [[ "$relay_authorization" != "$expect_auth" ]]; then
+  printf 'Relay authorization mismatch for mode %s: expected %s, got %s\n' "$build_mode" "$expect_auth" "$relay_authorization" >&2
   exit 1
 fi
 relay_protocol=$("$bundle/core/connect-hub-relay.exe" --protocol-version)
@@ -110,8 +126,10 @@ fi
 cat > "$bundle/COMPONENTS.txt" <<EOF
 Connect Hub Windows bundle
 Bundle profile: $bundle_profile
+Build mode: $build_mode
+Desktop runtime license required: $expect_auth
 Architecture: $target_arch
-Worker IPC protocol: 7
+Worker IPC protocol: 8
 Windows capture helper protocol: $helper_protocol
 Cleanup CLI protocol: $cleanup_protocol
 Cleanup task capability: $cleanup_capability
@@ -175,9 +193,9 @@ to_win_path() {
 # release 包里不放自测脚本，直接用打包目录中的那份跑同一个检查。
 # worker 已移到 core/；test-worker.ps1 的默认路径同时兼容 core/ 与平铺位置。
 if [[ "$bundle_profile" == test ]]; then
-  "$powershell_cmd" -NoProfile -ExecutionPolicy Bypass -File "$(to_win_path "$bundle/test-worker.ps1")"
+  "$powershell_cmd" -NoProfile -ExecutionPolicy Bypass -File "$(to_win_path "$bundle/test-worker.ps1")" -ExpectedLicense "$expect_auth"
 else
-  "$powershell_cmd" -NoProfile -ExecutionPolicy Bypass -File "$(to_win_path "$app_root/packaging/windows/test-worker.ps1")" -WorkerPath "$(to_win_path "$bundle/core/connect-hub-worker.exe")"
+  "$powershell_cmd" -NoProfile -ExecutionPolicy Bypass -File "$(to_win_path "$app_root/packaging/windows/test-worker.ps1")" -WorkerPath "$(to_win_path "$bundle/core/connect-hub-worker.exe")" -ExpectedLicense "$expect_auth"
 fi
 archive_tmp="$app_root/build/.${bundle_name}.zip.tmp.$$"
 trap 'rm -f -- "$archive_tmp"' EXIT

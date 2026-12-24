@@ -1,13 +1,12 @@
-# 桌面许可打包配置（公开）
+# 桌面发行授权配置
 
-`hub-license.json` 会被 `scripts/buildtool` 默认嵌入到 `connect-hub` 与 `connect-hub-worker`
-（`-X …desktopLicenseBuild=…`），也是 `app-helper` / `app-cleanup` 校验许可的依据。
+本目录的 `hub-license.json` 用于构建端的桌面发行授权和更新验签，不改变仓库源码的 AGPL-3.0 许可证，也不代表所有构建都必须启用发行授权。发布前请确认其中只有公开地址、构建标识和公钥，不包含签名私钥、keystore 口令、OAuth 客户端密钥或其他访问凭据。
+
+在显式走 `licensed` 模式打包时，`hub-license.json` 会被 `scripts/buildtool` 嵌入到 `connect-hub`、`connect-hub-worker` 及网络/清理组件（`-X …desktopLicenseBuild=…`）。
 它只有 issuer、client ID、构建号和**验签公钥**；签名私钥只在 cf-auth 的 Worker Secret 里
 （`DESKTOP_LICENSE_RSA_PRIVATE_KEY`），永远不要放进本目录。
 
-`scripts/buildtool` 在未显式传入 `-desktop-license-config` / `EASYCONNECT_DESKTOP_LICENSE_CONFIG`
-时就用这份文件；正式打包缺少它会被拒绝，避免打出一个没有授权的包。
-`-development` 构建默认**不嵌入**（保持"不具备许可"的本地调试形态），要调试授权流程就显式传路径。
+**默认自用模式不会嵌入这份文件**：`scripts/package-*.sh` 与 GitHub Actions 默认使用 `-prod` 构建，强制不嵌运行许可（`license_mode: self-use`）；本地 `-development` 调试构建也默认不嵌入。只有非 `-prod`、非 `-development` 的构建（例如 `EASYCONNECT_BUILD_MODE=licensed bash scripts/package-linux.sh`，或直接调用不带 `-prod` 的 `scripts/build.sh`）才会在未显式传 `-desktop-license-config` / `EASYCONNECT_DESKTOP_LICENSE_CONFIG` 时默认使用这份文件，并在缺少它时拒绝打包。
 
 ## 必须与 cf-auth 一致
 

@@ -33,6 +33,7 @@ type options struct {
 	root, worker, out, inputPath, targetOS, arch, action string
 	profile                                              string
 	development                                          bool
+	prod                                                 bool
 	desktopLicensePath, desktopLicenseData               string
 }
 
@@ -55,6 +56,7 @@ type manifest struct {
 	Components     []string            `json:"components"`
 	SHA256         map[string]string   `json:"sha256"`
 	Development    bool                `json:"development"`
+	LicenseMode    string              `json:"license_mode,omitempty"`
 }
 
 type module struct {
@@ -66,13 +68,14 @@ func main() {
 	var o options
 	flag.StringVar(&o.root, "root", ".", "Hub source checkout")
 	flag.StringVar(&o.worker, "worker", "", "compatibility flag; must name third_party/zju-connect inside this checkout")
-	flag.StringVar(&o.out, "out", "build/debug", "output directory, relative to Hub root")
+	flag.StringVar(&o.out, "out", "", "output directory, relative to Hub root (default: build/prod for -prod, build/debug otherwise)")
 	flag.StringVar(&o.inputPath, "inputs", "packaging/build-inputs.json", "locked build inputs, relative to Hub root")
 	flag.StringVar(&o.targetOS, "os", runtime.GOOS, "target OS")
 	flag.StringVar(&o.arch, "arch", runtime.GOARCH, "target architecture")
 	flag.StringVar(&o.action, "action", "build", "build or check (validate inputs and record module lists)")
 	flag.StringVar(&o.profile, "profile", "desktop", "component set: desktop, android-probe or android-core")
 	flag.BoolVar(&o.development, "development", false, "allow and record dirty Hub sources; kernel submodule must still match the lock")
+	flag.BoolVar(&o.prod, "prod", false, "production self-use build: clean sources, development=false and no desktop runtime license embedded")
 	flag.StringVar(&o.desktopLicensePath, "desktop-license-config", os.Getenv("EASYCONNECT_DESKTOP_LICENSE_CONFIG"), "public desktop license configuration")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -88,6 +91,9 @@ func main() {
 func run(o options) error {
 	if o.action != "build" && o.action != "check" {
 		return errors.New("-action must be build or check")
+	}
+	if o.prod && o.development {
+		return errors.New("-prod and -development cannot be used together")
 	}
 	if err := validateProfile(o); err != nil {
 		return err
@@ -112,6 +118,13 @@ func run(o options) error {
 	}
 	if !samePath(o.worker, filepath.Join(o.root, "third_party", "zju-connect")) {
 		return errors.New("Hub and Worker must use the same third_party/zju-connect submodule; external -worker overrides are no longer supported")
+	}
+	if o.out == "" {
+		if o.prod {
+			o.out = "build/prod"
+		} else {
+			o.out = "build/debug"
+		}
 	}
 	o.out = fromRoot(o.root, o.out)
 	o.inputPath = fromRoot(o.root, o.inputPath)
@@ -197,8 +210,9 @@ func run(o options) error {
 	m := manifest{
 		Schema: 2, Inputs: lock, InputSHA256: digest(data), Hub: hub, Worker: worker,
 		Go: lock.Go, Target: o.targetOS + "/" + o.arch, GOWORK: "off", Development: o.development,
-		BuildFlags: []string{"-mod=readonly", "-trimpath", "-buildvcs=false"},
-		SHA256:     map[string]string{},
+		LicenseMode: buildLicenseMode(o),
+		BuildFlags:  []string{"-mod=readonly", "-trimpath", "-buildvcs=false"},
+		SHA256:      map[string]string{},
 	}
 	for name, content := range map[string][]byte{"desktop-modules.json": hubModules, "worker-modules.json": workerModules} {
 		if err := os.WriteFile(filepath.Join(o.out, name), content, 0o644); err != nil {
@@ -222,12 +236,27 @@ func run(o options) error {
 	return nil
 }
 
-// defaultDesktopLicensePath 是随仓库管理的公开打包配置（issuer / client ID /
-// 构建号 / 验签公钥）。默认用它，正式打包就不必每次记得传路径，也不会拿错一份：
-// 配置与签发方不一致时，客户端会拒收每一份许可，只显示「无法完成授权检查」。
+// buildLicenseMode 在桌面构建收据中记录许可模式，便于核对二进制是否带运行许可门禁。
+func buildLicenseMode(o options) string {
+	if (o.profile != "desktop" && o.profile != "") || o.targetOS == "android" {
+		return ""
+	}
+	if o.desktopLicenseData != "" {
+		return "licensed"
+	}
+	return "self-use"
+}
+
+// defaultDesktopLicensePath 是仓库自带的发行授权配置（issuer / client ID /
+// 构建号 / 验签公钥），只在显式走渠道授权构建（非 -prod、非 -development）时默认使用。
+// 自用正式构建统一走 -prod（或 package-*.sh 默认的 prod 模式），不会嵌入该配置。
 const defaultDesktopLicensePath = "packaging/desktop-license/hub-license.json"
 
 func desktopLicenseBuildData(o options, root string) (string, error) {
+	// -prod 是强制自用的正式构建：忽略许可配置文件，确保产物不会意外要求在线授权。
+	if o.prod {
+		return "", nil
+	}
 	path := o.desktopLicensePath
 	// 授权配置只属于桌面 profile。Android 等 profile 既不该默认读取这份文件，
 	// 也不该因为仓库里存在它而失败（那会让 android-core 的正式构建直接报错）。

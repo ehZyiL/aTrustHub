@@ -24,17 +24,33 @@ cd "$app_root"
 # ELF 不能像 EXE 那样内嵌图标：窗口和托盘图标由程序自己读 resources/icon.png，
 # 应用菜单、Dock 则需要 hicolor 图标；这里把它们按尺寸放进包里。
 env "$go_tool" run ./cmd/appicon -icon resources/icon.png -png-dir "$bundle/share/icons/hicolor" -png-name connect-hub
+# 构建模式：prod（默认，自用正式包，不嵌运行许可）/ development（本地调试）/ licensed（渠道授权发行）。
+build_mode=${EASYCONNECT_BUILD_MODE:-prod}
+if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" == 1 ]]; then build_mode=development; fi
 build_args=(-worker "$worker_root" -out "$bundle" -os linux -arch "$target_arch")
-if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" == 1 ]]; then build_args+=(-development); fi
-bash "$app_root/scripts/build.sh" "${build_args[@]}"
+expect_auth=no
+case "$build_mode" in
+  prod) build_args+=(-prod) ;;
+  development) build_args+=(-development) ;;
+  licensed) expect_auth=yes ;;
+  *)
+    printf 'Invalid EASYCONNECT_BUILD_MODE: %s (use prod, development or licensed)\n' "$build_mode" >&2
+    exit 1
+    ;;
+esac
+if [[ "$build_mode" == licensed ]]; then
+  bash "$app_root/scripts/build.sh" "${build_args[@]}"
+else
+  EASYCONNECT_DESKTOP_LICENSE_CONFIG= bash "$app_root/scripts/build.sh" "${build_args[@]}"
+fi
 helper_protocol=$("$bundle/core/connect-hub-capture" --protocol-version)
 if [[ "$helper_protocol" != 11 ]]; then
   printf 'Linux capture helper protocol mismatch: expected 11, got %s\n' "$helper_protocol" >&2
   exit 1
 fi
 helper_authorization=$("$bundle/core/connect-hub-capture" --authorization-required)
-if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$helper_authorization" != yes ]]; then
-  printf 'Release capture helper has no embedded authorization trust\n' >&2
+if [[ "$helper_authorization" != "$expect_auth" ]]; then
+  printf 'Capture helper authorization mismatch for mode %s: expected %s, got %s\n' "$build_mode" "$expect_auth" "$helper_authorization" >&2
   exit 1
 fi
 relay_protocol=$("$bundle/core/connect-hub-relay" --protocol-version)
@@ -43,8 +59,8 @@ if [[ "$relay_protocol" != relay-process-v3 ]]; then
   exit 1
 fi
 relay_authorization=$("$bundle/core/connect-hub-relay" --authorization-required)
-if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$relay_authorization" != yes ]]; then
-  printf 'Release Relay binary has no embedded authorization trust\n' >&2
+if [[ "$relay_authorization" != "$expect_auth" ]]; then
+  printf 'Relay authorization mismatch for mode %s: expected %s, got %s\n' "$build_mode" "$expect_auth" "$relay_authorization" >&2
   exit 1
 fi
 "$go_tool" list -m all > "$bundle/desktop-modules.txt"
@@ -67,8 +83,10 @@ install -m 0644 "$app_root/docs/LINUX-QUICKSTART.md" "$bundle/README.md"
 # 发布包不携带，脚本保留在仓库 scripts/ 目录。
 cat > "$bundle/COMPONENTS.txt" <<EOF
 Connect Hub Linux bundle
+Build mode: $build_mode
+Desktop runtime license required: $expect_auth
 Architecture: $target_arch
-Worker IPC protocol: 7
+Worker IPC protocol: 8
 Worker source commit: $worker_commit
 Linux capture helper protocol: $helper_protocol
 Relay process protocol: $relay_protocol
@@ -87,7 +105,7 @@ install -m 0755 "$app_root/packaging/linux/install-capture-helper.sh" "$bundle/i
 install -m 0755 "$app_root/packaging/linux/uninstall-capture-helper.sh" "$bundle/uninstall-capture-helper.sh"
 install -m 0755 "$app_root/packaging/linux/install-desktop-entry.sh" "$bundle/install-desktop-entry.sh"
 install -m 0755 "$app_root/packaging/linux/test-worker.sh" "$bundle/test-worker.sh"
-"$bundle/test-worker.sh"
+EXPECTED_LICENSE="$expect_auth" "$bundle/test-worker.sh"
 
 printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'bundle_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)' 'cd "$bundle_dir"' 'exec "$bundle_dir/connect-hub" "$@"' > "$bundle/start.sh"
 chmod +x "$bundle/start.sh"

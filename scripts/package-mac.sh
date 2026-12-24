@@ -35,9 +35,25 @@ app_version=$(sed -n 's/^const version = "\(.*\)"$/\1/p' "$app_root/internal/des
 app_version=${app_version:-0.1.0}
 
 # 1–2. Shared binary builder, including locked inputs and module manifests.
+# 构建模式：prod（默认，自用正式包，不嵌运行许可）/ development（本地调试）/ licensed（渠道授权发行）。
+build_mode=${EASYCONNECT_BUILD_MODE:-prod}
+if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" == 1 ]]; then build_mode=development; fi
 build_args=(-worker "$worker_root" -out "$macos_bin" -os darwin -arch "$target_arch")
-if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" == 1 ]]; then build_args+=(-development); fi
-bash "$app_root/scripts/build.sh" "${build_args[@]}"
+expect_auth=no
+case "$build_mode" in
+  prod) build_args+=(-prod) ;;
+  development) build_args+=(-development) ;;
+  licensed) expect_auth=yes ;;
+  *)
+    printf 'Invalid EASYCONNECT_BUILD_MODE: %s (use prod, development or licensed)\n' "$build_mode" >&2
+    exit 1
+    ;;
+esac
+if [[ "$build_mode" == licensed ]]; then
+  bash "$app_root/scripts/build.sh" "${build_args[@]}"
+else
+  EASYCONNECT_DESKTOP_LICENSE_CONFIG= bash "$app_root/scripts/build.sh" "${build_args[@]}"
+fi
 if [[ "$target_arch" == "$($go_tool env GOHOSTARCH)" ]]; then
   relay_protocol=$("$macos_bin/core/connect-hub-relay" --protocol-version)
   if [[ "$relay_protocol" != relay-process-v3 ]]; then
@@ -45,8 +61,8 @@ if [[ "$target_arch" == "$($go_tool env GOHOSTARCH)" ]]; then
     exit 1
   fi
   relay_authorization=$("$macos_bin/core/connect-hub-relay" --authorization-required)
-  if [[ "${EASYCONNECT_DEVELOPMENT_BUILD:-0}" != 1 && "$relay_authorization" != yes ]]; then
-    printf 'Release Relay binary has no embedded authorization trust\n' >&2
+  if [[ "$relay_authorization" != "$expect_auth" ]]; then
+    printf 'Relay authorization mismatch for mode %s: expected %s, got %s\n' "$build_mode" "$expect_auth" "$relay_authorization" >&2
     exit 1
   fi
 fi
@@ -55,6 +71,7 @@ fi
 install -m 0644 "$app_root/resources/icon.png" "$resources/icon.png"
 # 使用说明跟着 .app 走：应用内「关于 → 使用说明」在 Resources 里找它。
 install -m 0644 "$app_root/docs/MACOS-QUICKSTART.md" "$resources/README.md"
+install -m 0644 "$app_root/LICENSE" "$resources/LICENSE"
 if [[ -f "$app_root/resources/icon.icns" ]]; then
   install -m 0644 "$app_root/resources/icon.icns" "$resources/icon.icns"
 fi
@@ -122,8 +139,10 @@ done
 
 cat > "$bundle/COMPONENTS.txt" <<EOF
 Connect Hub macOS bundle
+Build mode: $build_mode
+Desktop runtime license required: $expect_auth
 Architecture: $target_arch
-Worker IPC protocol: 7
+Worker IPC protocol: 8
 Worker source commit: $worker_commit
 Relay process protocol: relay-process-v3
 Scope: VPN tunnel, proxy and browser login on macOS.

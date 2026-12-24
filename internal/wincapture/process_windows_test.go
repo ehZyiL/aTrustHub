@@ -50,7 +50,7 @@ func TestWindowsProcessFixture(t *testing.T) {
 
 func TestWindowsChildrenOutliveRoot(t *testing.T) {
 	if windows.GetCurrentProcessToken().IsElevated() {
-		t.Fatal("Run tests as an ordinary user")
+		t.Skip("需要普通用户令牌运行（Prepare 拒绝管理员令牌）；管理员会话/CI runner 跳过")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -126,7 +126,7 @@ func TestWindowsChildrenOutliveRoot(t *testing.T) {
 
 func TestWindowsLaunchBarrierChildrenAndDetach(t *testing.T) {
 	if windows.GetCurrentProcessToken().IsElevated() {
-		t.Fatal("Run this test as an ordinary user, not as administrator")
+		t.Skip("需要普通用户令牌运行（Prepare 拒绝管理员令牌）；管理员会话/CI runner 跳过")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -229,6 +229,9 @@ func TestWindowsLaunchBarrierChildrenAndDetach(t *testing.T) {
 }
 
 func TestWindowsCancelledLaunchCreatesNoProcess(t *testing.T) {
+	if windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("需要普通用户令牌运行（Prepare 拒绝管理员令牌）；管理员会话/CI runner 跳过")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	exe, _ := os.Executable()

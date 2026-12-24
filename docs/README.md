@@ -62,7 +62,7 @@ docs/
 | Windows 清理 CLI | **v3** + 能力 `cleanup-task-v2` | `cmd/app-cleanup/main.go`；任务协议使用 `internal/components` 版本 `1` |
 | Go 版本 | `go.mod` 声明 `1.27.3`，构建锁 **`1.27.4`** | `go.mod` 的 `go` 指令与 `packaging/build-inputs.json` 的 `go`（构建器精确匹配 `go env GOVERSION`） |
 | Android 工具链 | minSdk **29** / compile+target **36** / build-tools **36.0.0** / JDK **17** / Gradle **8.13** / AGP **8.13.2** / Kotlin **2.2.21** | `packaging/build-inputs.json` 的 `android` 对象 |
-| 当前版本号 | 桌面与 Android 均为 **`0.3.9`**（Android `versionCode = 14`） | `internal/desktop/app.go` 的 `version`/`appBuild`、`mygo.json`、`android/app/build.gradle.kts` |
+| 当前版本号 | 桌面与 Android 均为 **`0.3.10`**（Android `versionCode = 15`） | `internal/desktop/app.go` 的 `version`/`appBuild`、`mygo.json`、`android/app/build.gradle.kts` |
 | 桌面构建模式 | 默认 **`prod`（公开版）**：`development=false`、`license_mode=self-use`、不嵌桌面运行许可；`development` 为本地调试；`licensed` 为显式授权模式 | `scripts/buildtool/main.go`、各 `scripts/package-*.sh`；授权配置文件为 `packaging/desktop-license/hub-license.json`（仅 `licensed` 模式默认使用） |
 
 各组件协议号彼此独立。修改协议常量时，必须同步对端实现、打包脚本中的 `--protocol-version` 断言以及本表。

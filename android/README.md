@@ -7,7 +7,7 @@ Android 端与桌面端共用 Go 核心，外层使用独立的 Kotlin + Compose
 功能、体验及数据兼容边界见[桌面与 Android 对照](../docs/design/platform-differences.md)。联网与本地数据说明见[隐私与联网行为](../docs/PRIVACY.md)。
 
 - 应用 ID：`io.github.ehzyil.connecthub`
-- 版本：`versionCode` / `versionName` 当前为 `14` / `0.3.9`，以 `android/app/build.gradle.kts` 为准
+- 版本：`versionCode` / `versionName` 当前为 `15` / `0.3.10`，以 `android/app/build.gradle.kts` 为准
 - 构建输入唯一真源：[`packaging/build-inputs.json`](../packaging/build-inputs.json)（Go、JDK、SDK、Gradle 及依赖版本）
 - 当前定位：**开发／候选构建**。收据中的 `release_approved=false` 表示该构建尚未获得发行批准。
 

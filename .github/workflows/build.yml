@@ -15,7 +15,7 @@ on:
         type: string
         default: ""
       build_mode:
-        description: "桌面端构建模式：prod 公开版（默认，不嵌许可）或 licensed 授权模式（嵌入 hub-license.json）"
+        description: "手动派发时的桌面构建模式：prod 公开版（默认）或 licensed 授权模式（推 v* tag 时固定为 licensed）"
         required: false
         type: choice
         options:
@@ -45,9 +45,8 @@ env:
   GOWORK: "off"
   GOTOOLCHAIN: local
   GOPROXY: https://goproxy.cn,https://proxy.golang.org,direct
-  # 默认打 prod 公开版（干净源码、development=false、不嵌许可）；只有手动显式选择 licensed 才打授权模式。
-  # 推 tag 触发时 inputs.build_mode 为空，回落为 prod 公开版。
-  EASYCONNECT_BUILD_MODE: ${{ inputs.build_mode || 'prod' }}
+  # 推 v* tag 固定打授权模式（licensed）并发布到 R2 签名清单；手动派发按 build_mode 选择（默认 prod 公开版）。
+  EASYCONNECT_BUILD_MODE: ${{ (startsWith(github.ref, 'refs/tags/v') && 'licensed') || inputs.build_mode || 'prod' }}
 
 jobs:
   build-windows:
@@ -530,8 +529,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: 发布 GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release)
+    name: 发布渠道产物（R2 清单或 GitHub Release）
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.create_release || inputs.publish_r2))
     needs: [build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -617,9 +616,10 @@ jobs:
           echo "::error::publish_r2=true 仅允许在 build_mode=licensed 授权模式下使用；公开版（prod）只发布到 GitHub Release。"
           exit 1
 
-      # 公开版默认只发布到 GitHub Release；授权模式手动勾选 publish_r2 且配置了 R2 Secrets 时，才上传到自建 cf-auth + R2。
+      # 推 v* tag（授权模式）默认发布到 cf-auth + R2 stable 清单，不发 GitHub Release；
+      # 手动派发授权模式需显式勾选 publish_r2=true 才上传 R2。缺凭据时 tag 发布硬失败不静默跳过。
       - name: 发布到 R2 并登记版本
-        if: inputs.publish_r2 == true && env.EASYCONNECT_BUILD_MODE == 'licensed' && startsWith(steps.release_tag.outputs.tag, 'v')
+        if: env.EASYCONNECT_BUILD_MODE == 'licensed' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_r2 == true) && startsWith(steps.release_tag.outputs.tag, 'v')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
@@ -630,14 +630,19 @@ jobs:
           NOTES_FILE: ${{ steps.notes.outputs.body }}
         run: |
           set -euo pipefail
-          if [[ -z "${RELEASE_TOKEN:-}" || -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+          if [[ -z "${RELEASE_TOKEN:-}" || -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${R2_BUCKET:-}" ]]; then
+            if [[ "${{ github.event_name }}" == push ]]; then
+              echo "::error::v* 标签授权发行必须配置 R2_BUCKET、RELEASE_TOKEN 与 CF_API_TOKEN，不能静默跳过。" >&2
+              exit 1
+            fi
             printf '未配置 R2 发布凭据，跳过\n'
             exit 0
           fi
           bash notes/scripts/publish-releases.sh dist "${TAG#v}" "${NOTES_FILE:-}"
 
+      # 只有手动派发显式设置 create_release=true 时才创建/更新 GitHub Release；推 v* tag 不占用 releases/latest。
       - name: 清理旧资产（只保留发布需要的文件）
-        if: startsWith(steps.release_tag.outputs.tag, 'v')
+        if: github.event_name == 'workflow_dispatch' && inputs.create_release && startsWith(steps.release_tag.outputs.tag, 'v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -660,6 +665,7 @@ jobs:
           done
 
       - name: 创建并发布 Release
+        if: github.event_name == 'workflow_dispatch' && inputs.create_release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_tag.outputs.tag }}

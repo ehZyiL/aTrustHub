@@ -92,8 +92,8 @@ android {
         applicationId = "io.github.ehzyil.connecthub"
         minSdk = (mobile["min_sdk"] as Number).toInt()
         targetSdk = (mobile["target_sdk"] as Number).toInt()
-        versionCode = 14
-        versionName = "0.3.9"
+        versionCode = 15
+        versionName = "0.3.10"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "UPDATE_ENDPOINT", JsonOutput.toJson(
             if (updateIssuer.isEmpty()) "" else "$updateIssuer/api/public/desktop-updates"))

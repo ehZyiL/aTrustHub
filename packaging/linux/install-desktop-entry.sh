@@ -9,7 +9,8 @@ set -euo pipefail
 
 bundle_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 data_dir=${XDG_DATA_HOME:-$HOME/.local/share}
-app_id=easyconnect-hub
+app_id=connect-hub
+legacy_app_id=easyconnect-hub
 bundle_icon=connect-hub
 entry="$data_dir/applications/$app_id.desktop"
 icons_root="$data_dir/icons/hicolor"
@@ -25,9 +26,11 @@ refresh() {
 }
 
 if [[ ${1:-} == --remove ]]; then
-  rm -f -- "$entry"
-  for size in "${icon_sizes[@]}"; do
-    rm -f -- "$icons_root/${size}x${size}/apps/$app_id.png"
+  for id in "$app_id" "$legacy_app_id"; do
+    rm -f -- "$data_dir/applications/$id.desktop"
+    for size in "${icon_sizes[@]}"; do
+      rm -f -- "$icons_root/${size}x${size}/apps/$id.png"
+    done
   done
   refresh
   printf 'Removed %s\n' "$entry"
@@ -42,6 +45,12 @@ fi
 # desktop 文件里的值：反斜杠和双引号要转义，路径带空格时整体加引号。
 exec_value=$(printf '%s' "$bundle_dir/start.sh" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
 exec_value="\"$exec_value\""
+
+# 清理改名前旧包写入的 easyconnect-hub 菜单项和图标，避免应用菜单出现双入口。
+rm -f -- "$data_dir/applications/$legacy_app_id.desktop"
+for size in "${icon_sizes[@]}"; do
+  rm -f -- "$icons_root/${size}x${size}/apps/$legacy_app_id.png"
+done
 
 mkdir -p "$data_dir/applications"
 missing=0
@@ -61,12 +70,12 @@ cat > "$entry" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Connect Hub
-Comment=EasyConnect multi-gateway desktop client
+Comment=Multi-gateway VPN client for EasyConnect and aTrust
 Exec=$exec_value
 Icon=$app_id
 Terminal=false
 Categories=Network;
-Keywords=EasyConnect;VPN;ZJU;
+Keywords=ConnectHub;EasyConnect;aTrust;VPN;
 StartupWMClass=$app_id
 EOF
 

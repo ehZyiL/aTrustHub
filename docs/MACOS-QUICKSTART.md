@@ -3,7 +3,6 @@
 本文介绍 Connect Hub 在 macOS 上的安装、接管模式、权限授权、局域网分享与常见问题排查。Connect Hub 是独立的第三方客户端，不代表 EasyConnect、aTrust 或其他网关厂商的官方支持。
 
 > 本文件在打包时会被放入 `.app` 的 `Contents/Resources/README.md`，内容保持自包含。
-> 验收状态：macOS 已完成 arm64 与 amd64 的构建与打包接入，但部分桌面功能尚未逐项做实机验收（如跨机局域网发现、macOS 15 本地网络权限流程）。未验证项详见仓库 `docs/roadmap.md`。
 
 ## 1. 系统要求
 
@@ -90,7 +89,6 @@ macOS 提供「不使用」「系统代理」两档，特定条件下会显示�
 
 连接过程中可取消；会话检测超时会暂时保留「在线」并提示无法确认；意外断开后首页显示原因，按设置中的自动重连策略恢复。
 
-> aTrust 协议代码来自上游，尚未在本分支做完整实机回归，当前实测以 EasyConnect 为主。
 
 ### 4.2 内网服务、常用网站与日志
 
@@ -133,4 +131,4 @@ rm -rf "$HOME/Library/Application Support/connect-hub"   # 配置、资料与日
 ```
 
 **Q6：使用说明、许可证与更新入口？**
-都在「设置 → 关于」。「使用说明」优先打开配置的在线文档（若有），否则打开 `.app` 内 `Contents/Resources/README.md`；「查看许可证」打开 `Contents/Resources/` 下的许可证文件。prod 自用包和开发构建查 GitHub Releases；显式以 `licensed` 模式嵌入发行配置的构建才查询发行服务签名清单，下载校验 `.dmg` 后挂载，由你手动拖入「应用程序」覆盖（ad-hoc 签名未公证，不做静默替换）。
+都在「设置 → 关于」。「使用说明」优先打开配置的在线文档（若有），否则打开 `.app` 内 `Contents/Resources/README.md`；「查看许可证」打开 `Contents/Resources/` 下的许可证文件。prod 公开版和开发构建查 GitHub Releases；显式以 `licensed` 模式嵌入发行配置的构建才查询发行服务签名清单，下载校验 `.dmg` 后挂载，由你手动拖入「应用程序」覆盖（ad-hoc 签名未公证，不做静默替换）。

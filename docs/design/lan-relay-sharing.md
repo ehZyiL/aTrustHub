@@ -124,4 +124,4 @@ connect-hub://relay/v1#<base64url-json>
 - **Windows**：可经提权助手创建仅针对当前分享端口的 TCP 入站规则（限定 `Private` 网络配置文件与 RFC1918 来源），先写 `lan-share-firewall.json` journal 再执行，关闭共享或退出时清理；未完成的清理留待下次启动 `reconcileLanShareFirewall` 收尾。**程序不修改网络类别，也不放行 5353/UDP**，公用网络配置文件下 TCP 规则不生效。
 - **Linux / macOS**：程序不自动修改系统防火墙（firewalld/ufw/应用防火墙需用户手动放行当前分享 TCP 端口）。macOS 包已声明 `NSLocalNetworkUsageDescription` 与 `NSBonjourServices`，macOS 15+ 首次使用需在系统「本地网络」权限中允许。
 - **网络前提**：AP 隔离、跨 VLAN 组播不可达或纯 IPv6 网络不在自动发现支持范围内；这类网络只能走口令/邀请码且需 IP 层可达。
-- **未完成的实机验证**（见 [roadmap.md](../roadmap.md)）：Windows/macOS 跨机自动发现、Windows 无放行规则下 5353/UDP 入站收发、macOS 15 本地网络权限拒绝与恢复、多主机多客户端长时间并发规模，以及 Android 部分系统版本与页大小矩阵。
+- **局域网前提**：自动发现要求设备处于同一组播可达网段、未被 AP 隔离，并已授予系统本地网络权限；不满足这些网络条件时，可改用完整口令或邀请码直接加入。

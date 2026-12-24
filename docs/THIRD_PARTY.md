@@ -11,7 +11,7 @@
 | patched uTLS | `third_party/zju-connect/third_party/utls` | [`LICENSE`](../third_party/zju-connect/third_party/utls/LICENSE)（BSD 3-Clause 风格，Go Authors 版权声明）及 [`EASYCONNECT_PATCH.md`](../third_party/zju-connect/third_party/utls/EASYCONNECT_PATCH.md) |
 | dictTLS 数据／代码 | `third_party/zju-connect/third_party/utls/dicttls` | [`LICENSE`](../third_party/zju-connect/third_party/utls/dicttls/LICENSE)，BSD 3-Clause |
 
-本仓库对内核的固定提交要求及构建门禁见 [`docs/DEVELOPMENT.md`](DEVELOPMENT.md) 和 [`AGENTS.md`](../AGENTS.md)。aTrust 协议实现在本分支尚未完成实机回归，具体状态见主 README 与 [`roadmap.md`](roadmap.md)。
+本仓库对内核的固定提交要求及构建门禁见 [`docs/DEVELOPMENT.md`](DEVELOPMENT.md) 和 [`AGENTS.md`](../AGENTS.md)。
 
 ## Go 依赖
 

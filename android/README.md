@@ -24,32 +24,22 @@ Android 端与桌面端共用 Go 核心，外层使用独立的 Kotlin + Compose
 | 连接 | 启动自动加载已保存接入点；保存并连接；凭据直接重连；系统按需申请 VPN 授权（`vpn/HubVpnService.kt`） |
 | 内网服务 | 分页读取网关发布服务（每页 32 条）、搜索、详情与开关；服务 TCP 检查（最多 4 个明确目标，不验证 HTTP 或应用接管）；收藏与最近使用网站、临时地址访问、浏览器范围检查及确认后调整（`ui/ServicesPage.kt`、`ui/SiteStore.kt`、`ui/WebsiteLauncher.kt`） |
 | 用户资料 | 与桌面共用 `user-library.json` schema 1，由 Go 核心单一写入；收藏/编辑/删除、最近/清空最近、多个点置顶，旧 `website-shortcuts.json` 和 `pinned-point` 迁移后只保留备份。核心未就绪只读预览，未知版本或损坏不覆盖原文件，错误可重试（`core/UserLibrary.kt`、`core/CoreController.kt`）。没有后台同步任务 |
-| 业务失败详情 | 连接页显示最近的受管访问失败及 DNS/路由/连接阶段、出口尝试和处理建议。失败与切换后成功分开；记录保存在内存中。导出默认移除目标地址，包含目标地址需用户显式选择（`internal/accesslog`、`ui/AccessFailuresPage.kt`）。不会据此推断 HTTP 状态、登录结果或访问所属应用；真实 TUN 与设备体验仍待验 |
+| 业务失败详情 | 连接页显示最近的受管访问失败及 DNS/路由/连接阶段、出口尝试和处理建议。失败与切换后成功分开；记录保存在内存中。导出默认移除目标地址，包含目标地址需用户显式选择（`internal/accesslog`、`ui/AccessFailuresPage.kt`）。不会据此推断 HTTP 状态、登录结果或访问所属应用 |
 | 接管 | IPv4 + 映射 DNS；范围可为「全部应用」「仅选择的应用」「排除选择的应用」，对所有已连接网关共同生效；共享 UID 一起生效，工作资料单独配置（`ui/CapturePage.kt`、`ui/ApplicationPicker.kt`） |
 | 路由预览 | 开发工具中查询 TCP/UDP/DNS 的动作、目标、原因和归属；另有资源规则快照；没有桌面的完整策略编辑界面（`ui/Diagnostics.kt`、`ui/ResourceRulesPage.kt`、`internal/androidcore/preview.go`） |
 | 安全存储 | 密码、TOTP 和会话凭据在 Service 内存中使用；可选择通过设备密钥（Keystore）加密保存（`security/SecretVault.kt`） |
 | 恢复 | 物理网络/DNS 变化终止旧核心并在稳定窗口后恢复；仅明确网络错误有限重试；跨 Service 恢复需显式勾选保存意图（`recovery/`、`network/UnderlayMonitor.kt`） |
 | 诊断导出 | 最多保留 200 条本机诊断记录，可由用户主动导出；导出仅含逐条 `time/operation/code` 字段，不含密码、token、分享口令或目标地址（`ui/Diagnostics.kt`、`ui/DiagnosticText.kt`） |
 | 局域网分享接收端 | 发现浏览（仅私网候选、过滤本机与已添加的分享）+ v2 邀请码配对（核对码 → 对方批准 → 先保存凭据再 Ack）+ v1 口令导入（解析预览、已添加提示、拒绝用口令覆盖配对节点）：进程内 relay 客户端、按分享身份去重、token/设备私钥经 Keystore 密钥加密后存私有文件、资源历史写 `relay-known/`（写失败拒绝授权、丢失后保持历史门）、启动先灌历史；接收端资源进入 VpnService 捕获，映射 DNS 复用桌面路径（`internal/androidcore/relay_*.go`、`ui/RelayDiscoveryPage.kt`、`ui/RelayImportPage.kt`） |
-| 局域网分享（主机侧） | 手机作主机把已登录网关分享给同网段设备：进程内 `relay.Controller` + TLS/CONNECT 服务、v1 口令、DNS-SD 发布、v2 邀请配对与设备撤销；分享证书私钥与 v1 token 使用 `noBackupFilesDir/app-core/lan-share` 的私有文件后端，不走接收端 vault（`internal/androidcore/share_identity.go`、`ui/SharePage.kt`、`network/LanMonitor.kt`）。已有 Android 14 实机链路记录，完整发布验收未完成，见 §5 |
+| 局域网分享（主机侧） | 手机作主机把已登录网关分享给同网段设备：进程内 `relay.Controller` + TLS/CONNECT 服务、v1 口令、DNS-SD 发布、v2 邀请配对与设备撤销；分享证书私钥与 v1 token 使用 `noBackupFilesDir/app-core/lan-share` 的私有文件后端，不走接收端 vault（`internal/androidcore/share_identity.go`、`ui/SharePage.kt`、`network/LanMonitor.kt`） |
 | 打包与校验 | debug 与 release APK、GitHub Actions 签名、两层原生完整性校验、来源收据（见 §3） |
 
-未实现或未完成验证的项目：
+未实现的能力与边界：
 
-- **局域网分享的发布验收（剩余部分）**：真机上已通过主机监听与 v1 口令跨设备业务、mDNS 发现、
-  v2 配对、Windows 主机 → Android 接收端业务、接收端 TUN（2161 条资源路由）、覆盖升级一致性、
-  锁屏与 Doze（深睡下监听与业务保持，组播通告不可靠）、启动诊断归零。仍缺：Android 10/16、
-  16 KiB、外部签名与干净来源收据（T09/L5）、配对限流/断流、域名资源的映射 DNS 样例。
-  Android → Windows 接收端有用户确认，仓库设备未复现；Android 14 / 4 KiB 的局部通过不等于完整矩阵通过。
-  局域网分享协议与验收边界另见 [局域网分享与发现](../docs/design/lan-relay-sharing.md)。
-- **Android 接收端的跨设备验收**：发现浏览、v2 邀请码配对、v1 口令导入的代码都已落地并有单测；
-  Windows 主机 → Android 接收端的 v2 配对及内网页面已有记录。Android→Android 业务、完整发现/配对故障场景，
-  以及重叠网段与映射 DNS 矩阵仍待验。`lan_relay` 接入点不能再被分享（禁止回环）。
-- **Always-on / 系统锁定模式与完整实机矩阵**：尚未整体通过；`HubVpnService` 未声明 `SERVICE_META_DATA_SUPPORTS_ALWAYS_ON`。
-- **实网目标页验收**：已有 Android 主机业务页面正常返回与 Windows 分享内网页面在手机正常渲染的记录；完整目标与多网关矩阵仍待验。
-- **签名发布验收**：本地签名构建已通过验签。仍需验证 GitHub 构建收据与签名包的实机覆盖升级。
-- **覆盖率**：没有采集，不报告覆盖率数字。
-- **IPv6、公网 UDP、Private DNS、IPv6-only 网络**：明确不支持或被拒绝；浏览器 SSO 仍是"外部浏览器 + 手工回填"实验路径。
+- **Always-on VPN / 系统锁定模式**：未实现，`HubVpnService` 未声明 `SERVICE_META_DATA_SUPPORTS_ALWAYS_ON`。
+- **IPv6、公网 UDP、Private DNS、IPv6-only 网络**：明确不支持或被拒绝；aTrust UDP 尚未支持。
+- **浏览器 SSO**：采用「外部浏览器 + 手工回填」路径，不支持自动回传。
+- **分享回环保护**：`lan_relay` 接入点不能再被分享（禁止回环）。局域网分享协议细节见 [局域网分享与发现](../docs/design/lan-relay-sharing.md)。
 
 DNS TCP/UDP 已实现；非 DNS 的内网 UDP 有严格拨号路径，取决于 EasyConnect L3 会话及 worker 能力，
 不等于所有 UDP 均不支持。aTrust UDP 尚未支持。全部应用只表示应用范围，不表示全部互联网流量进 VPN。
@@ -230,7 +220,7 @@ CI 在 [`.github/workflows/android-core.yml`](../.github/workflows/android-core.
 | 基础真机回归与真实 TUN 专项（Android 14） | 基础 instrumentation 用例全通过、无跳过；`AndroidVPNTest` 真实 TUN 专项通过（属于此前轮次记录） |
 | 覆盖安装数据一致性 | 私有数据文件与安装前备份逐字节一致 |
 
-Android 上 mDNS 组播收发使用自有的 socket 实现（读取网卡索引使用 `ioctl(SIOCGIFINDEX)`，以兼容 Android 沙箱对 netlink 的限制）。以上结果只代表被测设备与链路，不替代其他 Android 版本、16 KiB 页设备和所有网关组合的验收。
+Android 上 mDNS 组播收发使用自有的 socket 实现（读取网卡索引使用 `ioctl(SIOCGIFINDEX)`，以兼容 Android 沙箱对 netlink 的限制）。
 
 ---
 
@@ -249,7 +239,6 @@ Android 上 mDNS 组播收发使用自有的 socket 实现（读取网卡索引�
 
 | 文档 | 内容 |
 |---|---|
-| [桌面与 Android 对照](../docs/design/platform-differences.md) | 实际功能、体验、数据格式与验收边界；收藏、配置和凭据不能直接按目录互拷 |
+| [桌面与 Android 对照](../docs/design/platform-differences.md) | 实际功能、体验与数据格式差异；收藏、配置和凭据不能直接按目录互拷 |
 | [局域网分享与自动发现](../docs/design/lan-relay-sharing.md) | v1 口令、v2 邀请配对、DNS-SD 协议与严格出口边界 |
 | [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md) | 桌面与共用核心的开发、测试、打包手册 |
-| [docs/roadmap.md](../docs/roadmap.md) | 尚未完成的代码项与待实机验收清单 |

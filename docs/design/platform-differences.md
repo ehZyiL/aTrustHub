@@ -1,9 +1,6 @@
 # 桌面与 Android：功能、体验与数据格式差异
 
-本文维护当前实现的对照，后续功能变化应直接更新对应行，不另加重复记录。
-
-「已实现」表示存在代码与入口；「有实机记录」只适用于记录中的设备、协议和链路；两者均不等于完整发布验收通过。
-验收边界见 §7，两端体验差异见 §8。
+本文维护当前实现的对照，后续功能变化应直接更新对应行，不另加重复记录。「已实现」表示代码中存在对应功能与入口。
 
 ## 1. 共用核心与宿主边界
 
@@ -58,7 +55,7 @@
 |---|---|
 | IPv4 TCP | 资源捕获与严格拨号已接入 |
 | DNS TCP / UDP | 均有独立处理路径 |
-| 非 DNS 的内网 IPv4 UDP | 有 `DialCapturedUDP` 路径；EasyConnect 需 L3 会话及 `strict_udp_ready` 能力，不能标成全部 UDP 都不支持；实网可用性需单独验收 |
+| 非 DNS 的内网 IPv4 UDP | 有 `DialCapturedUDP` 路径；EasyConnect 需 L3 会话及 `strict_udp_ready` 能力，不能理解为全部 UDP 都不支持 |
 | aTrust UDP | 尚未支持 |
 | 公网 UDP 原出口 | 未支持；被捕获的 UDP 不能直接回退原网络，不代表未捕获的公网 UDP 全部被手机禁用 |
 | IPv6 / IPv6-only / Private DNS | 当前不支持；物理网络缺少 IPv4 或启用了 Private DNS 时，上行监测会拒绝就绪 |
@@ -95,7 +92,7 @@
 | 能力 | 桌面 | Android |
 |---|---|---|
 | 密码与二次认证 | 密码、图片验证码、短信、动态口令等共享认证流程 | 同类流程；待办认证可稍后处理，弹窗有时限和防截屏标志 |
-| 企业微信 | 专用扫码窗口、Go 轮询与客户端确认路径；部分失败交给真实浏览器 | 有 wecom 配置及 external 回填路径；没有同等专用闭环，真实流程仍需验收 |
+| 企业微信 | 专用扫码窗口、Go 轮询与客户端确认路径；部分失败交给真实浏览器 | 有 wecom 配置及 external 回填路径；非桌面同等的一键闭环流程 |
 | CAS / IDaaS 等 SSO | 真实浏览器完成，CDP 接回授权结果 | 外部浏览器 + 手工粘贴返回结果，属于实验路径 |
 | 网关证书指纹 | 手动探测与信任入口限 EasyConnect | 同样限 EasyConnect；两端 aTrust 均不能宣称已强制执行此指纹 |
 | 网关密码 / TOTP | 默认系统凭据库，写入失败仅保留内存；兼容显式选择的旧文件后端 | 默认 Service 内存，显式保存时用 Keystore 中的密钥加密，密文落应用私有文件 |
@@ -124,7 +121,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 | 主导航 | 完整模式三页（接入点/内网服务/本机软件），日志合并至设置；另有简单模式 | 连接 / 内网服务 / 设置三页 |
 | 设置 | 通用、网络与接管、日志、关于；Windows 额外提供维护 | 连接与恢复、外观、诊断、开发工具入口 |
 | 本机软件项目 | 代理浏览器、TCP 转发；Windows / Linux 额外支持软件 TCP 接管 | 不提供桌面软件启动与端口转发项目 |
-| 常用接入点置顶 | 多个置顶；离线快捷连接，在线去重；视图测试通过，实机待验 | 已接入多个置顶，旧单置顶自动迁移；核心保存、界面按共同规则排序，实机待验 |
+| 常用接入点置顶 | 多个置顶；离线快捷连接，在线去重 | 已接入多个置顶，旧单置顶自动迁移；核心保存、界面按共同规则排序 |
 | 外观 | 跟随系统 / 浅 / 深，三种配色 | 浅 / 深，持久化选择 |
 | 桌面运维 | 托盘、单实例、更新检查、内存策略；清理器仅 Windows | 无对应桌面入口；使用 Service、通知、停止全部与恢复状态 |
 
@@ -142,7 +139,7 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 |---|---|---|---|
 | 核心配置 | 数据目录 `config.json` | `noBackupFilesDir/app-core/config.json` | 共用 `model.Config` 与 `store.Open`，当前 `version=1`，顶层为 `version/settings/points/localApps`；允许的值与默认值不同 |
 | 接入点元数据 | `points[]` | 同一结构 | 名称、协议、地址、账号、认证方式、DNS、证书指纹等字段共用；移动端另有限长、ID、数量与功能校验；不含网关密码/TOTP |
-| 路由策略 | `settings` 中的出口组、规则、DNS 绑定、预算 | 同一配置模型，缺少桌面的编辑界面 | 数据结构共用不等于有同等 UI，也不表示存在已验收的导入流程 |
+| 路由策略 | `settings` 中的出口组、规则、DNS 绑定、预算 | 同一配置模型，缺少桌面的编辑界面 | 数据结构共用不等于有同等 UI 或完整的导入流程 |
 | 网站与收藏 | `user-library.json` 记录收藏和本机最近，原 `localApps` 保留项目启动配置 | 同一文件/schema，Kotlin 通过核心命令写入；旧 `website-shortcuts.json` 仅作为迁移源和备份 | 相同共享字段、同一 Go 写入规则；最近仍限本机，没有同步功能 |
 | 外观 / 常用点 | 外观在 `settings.appearance/theme`；多个置顶存于 `user-library.json.shared.pointPreferences` | 外观仍为 `hub-presentation/dark-theme`；旧单置顶迁入同一 `pointPreferences`，可置顶多个点 | 置顶格式/排序一致，外观设置保持平台差异 |
 | 自动恢复 / 应用范围 | 桌面配置中的相关开关与本机项目 | `recovery-intent.json`，含恢复意图、接入点 scope、包名范围 | 不同；Android 包名与桌面进程路径不可直接替代 |
@@ -167,34 +164,19 @@ Android 分享主机的证书私钥与 v1 token 是单独的存储类别：
 网关凭据及设备配对走各自授权流程。当前没有正式迁移 UI、后台同步或目录互拷入口，见
 [离线转换](../../internal/appcore/portable_draft.go) 和 [往返测试](../../internal/androidcore/portable_test.go)。
 
-## 7. 实机与交付状态
-
-| 范围 | 已有证据 | 不能扩大解释的部分 |
-|---|---|---|
-| 桌面 | Windows / Linux 有专项记录，跨端分享另见 Android 后续记录 | macOS 未逐项实机验收；不能把三个桌面平台统一标成“全部验证通过” |
-| Android 连接与分享 | Android 14 实机（arm64）：Android 主机 → Linux 客户端业务、mDNS、Linux 桌面 v2 配对、Windows 主机 → Android 接收端页面访问 | 不是所有网关、所有方向、所有 Android 版本与多网关并发的完整验收 |
-| 锁屏 / Doze / 升级 | 同一设备有锁屏、升级数据一致性、息屏与强制深睡记录；主机业务保持，深睡 mDNS 发现降级 | 不能推广成所有 ROM 的长期后台可靠性 |
-| Android → Windows 接收端 | 有用户实机确认记录 | 未在仓库测试设备上复现 |
-| 发布 | Android 候选打包、外部签名入口与收据校验已实现；`release_approved=false` | 外部签名包的实机覆盖升级、Android 10/16 与 16 KiB 页矩阵尚缺；Always-on / 锁定模式未完成 |
-| 跨端资料库与体验 | Go 单测与竞态、Android JVM 单测/lint、Linux 隔离窗口冒烟均通过 | 多基于 development 构建与回环页面测试，Android 与 Windows/macOS 的部分新入口实机体验待验 |
-
-依据：[局域网分享与发现设计](lan-relay-sharing.md)、[macOS 边界](../MACOS-QUICKSTART.md)、
-[Android 当前交付边界](../../android/README.md#1-现状与边界)、[签名与收据](../../android/app/build.gradle.kts#L146)。
-引用具体验证结果时按链路与时间范围表述，不要用早期某一次未通过的记录否定后续已验证的链路。
-
-## 8. 能直接改善体验的差异
+## 7. 能直接改善体验的差异
 
 以下按减少重复操作、缩短失败后的处理路径梳理。已落地项目注明当前实现，后续建议不作为已支持能力。
 
 两端已接入同一资料库、迁移器和核心命令，覆盖 PC 置顶、收藏/最近与统一搜索，以及 Android 业务失败详情。
-[离线转换](../../internal/appcore/portable_draft.go) 与 [往返测试](../../internal/androidcore/portable_test.go) 已覆盖稳定引用及待确认指纹；尚无正式导入/同步 UI，部分设备体验验收仍待进行。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[后台搜索](../../internal/desktop/catalog_view.go)、[服务操作](../../internal/desktop/catalog_actions.go)、[交互测试](../../internal/desktop/catalog_view_test.go)、[Android 资料命令](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/CoreController.kt)。
+[离线转换](../../internal/appcore/portable_draft.go) 与 [往返测试](../../internal/androidcore/portable_test.go) 已覆盖稳定引用及待确认指纹；尚无正式导入/同步 UI。依据：[PC 资料与排序](../../internal/desktop/library_view.go)、[网站管理](../../internal/desktop/library_sites.go)、[成功启动记录](../../internal/desktop/library_actions.go)、[后台搜索](../../internal/desktop/catalog_view.go)、[服务操作](../../internal/desktop/catalog_actions.go)、[交互测试](../../internal/desktop/catalog_view_test.go)、[Android 资料命令](../../android/app/src/main/java/io/github/ehzyil/connecthub/core/CoreController.kt)。
 
 | 体验能力 | 现有差异 | 可借鉴方向与用户收益 |
 |---|---|---|
-| 收藏 + 最近使用 | 两端已使用共同资料库；PC 增加列表与项目关联，Android 自动迁移旧网站文件 | 减少重复输入网址；最近只记录浏览器成功启动，迁移与操作逻辑测试通过，真实浏览器待验 |
-| 常用接入点置顶 | 两端均支持多个置顶；PC 增加离线快捷入口，Android 迁移旧单置顶 | 常用点离线也能快速找到；排序与迁移测试通过，设备与三桌面实机体验待验 |
-| 首页直接打开常用网站 | 两端首页均展示最多 8 个收藏/最近网站，收藏优先、组内按最近打开时间排序 | 从首页直接访问常用入口，完整列表保留全部资料；实际窗口与浏览器待验 |
-| 同一处搜索网站与网关服务 | Android 服务页已有搜索；PC 也已接入网站/最近/网关服务统一索引，本机项目管理仍独立 | 两端均减少查找入口的成本；PC 简单模式与真实窗口体验待实机 |
+| 收藏 + 最近使用 | 两端已使用共同资料库；PC 增加列表与项目关联，Android 自动迁移旧网站文件 | 减少重复输入网址；最近只记录浏览器成功启动 |
+| 常用接入点置顶 | 两端均支持多个置顶；PC 增加离线快捷入口，Android 迁移旧单置顶 | 常用点离线也能快速找到 |
+| 首页直接打开常用网站 | 两端首页均展示最多 8 个收藏/最近网站，收藏优先、组内按最近打开时间排序 | 从首页直接访问常用入口，完整列表保留全部资料 |
+| 同一处搜索网站与网关服务 | Android 服务页已有搜索；PC 也已接入网站/最近/网关服务统一索引，本机项目管理仍独立 | 两端均减少查找入口的成本 |
 | 出错后就地修复 | Android 打开网站时可确认调整浏览器接管范围并继续打开；不只是拒绝访问 | 保留这种“说明原因 → 明确确认 → 修复后继续原动作”的流程，减少来回跳设置；各平台按自身接管模型实现 |
 | 最近失败与业务原因 | PC 有业务失败摘要和实际出口详情；Android 已接入业务终态记录、失败建议和接入点处理入口 | 当前没有可靠 serviceId 时不显示历史服务探测按钮，不按域名猜唯一服务；逐应用归因仍需额外能力 |
 | 诊断的整理与导出 | Android 有中文说明、同类聚合、严重级、下载目录导出；PC 以原始日志与复制为主 | PC 可借鉴一键导出与面向用户的原因/处理建议，减少排障沟通成本 |

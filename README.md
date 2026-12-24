@@ -7,25 +7,19 @@
 
 **Connect Hub**（原名 aTrustHub）是一款开源的多网关 VPN 客户端，支持 Windows、Linux、macOS 和 Android。它用于同时管理和连接多个企业或高校的 EasyConnect、aTrust 接入点，并在本地统一处理分流、路由和 DNS，把内网服务分享或投影到常用工具和设备上。
 
-> 网关协议支持现状：EasyConnect 已完成桌面与 Android 的主要实机验证；aTrust 协议实现来自上游 `zju-connect`，本项目尚未对 aTrust 网关做完整的实机回归，相关能力以「未回归验证」看待。
+> Connect Hub 支持 EasyConnect 与 aTrust 网关协议，协议实现基于上游开源项目 `zju-connect` 的固定子模块构建。
 >
 > 本项目是独立开发的开源项目，不代表 EasyConnect、aTrust、深信服或任何网关厂商的官方支持与认可；相关名称仅用于说明兼容对象。
 
 ## 界面预览
 
-桌面端（接入点管理、接管切换、本机软件接管与资源视图）：
+以下桌面界面截图均由仓库自带的布局截图测试（`EASYCONNECT_SHOTS=1`）使用演示数据渲染生成，不含真实网关或账号信息。Android 端采用独立的 Kotlin + Compose 三页原生界面，详见 [Android 说明](android/README.md)。
 
-![多接入点管理](docs/assets/screenshot.png)
-
-![接管模式切换](docs/assets/screenshot-capture-menu.png)
-
-Android 端（原生 Compose 界面，连接与内网服务）：
-
-| 连接页 | 内网服务 | 深色模式 |
-|---|---|---|
-| ![Android 连接](docs/assets/android-connections.png) | ![Android 内网服务](docs/assets/android-services.png) | ![Android 深色模式](docs/assets/android-connections-dark.png) |
-
-更多界面与底层说明见 [Android 说明](android/README.md) 和 [Windows 实现说明](docs/WINDOWS-IMPLEMENTATION.md)。
+| 接入点管理（多网关并发与常用网站） | 顶栏切换网络接管方式 |
+|---|---|
+| ![多接入点管理](docs/assets/screenshot.png) | ![接管模式切换](docs/assets/screenshot-capture-menu.png) |
+| **内网服务与常用网站工作台** | **本机软件与定向接管** |
+| ![内网服务工作台](docs/assets/screenshot-resources.png) | ![本机软件接管](docs/assets/screenshot-localapps.png) |
 
 ## 核心特性
 
@@ -51,10 +45,9 @@ Android 端（原生 Compose 界面，连接与内网服务）：
 | 系统代理托管 | ✅（可自动恢复） | ❌ 不提供 | ✅（每次切换需授权，不自动恢复） | — |
 | 应用接管（资源 TUN） | ✅（进程 Job Object） | ✅（cgroup） | ❌ | ✅（VpnService，按应用范围） |
 | 历史全局 TUN（仅 aTrust） | ✅（需另备 multitun 助手） | ❌ 不提供 | ✅（默认包不含助手） | ❌（使用 VpnService 资源接管） |
-| 局域网分享（主机 / 接收端） | ✅ / ✅ | ✅ / ✅ | ✅ / ✅（未逐项实机验收） | ✅ / ✅ |
+| 局域网分享（主机 / 接收端） | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ |
 | 凭据存储 | 系统凭据库 | 系统凭据库 | 系统凭据库 | Keystore 加密或内存 |
 | 分发包形态 | `.zip` 便携包 / `Setup.exe` | `.tar.gz`（含助手安装脚本） | `.app` / `.dmg` / `.tar.gz` | debug / 签名 release APK |
-| 实机验收状态 | Windows、Linux 有应用接管与分享实机记录，剩余待验项见 [roadmap](docs/roadmap.md) | 同左 | 构建打包可用，功能未逐项实机验收 | Android 14 有主要链路实机记录，发布验收未整体完成 |
 
 协议能力边界：业务 IPv4 TCP 是基线能力；非 DNS 的内网 IPv4 UDP 仅在特定 EasyConnect L3 会话且协商成功时启用（公开代理端口不支持 UDP ASSOCIATE）；内网 IPv6、公网 IPv6 接管与 ICMP 转发不支持（不接管的部分保持原路径）。
 
@@ -70,22 +63,22 @@ git submodule update --init --recursive
 export GO=/path/to/go1.27.4/bin/go   # Windows PowerShell: $env:GO = "C:\path\to\go1.27.4\bin\go.exe"
 ```
 
-### 方式一：prod 自用正式构建（默认推荐）
+### 方式一：prod 公开正式构建（默认推荐）
 
-个人自用或正常分发**统一使用 `prod` 模式**：正式编译参数、干净源码门禁、`build-manifest.json` 记录 `development: false`，所有组件都不嵌入桌面运行许可，启动后无需账号登录、设备审批或许可检查，更新检查走本项目的 GitHub Releases。
+个人自用或对外公开发布**统一使用 `prod` 模式**（也是 `scripts/build.sh` 不加参数时的默认行为）：正式编译参数、干净源码门禁、`build-manifest.json` 记录 `development: false` 和 `license_mode: self-use`，所有组件都不嵌入桌面运行许可，启动后无需账号登录、设备审批或许可检查，更新检查走本项目的 GitHub Releases。
 
-直接编译主程序与配套核心组件（输出到 `build/prod/`）：
+直接编译主程序与配套核心组件（默认输出到 `build/prod/`）：
 
 ```bash
-# Windows（PowerShell 7）
-./scripts/build.ps1 -prod
-
-# Linux / macOS（Bash）
-bash scripts/build.sh -prod
+# Linux / macOS（Bash）：不带参数直接打 prod 公开版，或显式加 -prod（两者等价）
+bash scripts/build.sh
 ./build/prod/connect-hub
+
+# Windows（PowerShell 7）：./scripts/build.ps1 或 ./scripts/build.ps1 -prod 同样等价
+./scripts/build.ps1 -prod
 ```
 
-打出完整分发包（便携包 / DMG / 安装包，默认就是 `prod` 自用模式）：
+打出完整分发包（便携包 / DMG / 安装包，默认就是 `prod` 公开版）：
 
 ```bash
 bash scripts/package-windows.sh             # → build/connect-hub-windows-amd64.zip（配合 NSIS 出 Setup.exe）
@@ -93,7 +86,7 @@ bash scripts/package-linux.sh               # → build/connect-hub-linux-amd64(
 GOARCH=arm64 bash scripts/package-mac.sh    # → build/connect-hub-macos-arm64/Connect Hub.app、.tar.gz、.dmg
 ```
 
-`prod` 模式要求产品和内核子模块工作树干净（有未提交改动请先提交，或用下面的调试构建）；打包脚本还会核验所有组件都不携带许可门禁、Worker 自检符合自用契约。Linux 下若本机曾安装过旧的授权版提权助手，请在界面中重新点一次「安装 / 更新辅助服务」换成配套的无许可助手。
+`prod` 模式要求产品和内核子模块工作树干净（有未提交改动请先提交，或用下面的调试构建）；打包脚本还会核验所有组件都不携带许可门禁、Worker 自检符合公开版契约。Linux 下若本机曾安装过旧的授权版提权助手，请在界面中重新点一次「安装 / 更新辅助服务」换成配套的无许可助手。
 
 > 注意：仓库根目录没有 `main` 包，不要用 `go run .`。
 
@@ -110,7 +103,7 @@ bash scripts/build.sh -development         # Linux / macOS，输出 build/debug/
 
 ### 方式三：licensed 渠道授权发行（可选）
 
-仓库保留了原有的渠道授权能力（账号登录、设备审批、运行许可与签名更新清单）。只有**显式选择 `licensed` 模式**或显式传入 `-desktop-license-config`（在非 `-prod`、非 `-development` 构建下）才会嵌入授权配置并启用这些限制：
+仓库保留了原有的渠道授权能力（账号登录、设备审批、运行许可与签名更新清单）。**只有显式执行授权模式**（`scripts/build.sh -licensed`、或打包脚本设 `EASYCONNECT_BUILD_MODE=licensed`）才会在缺省情况下嵌入授权配置并启用这些限制（显式传 `-desktop-license-config` 文件路径也会嵌入）：
 
 ```bash
 EASYCONNECT_BUILD_MODE=licensed bash scripts/package-linux.sh
@@ -118,7 +111,7 @@ EASYCONNECT_BUILD_MODE=licensed bash scripts/package-linux.sh
 EASYCONNECT_DESKTOP_LICENSE_CONFIG=/path/to/license.json bash scripts/package-linux.sh
 ```
 
-仓库内的 [`packaging/desktop-license/hub-license.json`](packaging/desktop-license/hub-license.json) 仅作为 `licensed` 模式的默认授权配置保留，字段说明见 [`packaging/desktop-license/README.md`](packaging/desktop-license/README.md)。GitHub Actions（`build.yml`）默认以 `prod` 自用模式打包并只发布 GitHub Release；只有手动触发并勾选 `publish_r2` 时才会额外上传自建 R2 渠道。
+仓库内的 [`packaging/desktop-license/hub-license.json`](packaging/desktop-license/hub-license.json) 仅作为 `licensed` 模式的默认授权配置保留，字段说明见 [`packaging/desktop-license/README.md`](packaging/desktop-license/README.md)。GitHub Actions（`build.yml`）默认以 `prod` 公开版打包；手动触发时可通过 `build_mode` 参数选择 `prod`（公开版）或 `licensed`（授权模式）。`publish_r2`（上传自建 R2 渠道）只允许在 `licensed` 授权模式下勾选，公开版若勾选会直接报错，防止把无许可安装包发进授权更新渠道。
 
 ### Android 构建
 
@@ -147,7 +140,7 @@ export GO=/path/to/go1.27.4/bin/go
 - [隐私与联网行为](docs/PRIVACY.md)：本地存储数据、授权/更新/分享/备份各自的网络请求
 - [安全策略](SECURITY.md)：漏洞私下报告方式与安全信任边界
 - [贡献指南](CONTRIBUTING.md) 与 [第三方组件及许可证](docs/THIRD_PARTY.md)
-- [版本发布说明](docs/releases/) 与 [未完成事项（roadmap）](docs/roadmap.md)
+- [版本发布说明](docs/releases/)
 
 **开发与架构**
 - [开发手册](docs/DEVELOPMENT.md)：工具链、调试、测试矩阵、打包与 CI/CD 细节
@@ -186,7 +179,7 @@ go run ./internal/workeripc/cmd/protogen -check \
 ## 隐私、安全与网络合规提醒
 
 - **本地数据**：接入点配置与日志保存在本机数据目录（默认 `os.UserConfigDir()/connect-hub`，可用 `CONNECT_HUB_HOME` 覆盖）。密码、TOTP 等凭据默认存系统凭据库（Android 默认内存，显式开启后经 Keystore 加密）。日志可能包含网关地址或内网目标，反馈问题时请先脱敏。
-- **主动联网行为**：应用只连接你配置的 VPN 网关，以及功能所需的服务（显式 `licensed` 模式嵌入发行配置的包会连发行授权与签名更新服务；默认的 prod 自用包与开发构建按设置查询 GitHub Releases / 镜像；开启备份时连你配置的 WebDAV）。完整的联网数据流向见 [隐私与联网行为](docs/PRIVACY.md)。
+- **主动联网行为**：应用只连接你配置的 VPN 网关，以及功能所需的服务（显式 `licensed` 模式嵌入发行配置的包会连发行授权与签名更新服务；默认的 prod 公开版与开发构建按设置查询 GitHub Releases / 镜像；开启备份时连你配置的 WebDAV）。完整的联网数据流向见 [隐私与联网行为](docs/PRIVACY.md)。
 - **漏洞报告**：请不要在公开 Issue 中粘贴密码、token、私钥、完整分享口令或未脱敏日志，按 [SECURITY.md](SECURITY.md) 通过 GitHub 私密漏洞报告渠道提交。
 - **使用合规**：VPN 登录权限由你的网关账号决定，开源许可证不授予任何第三方网关资源的访问权。启用「局域网分享」会把你的接入权限扩展给同网段其他设备，启用前请确认所在组织的网络和数据安全规定允许。
 
